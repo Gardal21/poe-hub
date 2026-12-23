@@ -1,0 +1,146 @@
+import type { BuildPath, Change, Diff, LineValue, PathStep, Profile, Target } from '../shared/types.ts'
+import { change, num, roll, short } from './lib.ts'
+
+type Group = 'Danno' | 'Difesa' | 'Recupero' | 'Risorse' | 'Altro'
+/** `w`: how much a full doubling matters to a player; `low`: less is better; `flat`: judged by points, not by share. */
+interface Stat { t: string; g: Group; w: number; u?: '%' | ' m' | '×'; low?: true; flat?: number }
+const hit = (t: string, w: number): Stat => ({ t: `Colpo ${t} più grande che reggi`, g: 'Difesa', w })
+const res = (t: string): Stat => ({ t: `Resistenza ${t}`, g: 'Difesa', w: 3, u: '%', flat: 60 })
+const spare = (t: string): Stat => ({ t: `Resistenza ${t} oltre il massimo`, g: 'Difesa', w: .15, u: '%', flat: 60 })
+const avoid = (t: string): Stat => ({ t: `Probabilità di evitare ${t}`, g: 'Difesa', w: .4, u: '%', flat: 100 })
+export const STATS: Record<string, Stat> = {
+  DPS: { t: 'Danno totale', g: 'Danno', w: 5 }, TotalEHP: { t: 'Danno assorbibile (EHP)', g: 'Difesa', w: 5 },
+  TotalDPS: { t: 'Danno dei colpi', g: 'Danno', w: 1.4 }, IgniteDPS: { t: 'Danno da ignite', g: 'Danno', w: 1.2 }, PoisonDPS: { t: 'Danno da veleno', g: 'Danno', w: 1.2 }, BleedDPS: { t: 'Danno da bleed', g: 'Danno', w: 1.2 }, TotalDot: { t: 'Danno nel tempo', g: 'Danno', w: 1.2 },
+  Speed: { t: 'Usi al secondo', g: 'Danno', w: 2 }, CritChance: { t: 'Probabilità di critico', g: 'Danno', w: .8, u: '%' }, CritMultiplier: { t: 'Moltiplicatore critico', g: 'Danno', w: .8, u: '×' }, HitChance: { t: 'Precisione', g: 'Danno', w: 1.5, u: '%' },
+  AreaOfEffectRadiusMetres: { t: 'Raggio dell\'area', g: 'Danno', w: 1.8, u: ' m' }, ProjectileCount: { t: 'Proiettili', g: 'Danno', w: 1.5 },
+  ManaCost: { t: 'Costo in mana', g: 'Risorse', w: .5, low: true }, ManaPerSecondCost: { t: 'Mana speso al secondo', g: 'Risorse', w: .9, low: true },
+  PhysicalMaximumHitTaken: hit('fisico', 2.2), FireMaximumHitTaken: hit('di fuoco', 1.2), ColdMaximumHitTaken: hit('di freddo', 1.2), LightningMaximumHitTaken: hit('di fulmine', 1.2), ChaosMaximumHitTaken: hit('di caos', .8),
+  Life: { t: 'Vita', g: 'Difesa', w: 2 }, EnergyShield: { t: 'Energy Shield', g: 'Difesa', w: 2 }, Ward: { t: 'Ward', g: 'Difesa', w: 1.5 }, Mana: { t: 'Mana', g: 'Risorse', w: .8 },
+  Armour: { t: 'Armatura', g: 'Difesa', w: .5 }, Evasion: { t: 'Evasione', g: 'Difesa', w: .5 }, PhysicalDamageReduction: { t: 'Riduzione del danno fisico', g: 'Difesa', w: 1.5, u: '%', flat: 40 }, EvadeChance: { t: 'Colpi schivati', g: 'Difesa', w: 1.4, u: '%', flat: 60 }, DeflectChance: { t: 'Colpi deviati', g: 'Difesa', w: 1, u: '%', flat: 60 },
+  EffectiveBlockChance: { t: 'Attacchi bloccati', g: 'Difesa', w: 1.4, u: '%', flat: 60 }, EffectiveSpellBlockChance: { t: 'Spell bloccate', g: 'Difesa', w: 1.4, u: '%', flat: 60 }, EffectiveSpellSuppressionChance: { t: 'Spell soppresse', g: 'Difesa', w: 1.4, u: '%', flat: 80 },
+  FireResist: res('fuoco'), ColdResist: res('freddo'), LightningResist: res('fulmine'), ChaosResist: { ...res('caos'), w: 1.8 },
+  FireResistOverCap: spare('fuoco'), ColdResistOverCap: spare('freddo'), LightningResistOverCap: spare('fulmine'), ChaosResistOverCap: spare('caos'),
+  LifeRegenRecovery: { t: 'Vita rigenerata al secondo', g: 'Recupero', w: .5 }, EnergyShieldRegenRecovery: { t: 'ES rigenerato al secondo', g: 'Recupero', w: .5 }, ManaRegenRecovery: { t: 'Mana rigenerato al secondo', g: 'Recupero', w: .8 }, EnergyShieldRecharge: { t: 'Ricarica dell\'ES al secondo', g: 'Recupero', w: .9 },
+  LifeLeechGainRate: { t: 'Vita da leech al secondo', g: 'Recupero', w: .8 }, ManaLeechGainRate: { t: 'Mana da leech al secondo', g: 'Recupero', w: .7 }, EnergyShieldLeechGainRate: { t: 'ES da leech al secondo', g: 'Recupero', w: .8 }, LifeFlaskRecovery: { t: 'Vita dalla flask', g: 'Recupero', w: .4 },
+  Spirit: { t: 'Spirit', g: 'Risorse', w: 1.6 }, Str: { t: 'Forza', g: 'Altro', w: .12 }, Dex: { t: 'Destrezza', g: 'Altro', w: .12 }, Int: { t: 'Intelligenza', g: 'Altro', w: .12 },
+  LackStr: { t: 'Forza che manca per equipaggiare', g: 'Risorse', w: 4, low: true }, LackDex: { t: 'Destrezza che manca per equipaggiare', g: 'Risorse', w: 4, low: true }, LackInt: { t: 'Intelligenza che manca per equipaggiare', g: 'Risorse', w: 4, low: true },
+  LackMana: { t: 'Mana riservato di troppo', g: 'Risorse', w: 3, low: true },
+  EffectiveMovementSpeedMod: { t: 'Velocità di movimento', g: 'Altro', w: 6, u: '×' }, StunThreshold: { t: 'Soglia di stun', g: 'Difesa', w: .4 }, AilmentThreshold: { t: 'Soglia degli ailment', g: 'Difesa', w: .3 },
+  StunAvoidChance: avoid('lo stun'), FreezeAvoidChance: avoid('il freeze'), IgniteAvoidChance: avoid('l\'ignite'), ShockAvoidChance: avoid('lo shock'), BleedAvoidChance: avoid('il bleed'), PoisonAvoidChance: avoid('il veleno'),
+  LootRarityMagicEnemies: { t: 'Rarità del loot', g: 'Altro', w: .8, u: '%', flat: 100 }, CharmLimit: { t: 'Charm utilizzabili', g: 'Altro', w: .6 }, ActiveMinionLimit: { t: 'Minion attivi', g: 'Danno', w: 1.5 },
+  EnduranceChargesMax: { t: 'Endurance charge massime', g: 'Difesa', w: .8 }, FrenzyChargesMax: { t: 'Frenzy charge massime', g: 'Danno', w: .8 }, PowerChargesMax: { t: 'Power charge massime', g: 'Danno', w: .8 },
+}
+
+/** A value as the player knows it: speed as a bonus, multipliers in percent. */
+export function show(k: string, v: number) {
+  const s = STATS[k]
+  if (k === 'EffectiveMovementSpeedMod') return `${v >= 1 ? '+' : '−'}${Math.abs(Math.round((v - 1) * 100))}%`
+  if (s?.u === '×') return `${num(Math.round(v * 100))}%`
+  if (s?.u === '%') return `${roll(Math.round(v * 10) / 10)}%`
+  return (Math.abs(v) >= 10_000 ? short(v) : num(Math.abs(v) >= 20 ? Math.round(v) : Math.round(v * 100) / 100)) + (s?.u ?? '')
+}
+
+export interface Effect { k: string; label: string; group: Group; a: string; b: string; good: boolean; delta: string; size: number }
+const HEAD = new Set(['DPS', 'TotalEHP'])
+/** Everything that moves, what matters most first. Damage and EHP have their own place and are left out unless asked for. */
+export function effects(diff: Diff[], all = false): Effect[] {
+  const has = new Set(diff.map(d => d.k))
+  return diff.flatMap(({ k, a, b }) => {
+    const s = STATS[k]
+    if (!s || (!all && HEAD.has(k)) || (k === 'ManaCost' && has.has('ManaPerSecondCost'))) return []
+    const d = b - a, rel = s.flat ? d / s.flat : k === 'EffectiveMovementSpeedMod' ? d : a === 0 ? Math.sign(d) : d / Math.abs(a)
+    const from = show(k, a), to = show(k, b)
+    if (from === to) return []
+    const delta = s.u === '%' || k === 'EffectiveMovementSpeedMod' ? `${d > 0 ? '+' : '−'}${num(Math.abs(Math.round(d * (k === 'EffectiveMovementSpeedMod' ? 1000 : 10)) / 10))}${s.u === '%' ? ' punti' : '%'}` : a > 0 ? change((b / a - 1) * 100) : `${d > 0 ? '+' : '−'}${show(k, Math.abs(d))}`
+    return [{ k, label: s.t, group: s.g, a: from, b: to, good: s.low ? d < 0 : d > 0, delta, size: Math.min(Math.abs(rel), 2) * s.w }]
+  }).sort((x, y) => y.size - x.size)
+}
+
+const RES: Record<string, string> = { FireResist: 'fuoco', ColdResist: 'freddo', LightningResist: 'fulmine' }
+const LACK: Record<string, string> = { LackStr: 'Forza', LackDex: 'Destrezza', LackInt: 'Intelligenza' }
+const join = (l: string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`)
+
+/** One sentence: what this change is for and what it costs. */
+export function verdict(c: Pick<Change, 'dps' | 'ehp' | 'diff' | 'problems'>): string {
+  const up = c.dps > 1.5, tough = c.ehp > 1.5, weak = c.dps < -1.5, frail = c.ehp < -1.5
+  const caps = c.diff.filter(d => RES[d.k] && d.a < 75 && d.b >= 75).map(d => RES[d.k])
+  const rest = effects(c.diff).filter(e => e.size > .12), good = rest.filter(e => e.good), bad = rest.filter(e => !e.good)
+  const first = up && tough ? 'Più danno e più resistenza insieme.'
+    : up && frail ? `Più danno, ma diventi più fragile (${change(c.ehp)}).`
+      : weak && tough ? `Reggi di più, in cambio di danno (${change(c.dps)}).`
+        : up ? 'È un aumento di danno: la sopravvivenza resta quasi uguale.'
+          : tough ? 'È un aumento di sopravvivenza: il danno resta quasi uguale.'
+            : weak && frail ? 'Perdi sia danno sia sopravvivenza.'
+              : weak ? `Costa danno (${change(c.dps)}).` : frail ? `Ti rende più fragile (${change(c.ehp)}).`
+                : good.length ? 'Danno e sopravvivenza cambiano poco: conta per il resto.' : 'Cambia poco.'
+  const more: string[] = []
+  if (caps.length) more.push(`Porta al massimo la resistenza ${join(caps)}.`)
+  const lack = c.diff.filter(d => LACK[d.k]), text = (l: Diff[], f: (d: Diff) => number) => join(l.map(d => `${Math.ceil(f(d))} ${LACK[d.k]}`))
+  const given = lack.filter(d => d.b < d.a), taken = lack.filter(d => d.b > d.a)
+  if (given.length) more.push(`Dà quello che manca per equipaggiare tutto: ${text(given, d => d.a - d.b)}.`)
+  if (taken.length) more.push(`Dopo mancano ${text(taken, d => d.b)} per equipaggiare tutto.`)
+  const extra = good.filter(e => !RES[e.k] && !LACK[e.k] && !e.k.endsWith('OverCap') && !/MaximumHitTaken|DPS$/.test(e.k)).slice(0, 2)
+  if (extra.length) more.push(`Migliora anche ${join(extra.map(e => `${e.label.toLowerCase()} (${e.a} → ${e.b})`))}.`)
+  const cost = bad.filter(e => !LACK[e.k] && !e.k.endsWith('OverCap') && !/DPS$|MaximumHitTaken/.test(e.k)).slice(0, 2)
+  if (cost.length) more.push(`Ci rimetti ${join(cost.map(e => `${e.label.toLowerCase()} (${e.a} → ${e.b})`))}.`)
+  return [first, ...more].join(' ')
+}
+
+/** Why a single line is on the item. */
+export function lineReason(l: LineValue): { text: string; tone: '' | 'up' | 'down' | 'need' | 'unknown' } {
+  if (l.unknown) return { text: 'Path of Building non la calcola: valutala tu', tone: 'unknown' }
+  if (l.needed?.length) return { text: `serve: senza, ${join(l.needed)}`, tone: 'need' }
+  const parts = [Math.abs(l.dps ?? 0) >= .3 && `${change(l.dps!)} danno`, Math.abs(l.ehp ?? 0) >= .3 && `${change(l.ehp!)} sopravvivenza`].filter(Boolean) as string[]
+  if (parts.length < 2) for (const e of effects(l.diff ?? []).filter(e => e.size > .08 && !/DPS$|MaximumHitTaken|EHP/.test(e.k)).slice(0, 2 - parts.length)) parts.push(`${e.label.toLowerCase()} ${e.delta}`)
+  if (!parts.length) return { text: 'nessun effetto calcolabile', tone: '' }
+  return { text: parts.join(', '), tone: (l.score ?? 0) >= 0 ? 'up' : 'down' }
+}
+
+const SLOT: Record<string, string> = { 'Weapon 1': 'Arma', 'Weapon 2': 'Seconda mano', Helmet: 'Elmo', 'Body Armour': 'Armatura', Gloves: 'Guanti', Boots: 'Stivali', Amulet: 'Amuleto', 'Ring 1': 'Anello 1', 'Ring 2': 'Anello 2', 'Ring 3': 'Anello 3', Belt: 'Cintura' }
+export const slotName = (s: string, item?: { base: string } | null) => (s === 'Weapon 2' && item && /Quiver/.test(item.base) ? 'Faretra' : SLOT[s] ?? (s.startsWith('Jewel') ? 'Gioiello' : s.replace('Flask', 'Flask').replace('Charm', 'Charm')))
+/** Rare targets have no name of their own. */
+export const itemName = (i: { name: string; base: string }) => (i.name === 'BiS' || i.name === 'Obiettivo' ? i.base : i.name)
+export const isGoal = (i: { name: string; rarity: string }) => i.rarity === 'RARE' && (i.name === 'BiS' || i.name === 'Obiettivo')
+
+const WORD: [RegExp, RegExp][] = [[/fuoco/, /Fire Res|all Elemental Res/i], [/freddo/, /Cold Res|all Elemental Res/i], [/fulmine/, /Lightning Res|all Elemental Res/i], [/Str/, /Strength|all Attributes/i], [/Dex/, /Dexterity|all Attributes/i], [/Int/, /Intelligence|all Attributes/i], [/Spirit/, /Spirit/i]]
+/** What to do after a step: how to mend what it breaks, otherwise the step that follows. */
+export function afterStep(p: BuildPath, i: number): string {
+  const s = p.steps[i], next = p.steps[i + 1]
+  const fix = s.problems.flatMap(text => {
+    const re = WORD.find(([w]) => w.test(text))?.[1]
+    const by = re && p.steps.slice(i + 1).find(x => x.item.lines.some(l => re.test(l)))
+    return by ? [`${text}: lo rimettono a posto ${slotName(by.slot, by.item).toLowerCase()} (passo ${p.steps.indexOf(by) + 1})`] : [`${text}: ti serve da un altro pezzo, prima di metterlo`]
+  })
+  if (s.together && next && s.together === next.slot) return `Da solo non conviene: compralo insieme al passo ${i + 2} (${slotName(next.slot, next.item).toLowerCase()}).${fix.length ? ` Nel frattempo ${fix.join('; ')}.` : ''}`
+  if (fix.length) return `Attenzione a ${fix.join('; ')}.`
+  return next ? `Poi passa a ${slotName(next.slot, next.item).toLowerCase()}: ${itemName(next.item)}.` : 'È l\'ultimo pezzo: da qui in poi conviene un livello di spesa più alto, oppure albero e gemme.'
+}
+/** The same for a change seen on its own, looking for the missing stat in the target gear. */
+export function mend(problems: string[], target: Target | null | undefined, slot: string): string {
+  if (!problems.length) return ''
+  return problems.map(text => {
+    const re = WORD.find(([w]) => w.test(text))?.[1]
+    const by = re && target ? target.items.filter(i => i.slot !== slot && !i.own && i.item.lines.some(l => re.test(l))).slice(0, 2) : []
+    return `${text}${by.length ? `: nel BiS la portano ${join(by.map(i => slotName(i.slot, i.item).toLowerCase()))}` : ': recuperala da un altro pezzo'}`
+  }).join('; ')
+}
+
+/** How much of a target piece's job the worn item already does, 0 to 1. */
+export const progress = (i: Target['items'][number]) => (i.own ? 1 : i.mine === undefined || !i.empty ? null : Math.min(1, Math.max(0, 1 - i.mine / i.empty)))
+
+export interface Weak { level: 'down' | 'warn' | 'muted'; title: string; text: string }
+/** Where the build is thin, worst first. Rules of thumb, not Path of Building's opinion. */
+export function weaknesses(p: Profile): Weak[] {
+  const out: Weak[] = []
+  for (const [k, n] of Object.entries(RES)) if (p[k] < 75) out.push({ level: 'down', title: `Resistenza ${n} a ${p[k]}%`, text: `Mancano ${75 - p[k]} punti al 75%: è la prima cosa da sistemare.` })
+  for (const [k, n] of [['LackStr', 'Forza'], ['LackDex', 'Destrezza'], ['LackInt', 'Intelligenza']]) if (p[k] > 0) out.push({ level: 'down', title: `Mancano ${Math.ceil(p[k])} ${n}`, text: 'Qualche pezzo o gemma non si può usare.' })
+  const elem = Math.min(p.FireMaximumHitTaken, p.ColdMaximumHitTaken, p.LightningMaximumHitTaken)
+  if (p.PhysicalMaximumHitTaken < elem * .5) out.push({ level: 'warn', title: `Un colpo fisico da ${short(p.PhysicalMaximumHitTaken)} ti uccide`, text: `Contro gli elementi reggi ${short(elem)}. Aiutano più vita o ES, armatura, o danno fisico preso come altro elemento.` })
+  if (!p.immune && p.ChaosResist < 30) out.push({ level: p.ChaosResist < 0 ? 'down' : 'warn', title: `Resistenza caos a ${p.ChaosResist}%`, text: `Il colpo di caos più grande che reggi è ${short(p.ChaosMaximumHitTaken)}. È la resistenza che si recupera più in fretta.` })
+  const net = p.ManaPerSecondCost - p.ManaRegenRecovery - p.ManaLeechGainRate
+  if (p.ManaPerSecondCost > 0 && net > 0) out.push({ level: p.Mana / net < 6 ? 'warn' : 'muted', title: `Il mana dura ${num(Math.round(p.Mana / net))} secondi di attacchi`, text: `Spendi ${show('ManaCost', p.ManaPerSecondCost)} al secondo e ne recuperi ${show('ManaCost', p.ManaRegenRecovery + p.ManaLeechGainRate)}, flask esclusa.` })
+  if (p.EffectiveMovementSpeedMod < 1.2) out.push({ level: 'warn', title: `Velocità di movimento ${show('EffectiveMovementSpeedMod', p.EffectiveMovementSpeedMod)}`, text: 'In mappa vale quanto una difesa: gli stivali arrivano a +30–35%.' })
+  if (p.LackSpirit > 0) out.push({ level: 'muted', title: `Spirit: ${Math.round(p.LackSpirit)} oltre il disponibile`, text: 'Path of Building conta accese tutte le gemme Spirit della build. È un problema solo se in gioco le tieni attive insieme.' })
+  return out
+}
+export type { PathStep }

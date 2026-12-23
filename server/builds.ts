@@ -1,0 +1,222 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import zlib from 'node:zlib'
+import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, NodeResult, PobFile, SupportResult, TwoWay, Upgrade } from '../shared/types.ts'
+import { USER_AGENT } from './config.ts'
+import { db } from './db.ts'
+import { askBuild, type Loaded } from './engine.ts'
+import { BadRequest, asGame } from './farming.ts'
+import { record } from './diary.ts'
+import { market } from './market.ts'
+import { targetItems } from './targets.ts'
+
+export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; weight: number; active: number; prefs: string }
+
+/** Folders where Path of Building keeps its builds, including a custom one set in its options. */
+function folders(g: Game) {
+  const name = g === 'poe1' ? 'Path of Building' : 'Path of Building (PoE2)'
+  const roots = [path.join(os.homedir(), 'Documents'), ...(process.env.OneDrive ? [path.join(process.env.OneDrive, 'Documents'), path.join(process.env.OneDrive, 'Documenti')] : [])]
+  return [...new Set(roots.flatMap(root => {
+    const dir = path.join(root, name), out = [path.join(dir, 'Builds')]
+    try {
+      // only the folder path is read: that file also holds the user's PoB logins
+      const custom = fs.readFileSync(path.join(dir, 'Settings.xml'), 'utf8').match(/<Misc\b[^>]*\bbuildPath="([^"]+)"/)?.[1]
+      if (custom) out.push(path.resolve(custom))
+    } catch { /* PoB not installed */ }
+    return out
+  }))].filter(d => fs.existsSync(d))
+}
+
+export function pobFiles(g: Game): PobFile[] {
+  return folders(g).flatMap(dir => fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(f => f.isFile() && f.name.endsWith('.xml'))
+    .map(f => { const file = path.join(f.parentPath, f.name); return { file, name: path.relative(dir, file).slice(0, -4).replaceAll('\\', ' / '), modified: fs.statSync(file).mtime.toISOString() } }))
+    .sort((a, b) => b.modified.localeCompare(a.modified))
+}
+
+export function checkXml(g: Game, xml: string) {
+  const root = xml.match(/<(PathOfBuilding2?)[\s>]/)?.[1]
+  if (!root) throw new BadRequest('Questo non è un codice di Path of Building.')
+  if ((root === 'PathOfBuilding2') !== (g === 'poe2')) throw new BadRequest(`Questa è una build di PoE ${g === 'poe1' ? '2' : '1'}: cambia gioco in alto e importala lì.`)
+  return xml
+}
+
+export function decode(code: string) {
+  try { return zlib.inflateSync(Buffer.from(code.replace(/\s+/g, ''), 'base64url'), { maxOutputLength: 32 << 20 }).toString('utf8') }
+  catch { throw new BadRequest('Codice non valido. In Path of Building apri Import/Export Build e copia tutto il codice.') }
+}
+
+export const encode = (xml: string) => zlib.deflateSync(xml).toString('base64').replaceAll('+', '-').replaceAll('/', '_')
+
+async function fromText(text: string) {
+  // the same address Path of Building uses for pobb.in links
+  const id = text.trim().match(/^https:\/\/pobb\.in\/(?:pob\/)?([\w-]+)\/?$/)?.[1]
+  if (!id) return decode(text)
+  const res = await fetch(`https://pobb.in/pob/${id}`, { headers: { 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(15_000) }).catch(() => null)
+  if (!res?.ok) throw new BadRequest('pobb.in non ha restituito la build. Incolla il codice invece del link.')
+  return decode(await res.text())
+}
+
+export const getBuild = (id: unknown) => {
+  const row = db.prepare('SELECT * FROM builds WHERE id = ?').get(Number(id)) as Row | undefined
+  if (!row) throw new BadRequest('build non trovata')
+  return row
+}
+
+export function listBuilds(g: Game): BuildEntry[] {
+  return (db.prepare('SELECT * FROM builds WHERE game = ? ORDER BY active DESC, name').all(g) as unknown as Row[])
+    .map(r => ({ id: r.id, name: r.name, fromPob: !!r.file, prefs: prefsOf(r), weight: r.weight, group: r.main_group, active: !!r.active }))
+}
+
+/** Choices about the target gear: slots to keep and uniques to leave out. */
+export function prefsOf(row: Row): BuildPrefs {
+  const p = JSON.parse(row.prefs || '{}')
+  return { locks: p.locks ?? {}, skip: p.skip ?? [] }
+}
+
+function setActive(g: Game, id: number) {
+  db.prepare('UPDATE builds SET active = (id = ?) WHERE game = ?').run(id, g)
+}
+
+function insert(g: Game, name: string, file: string | null, xml: string | null) {
+  const { lastInsertRowid } = db.prepare('INSERT INTO builds (game, name, file, xml) VALUES (?, ?, ?, ?)').run(g, name, file, xml)
+  setActive(g, Number(lastInsertRowid))
+  return { id: Number(lastInsertRowid) }
+}
+
+export async function addBuild(b: any) {
+  const g = asGame(b.game)
+  if (b.file) {
+    const known = pobFiles(g).find(f => f.file === b.file) // never open a path that is not in PoB's own folders
+    if (!known) throw new BadRequest('file non trovato tra le build di Path of Building')
+    checkXml(g, fs.readFileSync(known.file, 'utf8'))
+    const old = db.prepare('SELECT id FROM builds WHERE file = ?').get(known.file) as { id: number } | undefined
+    if (old) { setActive(g, old.id); return old }
+    return insert(g, known.name, known.file, null)
+  }
+  if (typeof b.code !== 'string' || !b.code.trim()) throw new BadRequest('Incolla un codice o un link.')
+  return insert(g, String(b.name ?? '').trim() || 'Build importata', null, checkXml(g, await fromText(b.code)))
+}
+
+export function editBuild(b: any) {
+  const row = getBuild(b.id)
+  if (b.active) setActive(row.game, row.id)
+  if (typeof b.name === 'string' && b.name.trim()) db.prepare('UPDATE builds SET name = ? WHERE id = ?').run(b.name.trim(), row.id)
+  if (typeof b.weight === 'number' && b.weight >= 0 && b.weight <= 1) db.prepare('UPDATE builds SET weight = ? WHERE id = ?').run(b.weight, row.id)
+  if (b.prefs) {
+    const locks = Object.fromEntries(Object.entries(b.prefs.locks ?? {}).filter(([, v]) => typeof v === 'boolean'))
+    const skip = Array.isArray(b.prefs.skip) ? b.prefs.skip.filter((s: unknown) => typeof s === 'string').slice(0, 200) : []
+    db.prepare('UPDATE builds SET prefs = ? WHERE id = ?').run(JSON.stringify({ locks, skip }), row.id)
+  }
+  // a new code for the same character: the diary shows what changed
+  if (typeof b.code === 'string' && b.code.trim()) {
+    if (row.file) throw new BadRequest('Questa build si aggiorna da sola quando la salvi in Path of Building.')
+    return fromText(b.code).then(xml => { db.prepare('UPDATE builds SET xml = ? WHERE id = ?').run(checkXml(row.game, xml), row.id); return { ok: true } })
+  }
+  if (Number.isInteger(b.group)) db.prepare('UPDATE builds SET main_group = ? WHERE id = ?').run(b.group, row.id)
+  return { ok: true }
+}
+
+export function deleteBuild(id: unknown) {
+  const row = getBuild(id)
+  db.prepare('DELETE FROM builds WHERE id = ?').run(row.id)
+  const next = db.prepare('SELECT id FROM builds WHERE game = ? LIMIT 1').get(row.game) as { id: number } | undefined
+  if (row.active && next) setActive(row.game, next.id)
+  return { ok: true }
+}
+
+export function loaded(row: Row): Loaded {
+  let xml = row.xml
+  if (row.file) {
+    // read again every time: changes saved in Path of Building show up here
+    try { xml = fs.readFileSync(row.file, 'utf8') } catch { throw new BadRequest(`Il file di "${row.name}" non c'è più. Elimina la build e importala di nuovo.`) }
+  }
+  return { key: createHash('sha1').update(`${row.main_group}\n${xml}`).digest('hex'), xml: xml!, group: row.main_group }
+}
+
+export async function buildSummary(id: unknown): Promise<BuildSummary> {
+  const row = getBuild(id), l = loaded(row)
+  const s = await askBuild(row.game, l, null) as BuildSummary
+  record(row, l, s)
+  return s
+}
+
+const COMMANDS = ['measure', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare']
+export async function run(b: any) {
+  const row = getBuild(b.id)
+  if (!COMMANDS.includes(b.cmd)) throw new BadRequest('comando sconosciuto')
+  // the rest of the gear is the target set, unless asked to look at what is worn today
+  const wear = b.params?.with ? targetItems(row.id, b.params.with) : undefined
+  const r = await askBuild(row.game, loaded(row), { weight: row.weight, ...b.params, wear, cmd: b.cmd })
+  if (b.cmd === 'anoints') priceAnoints(row.game, r.list)
+  if (wear) await seenToday(row, r, b)
+  return r
+}
+
+/** Tree, gems and anoints are ranked with the target gear on; this adds what the same change does on the build as it is today. */
+async function seenToday(row: Row, r: any, b: any) {
+  const todo: [TwoWay, object][] =
+    b.cmd === 'nodes' ? [...r.add.map((n: NodeResult) => [n, { alloc: n.id }]), ...r.drop.map((n: NodeResult) => [n, { dealloc: [n.id] }])]
+      : b.cmd === 'supports' ? [...[...r.add, ...r.swap].map((s: SupportResult) => [s, { gem: { name: s.name, replaces: s.replaces } }]), ...r.present.map((s: SupportResult) => [s, { gem: { replaces: s.name } }])]
+        : b.cmd === 'anoints' ? r.list.slice(0, 20).map((a: AnointResult) => [a, { anoint: a.name }])
+          : b.cmd === 'measure' ? r.list.map((c: Change, i: number) => [c, b.params.list[i]]) : []
+  if (!todo.length) return
+  const { list } = await askBuild(row.game, loaded(row), { cmd: 'measure', weight: row.weight, list: todo.map(t => t[1]) } as { cmd: string }) as unknown as { list: (Change | false)[] }
+  todo.forEach(([c], i) => { if (c) c.now = list[i] || null })
+}
+
+export function pricesByName(g: Game) {
+  return new Map(market(g).rows.map(r => [r.name, r]))
+}
+
+/** Name on the exchange: "BlackOil" is "Black Oil", the emotion "Fear" is "Concentrated Liquid Fear". */
+export function anointName(s: string, traded: Iterable<string>) {
+  if (s.endsWith('Oil')) return s.replace(/([a-z])([A-Z])/g, '$1 $2')
+  for (const n of traded) if (n.endsWith(`Liquid ${s}`) && !n.startsWith('Ancient')) return n
+  return s
+}
+function priceAnoints(g: Game, list: AnointResult[]) {
+  const prices = pricesByName(g)
+  for (const a of list) {
+    a.recipe = a.recipe.map(n => anointName(n, prices.keys()))
+    const each = a.recipe.map(n => prices.get(n)?.priceDiv)
+    a.costDiv = each.every(p => p !== undefined) ? each.reduce((t, p) => t! + p!, 0)! : null
+  }
+}
+
+/** Saves a copy on the newest passive tree; the original build is left alone. */
+export async function convert(id: unknown) {
+  const row = getBuild(id)
+  const r = await askBuild(row.game, loaded(row), { cmd: 'convert' })
+  const made = insert(row.game, `${row.name} (${r.tree.replace('_', '.')})`, null, r.xml)
+  db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
+  return { ...made, lost: r.lost as number }
+}
+
+export async function listUpgrades(buildId: unknown): Promise<Upgrade[]> {
+  const row = getBuild(buildId)
+  const rows = db.prepare('SELECT * FROM upgrades WHERE build_id = ? ORDER BY id').all(row.id) as { id: number; slot: string; name: string; raw: string; price: number | null }[]
+  if (!rows.length) return []
+  const { list } = await askBuild(row.game, loaded(row), { cmd: 'compare', items: rows.map(u => ({ raw: u.raw, slot: u.slot })) } as { cmd: string })
+  return rows.map((u, i) => ({ id: u.id, slot: u.slot, name: u.name, price: u.price, change: list[i].slots?.[0] ?? null }))
+}
+
+export function saveUpgrade(b: any) {
+  const price = b.price === null || b.price === '' || b.price === undefined ? null : Number(b.price)
+  if (price !== null && !(price >= 0 && Number.isFinite(price))) throw new BadRequest('prezzo non valido')
+  if (b.id) {
+    db.prepare('UPDATE upgrades SET price = ? WHERE id = ?').run(price, Number(b.id))
+    return { ok: true }
+  }
+  const row = getBuild(b.buildId)
+  if (typeof b.raw !== 'string' || !b.raw.trim() || typeof b.slot !== 'string') throw new BadRequest('item non valido')
+  db.prepare('INSERT INTO upgrades (build_id, slot, name, raw, price) VALUES (?, ?, ?, ?, ?)').run(row.id, b.slot, String(b.name || 'Item'), b.raw, price)
+  return { ok: true }
+}
+
+export function deleteUpgrade(id: unknown) {
+  db.prepare('DELETE FROM upgrades WHERE id = ?').run(Number(id))
+  return { ok: true }
+}

@@ -1,0 +1,43 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { DATA } from './config.ts'
+
+export function openDb(file: string) {
+  const db = new DatabaseSync(file)
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS series (id INTEGER PRIMARY KEY, game TEXT, league TEXT, item TEXT, UNIQUE (game, league, item));
+    CREATE TABLE IF NOT EXISTS px (series INTEGER, hour INTEGER, qty REAL, val REAL, PRIMARY KEY (series, hour)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS hours (game TEXT, hour INTEGER, PRIMARY KEY (game, hour)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS unknown_leagues (game TEXT, id TEXT, markets INTEGER, first_seen INTEGER, PRIMARY KEY (game, id));
+    CREATE TABLE IF NOT EXISTS strategies (
+      id INTEGER PRIMARY KEY, game TEXT NOT NULL, name TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '',
+      checked_league TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS sessions (
+      id INTEGER PRIMARY KEY, strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE CASCADE, league TEXT NOT NULL,
+      played_at TEXT NOT NULL, minutes REAL NOT NULL, maps INTEGER NOT NULL DEFAULT 0, entries TEXT NOT NULL,
+      div_price REAL NOT NULL, note TEXT NOT NULL DEFAULT '');
+    CREATE TABLE IF NOT EXISTS builds (
+      id INTEGER PRIMARY KEY, game TEXT NOT NULL, name TEXT NOT NULL, file TEXT, xml TEXT, main_group INTEGER,
+      weight REAL NOT NULL DEFAULT 0.5, active INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS upgrades (
+      id INTEGER PRIMARY KEY, build_id INTEGER NOT NULL REFERENCES builds(id) ON DELETE CASCADE, slot TEXT NOT NULL,
+      name TEXT NOT NULL, raw TEXT NOT NULL, price REAL);
+    CREATE TABLE IF NOT EXISTS targets (
+      build_id INTEGER NOT NULL REFERENCES builds(id) ON DELETE CASCADE, tier TEXT NOT NULL, made_at TEXT NOT NULL,
+      core TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY (build_id, tier));
+    CREATE TABLE IF NOT EXISTS diary (
+      id INTEGER PRIMARY KEY, build_id INTEGER NOT NULL REFERENCES builds(id) ON DELETE CASCADE, at TEXT NOT NULL, kind TEXT NOT NULL,
+      title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, changes TEXT NOT NULL, xml TEXT NOT NULL, key TEXT NOT NULL);
+  `)
+  // added after the first version
+  const columns = (db.prepare('PRAGMA table_info(builds)').all() as { name: string }[]).map(c => c.name)
+  if (!columns.includes('prefs')) db.exec("ALTER TABLE builds ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'")
+  return db
+}
+
+fs.mkdirSync(DATA, { recursive: true })
+export const db = openDb(process.env.POE_HUB_DB ?? path.join(DATA, 'hub.db'))

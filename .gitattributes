@@ -1,0 +1,5 @@
+* text=auto
+*.cmd text eol=crlf
+# copies kept exactly as published
+vendor/** -text
+public/vendor-data/** -text

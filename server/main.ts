@@ -1,0 +1,142 @@
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import type { AppState, Game, GameState } from '../shared/types.ts'
+import { GAMES, HOUR, ROOT, currentLeague, dayOf, registry, saveRegistry, startOf } from './config.ts'
+import { artFile } from './art.ts'
+import { addBuild, buildSummary, convert, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listUpgrades, pobFiles, run, saveUpgrade } from './builds.ts'
+import { craftBases, craftPlan, craftPool } from './craft.ts'
+import { db } from './db.ts'
+import { change, diaryXml, editDiary, listDiary, restore } from './diary.ts'
+import { engineInfo, update, updateEngine } from './engine.ts'
+import { forgetHoursSince, missing, runSync, sync } from './exchange.ts'
+import { BadRequest, asGame, listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
+import { gameData, refreshGameData } from './gamedata.ts'
+import { history, lastHour, leagueDiff, market } from './market.ts'
+import { findTarget, targetPath, targetState } from './targets.ts'
+import { treeOf } from './tree.ts'
+
+const PORT = Number(process.env.PORT ?? 4790)
+const DIST = path.join(ROOT, 'dist')
+
+function state(): AppState {
+  const versions = fs.existsSync(path.join(ROOT, 'vendor/versions.json')) ? JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor/versions.json'), 'utf8')) : {}
+  const one = (g: Game): GameState => {
+    const m = missing(g), d = gameData(g)
+    return {
+      config: registry[g], day: dayOf(currentLeague(g), Date.now() / 1000), lastHour: lastHour(g),
+      hoursStored: (db.prepare('SELECT COUNT(*) AS n FROM hours WHERE game = ?').get(g) as { n: number }).n,
+      hoursMissing: m.live.length + m.archive.length,
+      gameData: d && { version: d.version, fetchedAt: d.fetchedAt },
+      unknownLeagues: (db.prepare('SELECT * FROM unknown_leagues WHERE game = ? ORDER BY first_seen DESC').all(g) as { id: string; markets: number; first_seen: number }[])
+        .map(u => ({ id: u.id, markets: u.markets, firstSeen: new Date(u.first_seen * 1000).toISOString() })),
+      parser: versions[g === 'poe1' ? 'apt' : 'ee2'] ?? null,
+      engine: engineInfo(g),
+    }
+  }
+  return { policyCheckedOn: registry.policyCheckedOn, syncing: sync.running, syncError: sync.error, engineUpdate: update, games: { poe1: one('poe1'), poe2: one('poe2') } }
+}
+
+function addLeague(b: any) {
+  const g = asGame(b.game), cfg = registry[g]
+  const seen = state().games[g].unknownLeagues.find(u => u.id === b.id)
+  if (!seen) throw new BadRequest('lega non trovata nei dati GGG')
+  cfg.leagues.push({ id: seen.id, name: seen.id, patch: typeof b.patch === 'string' && b.patch.trim() ? b.patch.trim() : null, start: seen.firstSeen })
+  cfg.leagues.sort((x, y) => startOf(x) - startOf(y))
+  cfg.current = seen.id
+  saveRegistry()
+  forgetHoursSince(g, Date.parse(seen.firstSeen) / 1000)
+  void runSync()
+  return { ok: true }
+}
+
+type Handler = (q: URLSearchParams, body: any) => unknown
+const routes: Record<string, Handler> = {
+  'GET /api/state': state,
+  'GET /api/market': q => market(asGame(q.get('game'))),
+  'GET /api/history': q => history(asGame(q.get('game')), q.get('item') ?? ''),
+  'GET /api/diff': q => leagueDiff(asGame(q.get('game'))),
+  'GET /api/strategies': q => listStrategies(asGame(q.get('game'))),
+  'POST /api/strategies': (_, b) => saveStrategy(b),
+  'POST /api/strategies/delete': (_, b) => remove('strategies', b.id),
+  'POST /api/sessions': (_, b) => saveSession(b, market(asGame(b.game)).divPrice),
+  'POST /api/sessions/delete': (_, b) => remove('sessions', b.id),
+  'POST /api/leagues': (_, b) => addLeague(b),
+  'GET /api/pob-files': q => pobFiles(asGame(q.get('game'))),
+  'GET /api/builds': q => listBuilds(asGame(q.get('game'))),
+  'POST /api/builds': (_, b) => addBuild(b),
+  'POST /api/builds/edit': (_, b) => editBuild(b),
+  'POST /api/builds/delete': (_, b) => deleteBuild(b.id),
+  'POST /api/builds/convert': (_, b) => convert(b.id),
+  'GET /api/build': q => buildSummary(q.get('id')),
+  'POST /api/build/run': (_, b) => run(b),
+  'GET /api/build/tree': q => treeOf(q.get('id')),
+  'POST /api/build/change': (_, b) => change(b),
+  'GET /api/target': q => targetState(q.get('id')),
+  'POST /api/target': (_, b) => findTarget(b),
+  'GET /api/target/path': q => targetPath(q.get('id'), q.get('tier')),
+  'GET /api/diary': q => listDiary(q.get('id')),
+  'GET /api/diary/code': q => ({ code: encode(diaryXml(q.get('id'))) }),
+  'POST /api/diary': (_, b) => editDiary(b),
+  'POST /api/diary/restore': (_, b) => restore(b),
+  'GET /api/upgrades': q => listUpgrades(q.get('build')),
+  'POST /api/upgrades': (_, b) => saveUpgrade(b),
+  'POST /api/upgrades/delete': (_, b) => deleteUpgrade(b.id),
+  'GET /api/craft/bases': q => craftBases(asGame(q.get('game'))),
+  'POST /api/craft/pool': (_, b) => craftPool(b),
+  'POST /api/craft/plan': (_, b) => craftPlan(b),
+  'POST /api/engine/update': () => { updateEngine(); return { ok: true } },
+  'POST /api/refresh': async () => { await refreshGameData(); void runSync(); return { ok: true } },
+}
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
+  '.ndjson': 'text/plain; charset=utf-8', '.bin': 'application/octet-stream', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+}
+
+function serveFile(url: string, res: http.ServerResponse) {
+  const file = path.join(DIST, url === '/' ? 'index.html' : decodeURIComponent(url))
+  if (!file.startsWith(DIST + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end('Non trovato')
+  res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'cache-control': url.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache' })
+  fs.createReadStream(file).pipe(res)
+}
+
+const server = http.createServer(async (req, res) => {
+  const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+  try {
+    // Only this computer: rejects other sites resolving their own name to 127.0.0.1
+    if (!['localhost', '127.0.0.1'].includes((req.headers.host ?? '').split(':')[0])) return json(403, { error: 'host non consentito' })
+    const url = new URL(req.url!, 'http://localhost')
+    if (req.method === 'GET' && url.pathname === '/art') {
+      const file = await artFile(asGame(url.searchParams.get('game')), url.searchParams.get('name') ?? '')
+      if (!file) return res.writeHead(404, { 'cache-control': 'max-age=3600' }).end()
+      res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'max-age=2592000' })
+      return void fs.createReadStream(file).pipe(res)
+    }
+    const route = routes[`${req.method} ${url.pathname}`]
+    if (!route) return req.method === 'GET' && !url.pathname.startsWith('/api/') ? serveFile(url.pathname, res) : json(404, { error: 'non trovato' })
+    let body: unknown
+    if (req.method === 'POST') {
+      // A JSON content type cannot be sent cross-site without a preflight, which this server never grants
+      if (!req.headers['content-type']?.startsWith('application/json')) return json(415, { error: 'atteso JSON' })
+      const chunks: Buffer[] = []
+      for await (const c of req) chunks.push(c)
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new BadRequest('JSON non valido') }
+    }
+    json(200, await route(url.searchParams, body))
+  } catch (e) {
+    if (!(e instanceof BadRequest)) console.error(e)
+    json(e instanceof BadRequest ? 400 : 500, { error: (e as Error).message })
+  }
+})
+
+server.on('error', (e: NodeJS.ErrnoException) => {
+  console.error(e.code === 'EADDRINUSE' ? `L'hub è già in esecuzione su http://localhost:${PORT}` : e)
+  process.exit(1)
+})
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`PoE Hub: http://localhost:${PORT}`)
+  const tick = () => { refreshGameData().catch(e => console.error('dati di gioco:', e.message)); void runSync() }
+  tick()
+  setInterval(tick, HOUR * 1000 / 4)
+})

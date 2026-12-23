@@ -1,0 +1,93 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import type { AppState, BuildSummary, Game, GameState, PobFile } from '../../shared/types.ts'
+import DiaryTab from '../build/DiaryTab.vue'
+import GearTab from '../build/GearTab.vue'
+import GemsTab from '../build/GemsTab.vue'
+import Hero from '../build/Hero.vue'
+import NumbersTab from '../build/NumbersTab.vue'
+import PathTab from '../build/PathTab.vue'
+import TreeTab from '../build/TreeTab.vue'
+import { createBuild, provideBuild } from '../build/store.ts'
+import { api, when } from '../lib.ts'
+
+const props = defineProps<{ game: Game; state: GameState; app: AppState; sub: string }>()
+const b = createBuild(props.game, () => props.state)
+provideBuild(b)
+const { builds, entry, summary, busy, error, said } = b
+const TABS = [{ id: 'equip', t: 'Equipaggiamento', c: GearTab }, { id: 'upgrade', t: 'Upgrade', c: PathTab }, { id: 'albero', t: 'Albero', c: TreeTab }, { id: 'gemme', t: 'Gemme', c: GemsTab }, { id: 'diario', t: 'Diario', c: DiaryTab }, { id: 'numeri', t: 'Numeri', c: NumbersTab }]
+const tab = computed(() => TABS.find(t => t.id === props.sub) ?? TABS[0])
+const files = ref<PobFile[]>([])
+const form = ref<'' | 'new' | 'update'>('')
+const code = ref(''), name = ref('')
+onMounted(() => b.run(async () => { files.value = await api<PobFile[]>(`/pob-files?game=${props.game}`); await b.reload() }))
+watch(tab, () => { said.value = '' })
+const add = (body: object) => b.run(async () => { said.value = ''; await api('/builds', { game: props.game, ...body }); form.value = ''; code.value = name.value = ''; await b.reload() })
+const update = () => b.run(async () => { await api('/builds/edit', { id: entry.value!.id, code: code.value }); form.value = ''; code.value = ''; await b.reload(); said.value = 'Build aggiornata. Nel diario trovi cosa è cambiato.' })
+const pick = (id: number) => b.run(async () => { said.value = ''; await api('/builds/edit', { id, active: true }); await b.reload() })
+const setWeight = (v: number) => b.edit({ weight: v })
+const remove = () => { if (confirm(`Togliere «${entry.value!.name}» dall'hub, con il suo diario?${entry.value!.fromPob ? ' Il file di Path of Building resta dov\'è.' : ''}`)) void b.run(async () => { said.value = ''; await api('/builds/delete', { id: entry.value!.id }); await b.reload() }) }
+const rename = () => { const n = prompt('Nuovo nome della build', entry.value!.name); if (n?.trim()) void b.edit({ name: n }) }
+const convert = () => b.run(async () => {
+  const { lost } = await api<{ lost: number }>('/builds/convert', { id: entry.value!.id })
+  await b.reload()
+  said.value = `Creata una copia sull'albero nuovo. ${lost > 0 ? `${lost} punti si sono staccati perché l'albero è cambiato: risistemali in Path of Building.` : 'Tutti i punti sono rimasti presi.'}`
+})
+const old = computed(() => summary.value && summary.value.tree !== summary.value.latestTree.replace(/_[a-z].*$/, ''))
+const version = (v: string) => v.replace('_', '.').replace(/_.*/, '')
+const goalText = computed(() => { const w = entry.value?.weight ?? .5; return w === .5 ? 'metà e metà' : w > .5 ? `${Math.round(w * 100)}% danno` : `${Math.round((1 - w) * 100)}% sopravvivenza` })
+const skillOf = (g: BuildSummary['groups'][number]) => g.gems.filter(x => !x.support).map(x => x.name).join(', ')
+const skipped = computed(() => entry.value?.prefs.skip ?? [])
+const val = (e: Event) => (e.target as HTMLInputElement).value
+</script>
+
+<template>
+  <div class="stack">
+    <p v-if="error" class="notice" role="alert">{{ error }}</p>
+    <p v-if="said" class="notice ok row spread" role="status"><span>{{ said }}</span><button class="quiet small" @click="said = ''">Chiudi</button></p>
+    <section v-if="!state.engine" class="card stack"><h2>Manca il motore di calcolo</h2><p>L'hub usa i calcoli di Path of Building. Installalo dalla <a :href="`#${game}/lega`">pagina Lega</a>.</p></section>
+
+    <section v-if="state.engine && builds && (form || !entry)" class="card stack">
+      <div class="row spread"><h2>{{ form === 'update' ? `Aggiorna «${entry?.name}»` : 'Importa una build' }}</h2><button v-if="entry" class="quiet" @click="form = ''">Annulla</button></div>
+      <div v-if="files.length && form !== 'update'" class="stack tight">
+        <h3>Dalle tue build di Path of Building</h3>
+        <div class="files"><button v-for="f in files" :key="f.file" :disabled="busy" @click="add({ file: f.file })"><span>{{ f.name }}</span><span class="muted small">{{ when(f.modified) }}</span></button></div>
+        <p class="muted small">Restano collegate: se salvi una modifica in Path of Building, la ritrovi qui e nel diario.</p>
+      </div>
+      <form class="stack tight" @submit.prevent="form === 'update' ? update() : add({ code, name })">
+        <h3 v-if="form !== 'update'">Da un codice</h3>
+        <p v-else class="muted">Incolla il codice nuovo dello stesso personaggio: il diario scrive cosa è cambiato.</p>
+        <label>Codice di Path of Building o link pobb.in <textarea v-model="code" rows="4" spellcheck="false" /></label>
+        <label v-if="form !== 'update'" class="name-in">Nome <input v-model="name" placeholder="Es. Winter Orb da mapping" /></label>
+        <div class="row"><button class="primary" :disabled="busy || !code.trim()">{{ busy ? 'Leggo…' : form === 'update' ? 'Aggiorna' : 'Importa' }}</button></div>
+      </form>
+    </section>
+
+    <template v-if="entry">
+      <p v-if="busy && !summary" class="muted" role="status">Path of Building sta calcolando la build…</p>
+      <Hero v-if="summary" />
+      <div v-if="summary" class="row spread bar">
+        <nav class="segmented" aria-label="Parti della build"><a v-for="t in TABS" :key="t.id" :href="`#${game}/build/${t.id}`" :aria-current="tab.id === t.id ? 'page' : undefined">{{ t.t }}</a></nav>
+        <div class="row">
+          <label class="inline small weight" title="Quanto conta il danno rispetto alla sopravvivenza in ogni suggerimento"><span class="muted">Sopravvivenza</span><input type="range" min="0" max="1" step="0.1" :value="entry.weight" :aria-label="`Obiettivo: ${goalText}`" @change="setWeight(Number(val($event)))" /><span class="muted">Danno</span></label>
+          <details class="menu"><summary class="button">Build</summary><div class="pop">
+            <label>Build attiva <select :value="entry.id" :disabled="busy" @change="pick(Number(val($event)))"><option v-for="x in builds" :key="x.id" :value="x.id">{{ x.name }}</option></select></label>
+            <label v-if="summary.groups.length">Abilità principale <select :value="summary.mainGroup" :disabled="busy" @change="b.edit({ group: Number(val($event)) })"><option v-for="g in summary.groups" :key="g.index" :value="g.index">{{ skillOf(g) || 'Solo support' }}</option></select></label>
+            <button v-if="!entry.fromPob" class="quiet" @click="form = 'update'">Aggiorna da un codice</button><button v-else class="quiet" @click="b.run(b.reload)">Rileggi da Path of Building</button>
+            <button class="quiet" @click="form = 'new'">Importa un'altra build</button><button class="quiet" @click="rename">Rinomina</button><button class="quiet" @click="remove">Elimina</button>
+            <div v-if="skipped.length" class="stack tight"><h4>Unici che non vuoi</h4><button v-for="n in skipped" :key="n" class="quiet small" :title="`Torna a proporre ${n}`" @click="b.prefs({ skip: skipped.filter(x => x !== n) })">✕ {{ n }}</button></div>
+          </div></details>
+        </div>
+      </div>
+      <p v-if="old && summary" class="notice row spread"><span>L'albero è della {{ version(summary.tree) }}, quello attuale è della {{ version(summary.latestTree) }}.</span><button :disabled="busy" @click="convert">Crea una copia aggiornata</button></p>
+      <component :is="tab.c" v-if="summary" :key="`${entry.id}/${tab.id}`" />
+      <p v-if="summary" class="muted small">Numeri di Path of Building Community {{ state.engine?.version }}, con le condizioni impostate nella build. Dove Path of Building non calcola una riga, l'hub lo scrive.</p>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.files { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem; } .files button { display: grid; text-align: left; white-space: normal; } .name-in { max-width: 24rem; }
+nav a { color: var(--muted); text-decoration: none; padding: .32rem .85rem; border-radius: 6px; white-space: nowrap; } nav a:hover { color: var(--text); } nav a[aria-current] { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
+.weight input { width: 7rem; }
+</style>

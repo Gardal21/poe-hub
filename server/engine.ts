@@ -1,0 +1,127 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { BuildSummary, EngineInfo, Game } from '../shared/types.ts'
+import { ROOT } from './config.ts'
+import { BadRequest } from './farming.ts'
+
+const DIR = path.join(ROOT, 'engine')
+const HOST = path.join(DIR, 'luahost.exe')
+const IDLE = 15 * 60_000, LIMIT = 120_000
+
+type Answer = { ok?: any; error?: string; ready?: boolean; progress?: number; text?: string }
+interface Running { proc: ChildProcess; waiting: ((a: Answer) => void)[]; loaded: string; summary: BuildSummary | null; idle?: NodeJS.Timeout; log: string; onProgress?: (a: Answer) => void }
+const running: Partial<Record<Game, Running>> = {}
+const queue: Partial<Record<Game, Promise<unknown>>> = {}
+
+export function engineInfo(g: Game): EngineInfo | null {
+  const file = path.join(DIR, 'versions.json')
+  if (!fs.existsSync(file) || !fs.existsSync(HOST)) return null
+  return JSON.parse(fs.readFileSync(file, 'utf8'))[g] ?? null
+}
+
+function launch(g: Game, gone: (r: Running) => void): Promise<Running> {
+  if (!engineInfo(g)) throw new BadRequest('Il motore di Path of Building non è installato. Installalo dalla pagina Lega.')
+  const src = path.join(DIR, g, 'src')
+  const proc = spawn(HOST, [path.join(DIR, g, 'runtime'), path.join(ROOT, 'engine-src', 'engine.lua')], { cwd: src, windowsHide: true })
+  const r: Running = { proc, waiting: [], loaded: '', summary: null, log: '' }
+  let rest = ''
+  proc.stdout!.setEncoding('utf8').on('data', (d: string) => {
+    rest += d
+    for (let i; (i = rest.indexOf('\n')) >= 0; rest = rest.slice(i + 1)) {
+      const a: Answer = JSON.parse(rest.slice(0, i))
+      if (a.progress !== undefined) r.onProgress?.(a)
+      else r.waiting.shift()?.(a)
+    }
+  })
+  proc.stderr!.setEncoding('utf8').on('data', (d: string) => { r.log = (r.log + d).slice(-4000) })
+  proc.stdin!.on('error', () => {}) // the exit handler reports it
+  const ended = () => {
+    gone(r)
+    for (const w of r.waiting.splice(0)) w({ error: 'Il motore di calcolo si è fermato. Riprova.' })
+  }
+  proc.on('exit', code => { if (code) console.error(`motore ${g} terminato (${code})\n${r.log}`); ended() })
+  proc.on('error', ended)
+  return new Promise((resolve, reject) => r.waiting.push(a => (a.ready ? resolve(r) : reject(new Error(a.error)))))
+}
+
+async function start(g: Game): Promise<Running> {
+  return running[g] = await launch(g, r => { if (running[g] === r) delete running[g] })
+}
+
+export function stopEngine(g: Game) {
+  running[g]?.proc.kill()
+  delete running[g]
+}
+
+async function send(g: Game, r: Running, q: object): Promise<any> {
+  clearTimeout(r.idle)
+  const limit = setTimeout(() => { console.error(`motore ${g}: tempo scaduto`); stopEngine(g) }, LIMIT)
+  try {
+    const a = await new Promise<Answer>(resolve => { r.waiting.push(resolve); r.proc.stdin!.write(JSON.stringify(q) + '\n') })
+    if (a.error) throw new BadRequest(a.error)
+    return a.ok
+  } finally {
+    clearTimeout(limit)
+    // the engine holds several hundred MB: let it go when nobody uses it
+    r.idle = setTimeout(() => stopEngine(g), IDLE).unref()
+  }
+}
+
+/** A long search in a process of its own, so that the rest of the hub keeps answering. */
+export async function solve(g: Game, b: Loaded, q: { cmd: string }, onProgress: (done: number, text: string) => void, stop: AbortSignal): Promise<any> {
+  const r = await launch(g, () => {})
+  const kill = () => { r.proc.kill() }
+  stop.addEventListener('abort', kill)
+  if (stop.aborted) kill()
+  let limit: NodeJS.Timeout | undefined
+  // no sign of life for a minute means something is stuck
+  const alive = () => { clearTimeout(limit); limit = setTimeout(kill, 60_000) }
+  const say = (m: object) => new Promise<any>((resolve, reject) => {
+    alive()
+    r.waiting.push(a => (a.error ? reject(new BadRequest(a.error)) : resolve(a.ok)))
+    r.proc.stdin!.write(JSON.stringify(m) + '\n')
+  })
+  r.onProgress = a => { alive(); onProgress(a.progress!, a.text ?? '') }
+  try {
+    await say({ cmd: 'load', xml: b.xml, group: b.group ?? undefined })
+    return await say(q)
+  } finally { clearTimeout(limit); stop.removeEventListener('abort', kill); kill() }
+}
+
+/** One request at a time per game: the engine holds a single build. */
+function inTurn<T>(g: Game, job: () => Promise<T>): Promise<T> {
+  const next = (queue[g] ?? Promise.resolve()).then(job, job)
+  queue[g] = next.catch(() => {})
+  return next
+}
+
+export interface Loaded { key: string; xml: string; group: number | null }
+
+export const ask = (g: Game, q: { cmd: string }) => inTurn(g, async () => send(g, running[g] ?? await start(g), q))
+
+export const askBuild = (g: Game, b: Loaded, q: { cmd: string } | null): Promise<any> => inTurn(g, async () => {
+  const r = running[g] ?? await start(g)
+  if (r.loaded !== b.key) {
+    r.loaded = ''
+    r.summary = await send(g, r, { cmd: 'load', xml: b.xml, group: b.group ?? undefined })
+    r.loaded = b.key
+  }
+  if (!q) return r.summary
+  // these change the build in memory: the next request has to load it again
+  if (q.cmd === 'convert' || q.cmd === 'apply') r.loaded = ''
+  return send(g, r, q)
+})
+
+export const update = { running: false, error: null as string | null }
+export function updateEngine() {
+  if (update.running) return
+  Object.assign(update, { running: true, error: null })
+  stopEngine('poe1'); stopEngine('poe2')
+  const p = spawn(process.execPath, [path.join(ROOT, 'scripts', 'engine.mjs')], { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+  let log = ''
+  p.stderr!.on('data', d => { log = (log + d).slice(-2000) })
+  const done = (error: string | null) => { if (error) console.error('aggiornamento motore:', error); Object.assign(update, { running: false, error }) }
+  p.on('error', e => done(e.message))
+  p.on('exit', code => done(code ? `Aggiornamento non riuscito. ${/ENOENT/.test(log) ? 'Serve Git installato.' : log.trim().split('\n').pop()}` : null))
+}

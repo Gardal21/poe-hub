@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import type { AppState, Game } from '../shared/types.ts'
+import { api, when } from './lib.ts'
+import Icon from './ui/Icon.vue'
+import BuildView from './views/BuildView.vue'
+import CraftView from './views/CraftView.vue'
+import FarmingView from './views/FarmingView.vue'
+import HomeView from './views/HomeView.vue'
+import ItemView from './views/ItemView.vue'
+import LeagueView from './views/LeagueView.vue'
+import MarketView from './views/MarketView.vue'
+
+const TABS = [
+  { id: 'home', label: 'Home', view: HomeView },
+  { id: 'build', label: 'Build', view: BuildView },
+  { id: 'item', label: 'Item', view: ItemView },
+  { id: 'crafting', label: 'Crafting', view: CraftView },
+  { id: 'mercato', label: 'Mercato', view: MarketView },
+  { id: 'farming', label: 'Farming', view: FarmingView },
+  { id: 'lega', label: 'Lega', view: LeagueView },
+]
+const state = ref<AppState | null>(null)
+const error = ref('')
+const read = () => {
+  const [g, t, sub] = location.hash.slice(1).split('/')
+  const game = (g === 'poe1' || g === 'poe2' ? g : localStorage.getItem('game') === 'poe1' ? 'poe1' : 'poe2') as Game
+  localStorage.setItem('game', game)
+  return { game, tab: TABS.find(x => x.id === t) ?? TABS[0], sub: sub ?? '' }
+}
+const here = ref(read())
+const go = (g: Game, t: string) => { location.hash = `${g}/${t}` }
+const onHash = () => { const was = here.value; here.value = read(); if (was.tab !== here.value.tab) scrollTo(0, 0) }
+watchEffect(() => { document.documentElement.dataset.game = here.value.game; document.title = `${here.value.tab.label}, PoE Hub` })
+
+const cur = computed(() => state.value?.games[here.value.game])
+const league = computed(() => cur.value?.config.leagues.find(l => l.id === cur.value!.config.current))
+const pending = computed(() => (state.value ? state.value.games.poe1.hoursMissing + state.value.games.poe2.hoursMissing : 0))
+
+let timer = 0
+async function load() {
+  clearTimeout(timer)
+  try { state.value = await api<AppState>('/state'); error.value = '' } catch (e) { error.value = (e as Error).message }
+  timer = window.setTimeout(load, state.value?.syncing || state.value?.engineUpdate.running ? 5_000 : 60_000)
+}
+onMounted(() => { addEventListener('hashchange', onHash); void load() })
+onUnmounted(() => { removeEventListener('hashchange', onHash); clearTimeout(timer) })
+</script>
+
+<template>
+  <div class="shell">
+    <nav class="rail" aria-label="Sezioni">
+      <a v-for="t in TABS" :key="t.id" :href="`#${here.game}/${t.id}`" :aria-current="here.tab.id === t.id ? 'page' : undefined"><Icon :name="t.id" /><span>{{ t.label }}</span></a>
+    </nav>
+    <div class="page">
+      <header class="top">
+        <div class="segmented games" role="group" aria-label="Gioco"><button v-for="g in (['poe1', 'poe2'] as Game[])" :key="g" :aria-pressed="here.game === g" @click="go(g, here.tab.id)">{{ g === 'poe1' ? 'PoE 1' : 'PoE 2' }}</button></div>
+        <p v-if="league" class="where"><b>{{ league.name }}</b> <span class="muted">giorno {{ cur!.day }}</span></p>
+        <p v-if="state?.syncing && pending > 20" class="muted small" role="status">Scarico lo storico prezzi: mancano {{ pending }} ore</p>
+        <div id="board-tools" />
+      </header>
+      <main>
+        <p v-if="error" class="notice" role="alert">{{ error }}</p>
+        <p v-if="cur?.unknownLeagues.length" class="notice">Nei dati GGG c'è una lega nuova: {{ cur.unknownLeagues[0].id }}. <a :href="`#${here.game}/lega`">Aggiungila all'hub</a></p>
+        <component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" />
+      </main>
+      <footer class="muted small">
+        <p>This product isn't affiliated with or endorsed by Grinding Gear Games in any way. Item art © Grinding Gear Games.</p>
+        <p v-if="cur?.lastHour">Prezzi: currency exchange ufficiale GGG, aggiornati al {{ when(cur.lastHour + 3600) }}.</p>
+      </footer>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.shell { display: grid; grid-template-columns: 84px minmax(0, 1fr); min-height: 100vh; background: radial-gradient(70rem 26rem at 60% -8rem, var(--glow), transparent) no-repeat; }
+.rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 4px; padding: 12px 8px; border-right: 1px solid var(--line); background: var(--sunk); }
+.rail a { position: relative; display: grid; justify-items: center; gap: .15rem; padding: .6rem 0 .5rem; font-size: .76rem; color: var(--muted); text-decoration: none; border-radius: 9px; }
+.rail a:hover { color: var(--text); background: var(--surface); } .rail a[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.page { min-width: 0; display: flex; flex-direction: column; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.2rem; padding: .7rem 1.5rem; } #board-tools { margin-left: auto; }
+main { flex: 1; width: 100%; max-width: 1680px; padding: .3rem 1.5rem 2rem; display: grid; gap: 1rem; align-content: start; } main > * { min-width: 0; }
+footer { padding: 1rem 1.5rem 1.6rem; display: flex; flex-wrap: wrap; gap: .3rem 2rem; justify-content: space-between; border-top: 1px solid var(--line); }
+@media (max-width: 760px) {
+  .shell { grid-template-columns: minmax(0, 1fr); } .top, main, footer { padding-inline: .9rem; } main { padding-bottom: 1.5rem; } footer { padding-bottom: 5.5rem; }
+  .rail { position: fixed; z-index: 40; inset: auto 0 0; height: auto; flex-direction: row; justify-content: space-between; gap: 0; padding: 4px 6px; border: 0; border-top: 1px solid var(--line); } .rail a { flex: 1; font-size: .68rem; padding: .4rem 0; }
+}
+</style>

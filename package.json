@@ -1,0 +1,31 @@
+{
+  "name": "poe-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server/main.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "check": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "vendor": "node scripts/vendor.mjs",
+    "engine": "node scripts/engine.mjs"
+  },
+  "dependencies": {
+    "@sindresorhus/fnv1a": "^4.0.0",
+    "neverthrow": "^8.2.0",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.4"
+  }
+}

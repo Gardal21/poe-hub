@@ -1,0 +1,32 @@
+{
+  "policyCheckedOn": "2026-12-23",
+  "poe1": {
+    "label": "Path of Exile 1",
+    "current": "Covens",
+    "base": { "id": "Metadata/Items/Currency/CurrencyRerollRare", "label": "chaos" },
+    "refs": ["Metadata/Items/Currency/CurrencyModValues"],
+    "leagues": [
+      { "id": "Settlers", "name": "Settlers of Kalguur", "patch": "3.25", "start": "2024-07-26T21:00:00Z" },
+      { "id": "Mercenaries", "name": "Mercenaries of Trarthus", "patch": "3.26", "start": "2025-06-13T22:00:00Z" },
+      { "id": "Keepers", "name": "Keepers of the Flame", "patch": "3.27", "start": "2025-10-31T21:00:00Z" },
+      { "id": "Mirage", "name": "Mirage", "patch": "3.28", "start": "2026-03-06T20:00:00Z" },
+      { "id": "Allflame", "name": "Curse of the Allflame", "patch": "3.29", "start": "2026-07-24T22:00:00Z" },
+      { "id": "Covens", "name": "Covens of Umbra", "patch": "3.30", "start": "2026-11-13T20:00:00Z" }
+    ]
+  },
+  "poe2": {
+    "label": "Path of Exile 2",
+    "current": "Conquerors of Wraeclast",
+    "base": { "id": "Metadata/Items/Currency/CurrencyAddModToRare", "label": "exalted" },
+    "refs": ["Metadata/Items/Currency/CurrencyModValues", "Metadata/Items/Currency/CurrencyRerollRare"],
+    "leagues": [
+      { "id": "Early Access", "name": "Early Access", "patch": "0.1", "start": "2024-12-06T20:00:00Z" },
+      { "id": "Dawn of the Hunt", "name": "Dawn of the Hunt", "patch": "0.2", "start": "2025-04-05T00:00:00Z" },
+      { "id": "Rise of the Abyssal", "name": "Rise of the Abyssal", "patch": "0.3", "start": "2025-08-29T23:00:00Z" },
+      { "id": "Fate of the Vaal", "name": "Fate of the Vaal", "patch": "0.4", "start": "2025-12-12T22:00:00Z" },
+      { "id": "Runes of Aldur", "name": "Runes of Aldur", "patch": "0.5", "start": "2026-05-29T23:00:00Z" },
+      { "id": "Forbidden Rites", "name": "Forbidden Rites", "patch": null, "start": "2026-09-04T22:00:00Z" },
+      { "id": "Conquerors of Wraeclast", "name": "Conquerors of Wraeclast", "patch": "1.0", "start": "2026-12-11T21:00:00Z" }
+    ]
+  }
+}
