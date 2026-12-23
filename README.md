@@ -60,4 +60,4 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 
 `npm run check` controlla i tipi, `npm test` esegue i test, `npm run dev` avvia l'interfaccia con ricarica automatica (tieni acceso anche `npm start`).
 
-Calcoli e test girano su Windows e Linux. Dietro un proxy, come nelle sessioni cloud, avvia l'hub con `NODE_USE_ENV_PROXY=1 npm start`, altrimenti i prezzi non si scaricano.
+Calcoli e test girano su Windows e Linux. Per le sessioni cloud di Claude Code le istruzioni sono in `CLAUDE.md`.
