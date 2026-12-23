@@ -2,7 +2,7 @@
 
 Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca mai il gioco.
 
-**Avvio:** doppio clic su `start.cmd`, poi apri <http://localhost:4790>. Serve Node.js 24 o superiore. Al primo avvio scarica lo storico prezzi (qualche minuto); l'hub si può già usare.
+**Avvio:** doppio clic su `start.cmd`: scarica gli aggiornamenti da GitHub, ricostruisce quello che è cambiato e apre <http://localhost:4790>. Servono Node.js 24 o superiore e Git. Senza rete, o se un file cambiato su questo computer impedisce l'aggiornamento, parte la versione che hai già. Al primo avvio scarica lo storico prezzi (qualche minuto); l'hub si può già usare.
 
 ## Sezioni
 
