@@ -2,6 +2,7 @@
 // usage: npm run engine
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { promisify } from 'node:util'
 import path from 'node:path'
 
@@ -35,10 +36,32 @@ async function install([game, repo]) {
   return [game, { version, commit, date }]
 }
 
-const csc = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
-const [versions] = await Promise.all([
-  Promise.all(Object.entries(REPOS).map(install)).then(Object.fromEntries),
-  run(csc, ['/nologo', '/platform:x64', '/optimize', `/out:${path.join(engine, 'luahost.exe')}`, path.join(root, 'engine-src', 'luahost.cs')]),
-])
+/** Windows only: a small program around the LuaJIT library that ships with Path of Building. */
+const buildHost = () => run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+  ['/nologo', '/platform:x64', '/optimize', `/out:${path.join(engine, 'luahost.exe')}`, path.join(root, 'engine-src', 'luahost.cs')])
+
+/** Linux: the same LuaJIT, built from source. Packaged ones are too old for the syntax Path of Building uses. */
+async function buildLuajit() {
+  const dir = path.join(engine, 'luajit')
+  const git = async (...args) => (await run('git', ['-C', dir, ...args])).stdout.trim()
+  if (existsSync(path.join(dir, '.git'))) await git('fetch', '-q')
+  else await run('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', 'https://github.com/LuaJIT/LuaJIT', dir])
+  // each project names the version it is tested with: take the newer of the two
+  const wanted = await Promise.all(Object.keys(REPOS).map(async g =>
+    (await run('git', ['-C', path.join(engine, g), 'show', 'HEAD:Dockerfile'])).stdout.match(/LuaJIT && git checkout ([0-9a-f]{40})/)?.[1] ?? 'origin/v2.1'))
+  const commit = await git('rev-list', '--no-walk', '-n', '1', ...wanted)
+  if (existsSync(path.join(dir, 'src', 'luajit')) && await git('rev-parse', 'HEAD') === commit) return
+  await git('checkout', '-q', '-f', commit)
+  await git('clean', '-xfdq')
+  await run('make', ['-C', dir, `-j${availableParallelism()}`], { maxBuffer: 1 << 26 })
+}
+
+const windows = process.platform === 'win32'
+if (!windows) for (const tool of ['make', 'cc']) await run(tool, ['--version']).catch(() => {
+  console.error(`Serve ${tool} installato (su Ubuntu e Debian: apt install build-essential).`)
+  process.exit(1)
+})
+const [versions] = await Promise.all([Promise.all(Object.entries(REPOS).map(install)).then(Object.fromEntries), windows && buildHost()])
+if (!windows) await buildLuajit()
 writeFileSync(path.join(engine, 'versions.json'), JSON.stringify(versions, null, 2) + '\n')
 console.log(versions)

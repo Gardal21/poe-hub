@@ -2,8 +2,15 @@
 -- Reads one JSON request per line on stdin, writes one JSON answer per line on stdout.
 -- Every number comes from PoB; this file only chooses what to test and compares results.
 local runtime = ...
-package.path = runtime .. "\\lua\\?.lua;" .. runtime .. "\\lua\\?\\init.lua;" .. package.path
-package.cpath = runtime .. "\\?.dll;" .. package.cpath
+local windows = jit.os == "Windows"
+if windows then
+	package.path = runtime .. "\\lua\\?.lua;" .. runtime .. "\\lua\\?\\init.lua;" .. package.path
+	package.cpath = runtime .. "\\?.dll;" .. package.cpath
+else
+	package.path = runtime .. "/lua/?.lua;" .. runtime .. "/lua/?/init.lua;" .. package.path
+	-- PoB ships this module for Windows only; the calculations use it just to put separators in numbers, which are plain ASCII
+	package.preload["lua-utf8"] = function() return string end
+end
 arg = {}
 
 -- stdout carries answers only: PoB's own messages go to stderr
@@ -16,14 +23,14 @@ end
 local t_insert, t_sort, m_min, m_max, m_floor = table.insert, table.sort, math.min, math.max, math.floor
 local ffi = require("ffi")
 ffi.cdef [[
-typedef struct { const uint8_t *next_in; uint32_t avail_in; uint32_t total_in; uint8_t *next_out; uint32_t avail_out; uint32_t total_out;
-	const char *msg; void *state; void *zalloc; void *zfree; void *opaque; int data_type; uint32_t adler; uint32_t reserved; } hub_z_stream;
+typedef struct { const uint8_t *next_in; uint32_t avail_in; unsigned long total_in; uint8_t *next_out; uint32_t avail_out; unsigned long total_out;
+	const char *msg; void *state; void *zalloc; void *zfree; void *opaque; int data_type; unsigned long adler; unsigned long reserved; } hub_z_stream;
 int inflateInit2_(hub_z_stream *s, int bits, const char *version, int size);
 int inflate(hub_z_stream *s, int flush);
 int inflateEnd(hub_z_stream *s);
 const char *zlibVersion(void);
 ]]
-local zlib = ffi.load(runtime .. "\\zlib1.dll")
+local zlib = ffi.load(windows and runtime .. "\\zlib1.dll" or "libz.so.1")
 local function inflate(data)
 	local s = ffi.new("hub_z_stream")
 	if zlib.inflateInit2_(s, 47, zlib.zlibVersion(), ffi.sizeof(s)) ~= 0 then return nil end
@@ -44,25 +51,57 @@ end
 -- PoB stops and waits for a key when it fails to start: fail at once instead
 io.read = function() error("PoB asked for input") end
 
-ffi.cdef [[
+-- every file and folder that matches a pattern with * in it
+local listFiles
+if windows then
+	ffi.cdef [[
 typedef struct { uint32_t attributes; uint32_t created[2]; uint32_t accessed[2]; uint32_t written[2]; uint32_t sizeHigh; uint32_t sizeLow;
 	uint32_t reserved[2]; char name[260]; char shortName[14]; } hub_find_data;
 void *FindFirstFileA(const char *pattern, hub_find_data *data);
 int FindNextFileA(void *handle, hub_find_data *data);
 int FindClose(void *handle);
 ]]
+	function listFiles(pattern)
+		local out, d = {}, ffi.new("hub_find_data")
+		local h = ffi.C.FindFirstFileA(pattern, d)
+		if h == ffi.cast("void *", -1) then return out end
+		repeat
+			out[#out + 1] = { name = ffi.string(d.name), folder = math.floor(d.attributes / 16) % 2 == 1, time = d.written[1] * 4294967296 + d.written[0], size = d.sizeLow }
+		until ffi.C.FindNextFileA(h, d) == 0
+		ffi.C.FindClose(h)
+		return out
+	end
+else
+	-- statx and not stat: its layout is the same on every processor
+	ffi.cdef [[
+typedef struct { size_t count; char **paths; size_t offs; int flags; void *fn[5]; } hub_glob;
+int glob(const char *pattern, int flags, void *onError, hub_glob *found);
+void globfree(hub_glob *found);
+typedef struct { int64_t sec; uint32_t nsec; int32_t pad; } hub_time;
+typedef struct { uint32_t mask, blksize; uint64_t attributes; uint32_t nlink, uid, gid; uint16_t mode, pad; uint64_t ino, size, blocks, attributesMask;
+	hub_time accessed, created, changed, written; uint8_t rest[128]; } hub_statx;
+int statx(int folder, const char *path, int flags, unsigned int mask, hub_statx *out);
+]]
+	function listFiles(pattern)
+		local out, g, s = {}, ffi.new("hub_glob"), ffi.new("hub_statx")
+		if ffi.C.glob(pattern, 0, nil, g) == 0 then
+			for i = 0, tonumber(g.count) - 1 do
+				-- -100: relative to the working folder; 0x7ff: the basic fields
+				if ffi.C.statx(-100, g.paths[i], 0, 0x7ff, s) == 0 then
+					out[#out + 1] = { name = ffi.string(g.paths[i]):match("[^/]*$"), folder = math.floor(s.mode / 4096) == 4, time = tonumber(s.written.sec) + s.written.nsec / 1e9, size = tonumber(s.size) }
+				end
+			end
+		end
+		ffi.C.globfree(g)
+		return out
+	end
+end
 -- PoB looks its jewel tables up with this; without it they are silently left out of the results
 local function fileSearch(pattern, wantFolders)
-	local found, d = {}, ffi.new("hub_find_data")
-	local h = ffi.C.FindFirstFileA(pattern, d)
-	if h == ffi.cast("void *", -1) then return nil end
-	repeat
-		local name, folder = ffi.string(d.name), math.floor(d.attributes / 16) % 2 == 1
-		if folder == (wantFolders or false) and name ~= "." and name ~= ".." then
-			found[#found + 1] = { name = name, time = d.written[1] * 4294967296 + d.written[0], size = d.sizeLow }
-		end
-	until ffi.C.FindNextFileA(h, d) == 0
-	ffi.C.FindClose(h)
+	local found = {}
+	for _, f in ipairs(listFiles(pattern)) do
+		if f.folder == (wantFolders or false) and f.name ~= "." and f.name ~= ".." then found[#found + 1] = f end
+	end
 	if #found == 0 then return nil end
 	local i = 1
 	return {
