@@ -6,7 +6,9 @@ import { ROOT } from './config.ts'
 import { BadRequest } from './farming.ts'
 
 const DIR = path.join(ROOT, 'engine')
-const HOST = path.join(DIR, 'luahost.exe')
+const WINDOWS = process.platform === 'win32'
+/** What runs engine.lua; scripts/engine.mjs builds it. */
+const HOST = path.join(DIR, WINDOWS ? 'luahost.exe' : 'luajit/src/luajit')
 const IDLE = 15 * 60_000, LIMIT = 120_000
 
 type Answer = { ok?: any; error?: string; ready?: boolean; progress?: number; text?: string }
@@ -23,7 +25,8 @@ export function engineInfo(g: Game): EngineInfo | null {
 function launch(g: Game, gone: (r: Running) => void): Promise<Running> {
   if (!engineInfo(g)) throw new BadRequest('Il motore di Path of Building non è installato. Installalo dalla pagina Lega.')
   const src = path.join(DIR, g, 'src')
-  const proc = spawn(HOST, [path.join(DIR, g, 'runtime'), path.join(ROOT, 'engine-src', 'engine.lua')], { cwd: src, windowsHide: true })
+  const runtime = path.join(DIR, g, 'runtime'), script = path.join(ROOT, 'engine-src', 'engine.lua')
+  const proc = spawn(HOST, WINDOWS ? [runtime, script] : [script, runtime], { cwd: src, windowsHide: true })
   const r: Running = { proc, waiting: [], loaded: '', summary: null, log: '' }
   let rest = ''
   proc.stdout!.setEncoding('utf8').on('data', (d: string) => {

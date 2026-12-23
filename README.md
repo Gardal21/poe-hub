@@ -2,7 +2,7 @@
 
 Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca mai il gioco.
 
-**Avvio:** doppio clic su `start.cmd`, poi apri <http://localhost:4790>. Serve Node.js 24 o superiore. Al primo avvio scarica lo storico prezzi (qualche minuto); l'hub si può già usare.
+**Avvio:** doppio clic su `start.cmd`: scarica gli aggiornamenti da GitHub, ricostruisce quello che è cambiato e apre <http://localhost:4790>. Servono Node.js 24 o superiore e Git. Senza rete, o se un file cambiato su questo computer impedisce l'aggiornamento, parte la versione che hai già. Al primo avvio scarica lo storico prezzi (qualche minuto); l'hub si può già usare.
 
 ## Sezioni
 
@@ -23,7 +23,7 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 - Ogni suggerimento mostra cosa migliora e cosa peggiora in tutta la build, sia se lo fai oggi sia con tutto il BiS addosso.
 - **Diario:** ogni cambio fatto dall'hub viene scritto con il suo effetto, e puoi tornare a una versione precedente. Per le build collegate a un file di Path of Building il diario registra i cambi quando apri la pagina Build, ma le modifiche si fanno in Path of Building.
 
-- Servono i calcoli di Path of Building: installali dalla sezione Lega o con `npm run engine` (circa 600 MB, richiede Git).
+- Servono i calcoli di Path of Building: installali dalla sezione Lega o con `npm run engine` (circa 600 MB, richiede Git). Su Linux servono anche `make` e un compilatore C (su Ubuntu `build-essential`): lo script compila la versione di LuaJIT usata da Path of Building.
 - Le build prese dai file di Path of Building restano collegate: l'hub le rilegge ma non le modifica mai.
 - I prezzi di unici e rari vanno scritti a mano: GGG non pubblica un'API per leggerli.
 - **Le percentuali di PoE 2 sono stime.** I pesi dei mod non sono pubblici, quindi ogni tier conta uguale.
@@ -51,7 +51,7 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 - Prezzi: [currency exchange API](https://www.pathofexile.com/developer/docs/reference) ufficiale GGG.
 - Nomi e immagini degli item: [RePoE](https://repoe-fork.github.io). Dati e immagini appartengono a Grinding Gear Games. Le immagini si scaricano quando servono e restano in `data/art`.
 - Lettore di item: [Awakened PoE Trade](https://github.com/SnosMe/awakened-poe-trade) e [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), licenza MIT. In `vendor/` ci sono copie non modificate: non vanno cambiate a mano.
-- Calcoli, mod e pesi: [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) e la versione [PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2), licenza MIT. In `engine/` ci sono copie non modificate; `engine-src/` contiene il programma che le fa girare senza finestra.
+- Calcoli, mod e pesi: [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) e la versione [PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2), licenza MIT. In `engine/` ci sono copie non modificate; `engine-src/` contiene il programma che le fa girare senza finestra. Su Linux `engine/luajit` è [LuaJIT](https://luajit.org), licenza MIT, compilato dai sorgenti ufficiali.
 - Le tue strategie, sessioni, build e upgrade sono in `data/hub.db`: è il file da salvare in un backup.
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
@@ -59,3 +59,5 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 ## Per chi sviluppa
 
 `npm run check` controlla i tipi, `npm test` esegue i test, `npm run dev` avvia l'interfaccia con ricarica automatica (tieni acceso anche `npm start`).
+
+Calcoli e test girano su Windows e Linux. Per le sessioni cloud di Claude Code le istruzioni sono in `CLAUDE.md`.

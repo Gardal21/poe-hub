@@ -16,6 +16,9 @@ import { history, lastHour, leagueDiff, market } from './market.ts'
 import { findTarget, targetPath, targetState } from './targets.ts'
 import { treeOf } from './tree.ts'
 
+// uses the proxy named in the environment, if there is one: cloud sessions reach the network only through it
+http.setGlobalProxyFromEnv?.()
+
 const PORT = Number(process.env.PORT ?? 4790)
 const DIST = path.join(ROOT, 'dist')
 
