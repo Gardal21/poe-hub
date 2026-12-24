@@ -14,7 +14,7 @@ import { record } from './diary.ts'
 import { market } from './market.ts'
 import { targetItems } from './targets.ts'
 import { readTreeLink } from '../shared/treelink.ts'
-import { goesWith, keep, KINDS, treeText, using, versionsOf, withGroup, withKept, type Choice } from './versions.ts'
+import { goesWith, keep, KINDS, treeText, using, versionsOf, withGroup, withKept, withOthers, type Choice } from './versions.ts'
 
 export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; weight: number; active: number; prefs: string; versions: string | null }
 
@@ -150,7 +150,7 @@ export async function buildSummary(id: unknown): Promise<BuildSummary> {
   // the next question will need the build loaded: do it now, while the page is being looked at
   if (known) void askBuild(row.game, l, null, { quiet: true }).catch(() => {})
   const versions = versionsOf(l.xml)
-  return { ...s, key: l.key, ...([versions.tree, versions.items, versions.gems].some(v => v.length > 1) ? { versions } : {}) }
+  return { ...s, key: l.key, ...(KINDS.some(k => versions[k].length > 1) ? { versions } : {}) }
 }
 
 /** Looks at another tree of the same build, with the gear and gems that go with it, or at another set of either. */
@@ -172,15 +172,17 @@ export async function chooseVersion(b: any) {
     db.prepare('UPDATE builds SET versions = ?, main_group = ? WHERE id = ?').run(kept && JSON.stringify(kept), group, row.id)
   } else if (moved.includes('gems')) db.prepare('UPDATE builds SET xml = ?, main_group = NULL WHERE id = ?').run(withGroup(xml, group!), row.id)
   else db.prepare('UPDATE builds SET xml = ? WHERE id = ?').run(xml, row.id)
-  const after = getBuild(row.id), l = loaded(after), what = asked.tree ? 'tree' : moved.includes('items') ? 'items' : 'gems'
+  const after = getBuild(row.id), l = loaded(after), what = asked.tree ? 'tree' : moved[0]
   const name = lists[what].find(x => x.id === want[what])!.name
-  record(after, l, await askBuild(after.game, l, null) as BuildSummary, 'versione', { tree: moved.includes('tree') ? `Passaggio all'albero «${name}»` : `Equipaggiamento e gemme dell'albero «${name}»`, items: `Passaggio all'equipaggiamento «${name}»`, gems: `Passaggio alle gemme «${name}»` }[what])
+  record(after, l, await askBuild(after.game, l, null) as BuildSummary, 'versione', { tree: moved.includes('tree') ? `Passaggio all'albero «${name}»` : `Set dell'albero «${name}»`, items: `Passaggio all'equipaggiamento «${name}»`, gems: `Passaggio alle gemme «${name}»`, options: `Passaggio alla configurazione «${name}»` }[what])
   return { followed: moved.filter(k => k !== what) }
 }
 
 /** Only the tree out of a link or of another build, ready to be tried on this one. */
 export async function treeFrom(b: any) {
   const row = getBuild(b.id), text = String(b.text ?? '').trim()
+  // its own, to close the gaps it has
+  if (b.own) return treeText(loaded(row).xml)
   if (!text) throw new BadRequest('Incolla un link o un codice.')
   if (/atlas-skill-tree/.test(text)) throw new BadRequest('Questo è un albero dell\'atlas: importalo in Farming, nella scheda Albero dell\'atlas.')
   let link: ReturnType<typeof readTreeLink>
@@ -270,14 +272,14 @@ export async function convert(id: unknown) {
   const r = await askBuild(row.game, loaded(row), { cmd: 'convert' })
   const made = insert(row.game, `${row.name} (${r.tree.replace('_', '.')})`, null, r.xml)
   db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
-  return { ...made, lost: r.lost as number }
+  return { ...made, lost: r.lost as number, of: versionsOf(r.xml).tree.length, added: r.added as number, addedElsewhere: r.addedElsewhere as number }
 }
 
 /** Saves a copy with some changes of the tree; the original build is left alone. */
 export async function copyWith(b: any) {
   const row = getBuild(b.id)
-  const r = await askBuild(row.game, loaded(row), { cmd: 'apply', edits: b.edits } as { cmd: string })
-  const made = insert(row.game, String(b.name ?? '').trim() || `${row.name.replace(/( \(albero modificato\))+$/, '')} (albero modificato)`, null, r.xml)
+  const l = loaded(row), r = await askBuild(row.game, l, { cmd: 'apply', edits: b.edits } as { cmd: string })
+  const made = insert(row.game, String(b.name ?? '').trim() || `${row.name.replace(/( \(albero modificato\))+$/, '')} (albero modificato)`, null, withOthers(l.xml, r.xml))
   db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
   return made
 }

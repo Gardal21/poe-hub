@@ -17,11 +17,11 @@ import { RING_POE1, RING_POE2 } from './items.ts'
 export const xml = (g: Game) => fs.readFileSync(new URL(`fixtures/${g}.xml`, import.meta.url), 'utf8')
 export const code = (s: string) => zlib.deflateSync(s).toString('base64').replaceAll('+', '-').replaceAll('/', '_')
 
-/** The same build with a second tree still to be started, no gear for it, and its gems one place further down. */
+/** The same build with a second tree still to be started, one item for it, and its gems one place further down. */
 export const severalTrees = (g: Game) => {
-  const x = xml(g), [spec] = x.match(/<Spec [^>]*>[\s\S]*?<\/Spec>/)!, [gems] = x.match(/<Skill [\s\S]*?<\/Skill>/)!
+  const x = xml(g), [spec] = x.match(/<Spec [^>]*>[\s\S]*?<\/Spec>/)!, [gems] = x.match(/<Skill [\s\S]*?<\/Skill>/)!, [slot] = x.match(/<Slot [^>]*itemId="[1-9]\d*"[^>]*\/>/)!
   return x.replace(spec, `${spec.replace('<Spec ', '<Spec title="Finale" ')}<Spec title="^2Primi passi {a}" ${spec.match(/ascend\S+ (?:ascend\S+ )?classId\S+(?: classInternalId\S+)?/)![0]} masteryEffects="" nodes="" treeVersion="${spec.match(/treeVersion="([^"]+)/)![1]}"></Spec>`)
-    .replace('</ItemSet>', '</ItemSet><ItemSet id="2" title="Niente {a}"></ItemSet>')
+    .replace('</ItemSet>', `</ItemSet><ItemSet id="2" title="Un pezzo {a}">${slot}</ItemSet>`)
     .replace('</SkillSet>', `</SkillSet><SkillSet id="2" title="Prime gemme {a}"><Skill enabled="true" label="" mainActiveSkill="1"></Skill>${gems}</SkillSet>`)
 }
 
@@ -270,7 +270,7 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     expect(await chooseVersion({ id: at, tree: 2 })).toEqual({ followed: ['items', 'gems'] })
     const first = await buildSummary(at)
     expect(first.versions!.now).toMatchObject({ tree: 2, items: 2, gems: 2 })
-    expect([first.passives, first.slots.filter(x => x.item).length, first.skill, first.mainGroup]).toEqual([0, 0, start.skill, 2])
+    expect([first.passives, first.slots.filter(x => x.item).length, first.skill, first.mainGroup]).toEqual([0, 1, start.skill, 2])
     expect(first.profile.TotalEHP).toBeLessThan(start.profile.TotalEHP)
     expect(listDiary(at).map(d => d.kind)).toEqual(['versione', 'inizio'])
     // only the gear: the page can say that it is not the one of this tree
@@ -323,6 +323,39 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     expect([sorted(now.nodes.map(n => n.id)), now.profile]).toEqual([want, whole.profile])
     for (const [text, says] of [['', 'Incolla'], ['ciao', 'non valido'], ['https://poeplanner.com/abc', 'Non riconosco'], ['https://www.pathofexile.com/fullscreen-atlas-skill-tree/AAAABgAAAA==', 'atlas'], [link.slice(0, -40), 'incompleto'], [writeTreeLink('passive-skill-tree', { class: 1, nodes: [] }), 'vuoto'], [code(xml(g === 'poe1' ? 'poe2' : 'poe1')), 'build di PoE']])
       await expect(treeFrom({ id: at, text })).rejects.toThrow(says)
+    deleteBuild(at)
+  }, 90_000)
+  it.skipIf(!has)('says when a node on the way is missing, and joins the tree again', async () => {
+    const whole = await addBuild({ game: g, code: code(xml(g)), name: 'Intera' }), s = await buildSummary(whole.id), tree = await treeOf(whole.id)
+    expect(s.cut).toBeUndefined()
+    // a node on the way with a fair part of the tree behind it
+    const mine = new Set(s.nodes.map(n => n.id)), ways = s.nodes.filter(n => !n.ascendancy && n.id < 65536 && tree.links.filter(([a, b]) => (a === n.id && mine.has(b)) || (b === n.id && mine.has(a))).length > 1)
+    let gap = 0
+    for (const n of ways) {
+      const { used } = await run({ id: whole.id, cmd: 'draft', params: { edits: [{ act: 'drop', id: n.id }] } }) as TreeDraft
+      if (s.passives - used > 7 && used > s.passives / 3) { gap = n.id; break }
+    }
+    expect(gap).toBeGreaterThan(0)
+    deleteBuild(whole.id)
+    const broken = severalTrees(g).replace(new RegExp(`(<Spec title="Finale"[^>]* nodes="[^"]*?)\\b${gap}\\b,?`), '$1'), at = (await addBuild({ game: g, code: code(broken), name: 'Spezzata' })).id, cut = await buildSummary(at)
+    expect(cut.cut!.back).toBeGreaterThan(5)
+    expect(cut.passives).toBeLessThan(s.passives - 5)
+    const own = await treeFrom({ id: at, own: true }), d = await run({ id: at, cmd: 'draft', params: { edits: [{ act: 'import', value: own.value }] } }) as TreeDraft
+    expect([d.lost, d.joined!.length > 0]).toEqual([undefined, true])
+    for (const n of mine) if (n !== gap) expect(d.nodes).toContain(n)
+    // a change of the other tree does not lose what is written of this one
+    const written = getBuild(at).xml!.match(/<Spec [\s\S]*?<\/Spec>/)![0]
+    await chooseVersion({ id: at, tree: 2 })
+    const first = (await run({ id: at, cmd: 'nodes', params: { distance: 5 } })).add[0] as NodeResult
+    await change({ id: at, edits: [{ act: 'take', id: first.id }] })
+    expect((await buildSummary(at)).passives).toBeGreaterThan(0)
+    expect(getBuild(at).xml).toContain(written)
+    // a copy on the newest version closes the gaps of every tree
+    const copy = await convert(at)
+    expect(copy).toMatchObject({ of: 2, added: 0, addedElsewhere: d.joined!.length })
+    await chooseVersion({ id: copy.id, tree: 1 })
+    expect((await buildSummary(copy.id)).cut).toBeUndefined()
+    deleteBuild(copy.id)
     deleteBuild(at)
   }, 90_000)
 })

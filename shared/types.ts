@@ -70,9 +70,9 @@ export interface PobFile { file: string; name: string; modified: string }
 export interface BuildPrefs { locks: Record<string, boolean>; skip: string[] }
 export interface BuildEntry { id: number; name: string; fromPob: boolean; weight: number; group: number | null; active: boolean; prefs: BuildPrefs }
 
-/** One of the trees, sets of gear or sets of gems a build carries. */
-export interface Version { id: number; name: string; /** points spent on a tree, and the league it was made for */ nodes?: number; tree?: string }
-export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; now: { tree: number; items: number; gems: number; options: number }; /** the gear or the gems in use are not the ones made for this tree */ apart?: ('items' | 'gems')[] }
+/** One of the trees, sets of gear, of gems or of options a build carries. */
+export interface Version { id: number; name: string; /** points spent on a tree, and the league it was made for */ nodes?: number; tree?: string; /** a set of gear or gems with nothing in it */ empty?: boolean }
+export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; options: Version[]; now: { tree: number; items: number; gems: number; options: number }; /** what is in use but is not the one made for this tree */ apart?: ('items' | 'gems' | 'options')[] }
 
 export interface BuildItem { name: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
 /** Path of Building's results by their own name: DPS, TotalEHP, Life, FireResist... */
@@ -82,11 +82,15 @@ export interface BuildSummary {
   tree: string; latestTree: string
   /** points spent on the tree, and those the character has at this level with every quest done */
   passives: number; points: number
+  /** Path of Building works out the level from the points spent */
+  autoLevel?: boolean
   profile: Profile
   /** changes with the build */
   key: string
   /** only when there is something to choose from */
   versions?: Versions
+  /** the tree is written with a gap: `nodes` are out of reach, and the node `by` would bring back so many of them */
+  cut?: { nodes: number; by: string; back: number }
   nodes: { id: number; name: string; kind: string; ascendancy?: boolean; lines?: string[] }[]
   stats: { label: string; value: number | 'inf'; percent: boolean }[]
   slots: { slot: string; label: string; item?: BuildItem }[]
@@ -194,6 +198,8 @@ export interface TreeDraft {
   total?: TwoWay; step?: TwoWay
   /** nodes of a tree just imported that this one does not have, and how many of them are on cluster jewels */
   lost?: number; lostGrown?: number
+  /** nodes added to close the gaps of a tree just imported, with how many each one brought back */
+  joined?: { name: string; nodes: number }[]
   /** changes that could not be done, by their place in the list */
   skipped?: number[]
 }

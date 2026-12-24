@@ -164,7 +164,7 @@ const problems = computed(() => {
   const n = now.value
   if (!n) return []
   return [
-    n.used > n.points ? `${points(n.used - n.points)} in più di quelli che hai al livello ${b.summary.value!.level}` : '',
+    n.used > n.points && !b.summary.value!.autoLevel ? `${points(n.used - n.points)} in più di quelli che hai al livello ${b.summary.value!.level}` : '',
     n.ascendancyUsed > n.ascendancyPoints ? `${points(n.ascendancyUsed - n.ascendancyPoints)} ascendancy di troppo` : '',
     ...(n.setUsed ?? []).map((u, i) => (u > n.setPoints! ? `${points(u - n.setPoints!)} di troppo nel set ${i + 1}` : '')),
   ].filter(Boolean)
@@ -196,9 +196,9 @@ async function bring() {
   reading.value = true; note.value = ''; d.error.value = ''
   try {
     const t = await api<{ value: string; name: string; of: number }>('/build/tree-from', { id: b.entry.value!.id, text: from.value })
-    let lost = 0, grown = 0
+    let lost = 0, grown = 0, joined: TreeDraft['joined'] = []
     await d.add({ act: 'import', value: t.value, ...(poe2 ? { attribute: attribute.value } : {}) }, after => {
-      lost = after.lost ?? 0; grown = after.lostGrown ?? 0
+      lost = after.lost ?? 0; grown = after.lostGrown ?? 0; joined = after.joined ?? []
       return `Albero importato${t.name ? ` «${t.name}»` : ''}: ${after.ascendancies.find(a => a.id === after.ascendancy)?.name ?? after.class}, ${points(after.used)}`
     }, `Quell'albero non va su questa build: quasi nessun nodo esiste qui. Controlla che sia di PoE ${poe2 ? 2 : 1} e della stessa lega.`)
     if (d.error.value) return
@@ -206,6 +206,7 @@ async function bring() {
     from.value = ''
     note.value = [
       t.of > 1 ? `Il codice aveva ${t.of} alberi: ho preso quello attivo${t.name ? `, «${t.name}»` : ''}.` : '',
+      ...joined.map(j => `Mancava un nodo di passaggio, «${j.name}»: l'ho aggiunto, o ${j.nodes} nodi restavano staccati.`),
       lost - grown ? `${lost - grown === 1 ? '1 nodo non esiste' : `${lost - grown} nodi non esistono`} nell'albero di questa build, o non si raggiunge${lost - grown === 1 ? '' : 'no'}.` : '',
       grown ? `${grown === 1 ? '1 nodo era' : `${grown} nodi erano`} su cluster jewel che qui non hai: metti prima gli stessi gioielli.` : '',
       poe2 && !t.value.startsWith('<') ? `Il link non dice gli attributi scelti né i punti dei set di armi: i nodi di attributo nuovi sono ${NAMES[attribute.value]}, gli altri punti valgono per tutti e due i set.` : '',
@@ -269,6 +270,7 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
       <div v-else class="stack">
         <Both v-if="total" :c="total" :limit="4" :class="{ stale: d.now.loading.value || d.busy.value > 0 }" />
         <p v-if="problems.length" class="notice small">Hai speso {{ problems.join(', ') }}.</p>
+        <p v-if="b.summary.value!.autoLevel && spare < 0" class="muted small">Questa build ha il livello automatico: salvando passa a quello che serve per {{ points(now!.used) }}.</p>
         <div class="row">
           <button v-if="!b.entry.value?.fromPob" class="primary" :disabled="b.busy.value || d.busy.value > 0" @click="save">Salva nella build</button>
           <button :disabled="b.busy.value || d.busy.value > 0" @click="saveCopy">Salva come copia</button>

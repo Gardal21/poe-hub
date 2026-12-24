@@ -4,23 +4,25 @@ import { BadRequest } from './errors.ts'
 // A build of Path of Building can hold several trees, sets of gear, of gems and of options, one for each moment of the character:
 // attributes in its text say which are in use. Choosing others changes those attributes and nothing else.
 const PARTS = {
-  tree: { list: 'Tree', using: 'activeSpec', one: 'Spec' }, items: { list: 'Items', using: 'activeItemSet', one: 'ItemSet' },
-  gems: { list: 'Skills', using: 'activeSkillSet', one: 'SkillSet' }, options: { list: 'Config', using: 'activeConfigSet', one: 'ConfigSet' },
+  tree: { list: 'Tree', using: 'activeSpec', one: 'Spec', holds: null }, items: { list: 'Items', using: 'activeItemSet', one: 'ItemSet', holds: /<Slot\s[^>]*itemId="[1-9]/ },
+  gems: { list: 'Skills', using: 'activeSkillSet', one: 'SkillSet', holds: /<Gem\s/ }, options: { list: 'Config', using: 'activeConfigSet', one: 'ConfigSet', holds: null },
 } as const
 export type Part = keyof typeof PARTS
 export const KINDS = Object.keys(PARTS) as Part[]
 export type Choice = Record<Part, number>
 
-const tags = (xml: string, name: string) => [...xml.matchAll(new RegExp(`<${name}((?:\\s+[\\w:-]+="[^"]*")*)\\s*/?>`, 'g'))]
+const tags = (xml: string, name: string): RegExpExecArray[] => [...xml.matchAll(new RegExp(`<${name}((?:\\s+[\\w:-]+="[^"]*")*)\\s*/?>`, 'g'))]
 const attr = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'' }
 /** Titles may have colours, and between braces the marks that tie a tree to its gear and gems. */
 const text = (s = '') => s.replace(/&(\w+);/g, (all, n) => ENTITIES[n] ?? all).replace(/\^x[\da-f]{6}|\^\d/gi, '').trim()
 const plain = (title: string) => title.replace(/\{[\w,]+\}/g, '').trim()
 
+/** From the opening tag to the closing one. */
+const whole = (xml: string, t: RegExpExecArray, name: string) => xml.slice(t.index, t[0].endsWith('/>') ? t.index + t[0].length : xml.indexOf(`</${name}>`, t.index) + name.length + 3)
 function read(xml: string, part: Part) {
   const p = PARTS[part], top = tags(xml, p.list)[0]?.[1] ?? ''
-  const list = tags(xml, p.one).map(([, t], i) => ({ id: part === 'tree' ? i + 1 : Number(attr(t, 'id') ?? i + 1), title: text(attr(t, 'title')), tag: t }))
+  const list = tags(xml, p.one).map((m, i) => ({ id: part === 'tree' ? i + 1 : Number(attr(m[1], 'id') ?? i + 1), title: text(attr(m[1], 'title')), tag: m[1], empty: !!p.holds && !p.holds.test(whole(xml, m, p.one)) }))
   const using = Number(attr(top, p.using) ?? 1)
   return { list, now: list.some(x => x.id === using) ? using : list[0]?.id ?? 1 }
 }
@@ -28,11 +30,11 @@ function read(xml: string, part: Part) {
 export function versionsOf(xml: string): Versions {
   const named = (part: Part): Version[] => read(xml, part).list.map((x, i) => ({
     id: x.id, name: plain(x.title) || `Senza nome ${i + 1}`,
-    ...(part === 'tree' ? { nodes: pointsOf(x.tag), tree: attr(x.tag, 'treeVersion')?.replace(/_[a-z].*$/, '').replace('_', '.') } : {}),
+    ...(part === 'tree' ? { nodes: pointsOf(x.tag), tree: attr(x.tag, 'treeVersion')?.replace(/_[a-z].*$/, '').replace('_', '.') } : {}), ...(x.empty ? { empty: true } : {}),
   }))
   const now = Object.fromEntries(KINDS.map(k => [k, read(xml, k).now])) as Choice, own = goesWith(xml, now.tree)
-  const apart = (['items', 'gems'] as const).filter(k => own[k] !== undefined && own[k] !== now[k])
-  return { tree: named('tree'), items: named('items'), gems: named('gems'), now, ...(apart.length ? { apart } : {}) }
+  const apart = (['items', 'gems', 'options'] as const).filter(k => own[k] !== undefined && own[k] !== now[k])
+  return { tree: named('tree'), items: named('items'), gems: named('gems'), options: named('options'), now, ...(apart.length ? { apart } : {}) }
 }
 /** Points spent, ascendancy included: the list also has the nodes where class and ascendancies start. */
 function pointsOf(tag: string) {
@@ -40,16 +42,17 @@ function pointsOf(tag: string) {
   return Math.max(0, all - 1 - ['ascendClassId', 'secondaryAscendClassId'].filter(k => Number(attr(tag, k) ?? 0) > 0).length)
 }
 
-/** What goes with a tree: the sets with its name, or with one of its marks. A part with nothing of the kind stays as it is. */
+/** What goes with a tree: the sets with its name, or with one of its marks. A part with nothing of the kind stays as it is, and so it
+    does when the set is still empty: guides have some, only named. */
 export function goesWith(xml: string, tree: number): Partial<Choice> {
   const title = read(xml, 'tree').list.find(x => x.id === tree)?.title
   if (!title) return {}
   const marks = (t: string) => t.match(/\{([\w,]+)\}/)?.[1].split(',') ?? []
   const out: Partial<Choice> = {}
   for (const part of ['items', 'gems', 'options'] as const) {
-    const { list } = read(xml, part), mine = marks(title)
+    const { list: all } = read(xml, part), list = all.filter(x => !x.empty), mine = marks(title)
     const same = list.find(x => marks(x.title).some(m => mine.includes(m))) ?? list.find(x => plain(x.title) && plain(x.title).toLowerCase() === plain(title).toLowerCase())
-    if (same && list.length > 1) out[part] = same.id
+    if (same && all.length > 1) out[part] = same.id
   }
   return out
 }
@@ -92,6 +95,17 @@ export function withKept(file: string, kept: Kept) {
 export function treeText(xml: string) {
   const { list, now } = read(xml, 'tree'), t = tags(xml, 'Spec')[now - 1]
   if (!t) throw new BadRequest('In questo codice non c\'è un albero.')
-  const end = t[0].endsWith('/>') ? t.index + t[0].length : xml.indexOf('</Spec>', t.index) + '</Spec>'.length
-  return { value: xml.slice(t.index, end), name: plain(list[now - 1].title), of: list.length }
+  return { value: whole(xml, t, 'Spec'), name: plain(list[now - 1].title), of: list.length }
+}
+
+/** After a change Path of Building writes the other trees too, without the nodes it could not reach: they go back as they were. */
+export function withOthers(before: string, after: string) {
+  const old = tags(before, 'Spec'), fresh = tags(after, 'Spec'), { now } = read(after, 'tree')
+  if (old.length !== fresh.length) return after
+  for (let i = fresh.length - 1; i >= 0; i--) {
+    if (i === now - 1) continue
+    const text = whole(after, fresh[i], 'Spec')
+    after = after.slice(0, fresh[i].index) + whole(before, old[i], 'Spec') + after.slice(fresh[i].index + text.length)
+  }
+  return after
 }
