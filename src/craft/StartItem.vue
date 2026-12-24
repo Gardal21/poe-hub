@@ -10,16 +10,16 @@ const props = defineProps<{ game: Game; base: string; pool: CraftPool | null; it
 const emit = defineEmits<{ change: [item: CraftItem]; pick: [key: string]; paste: [text: string]; want: [key: string, tier: number] }>()
 const text = ref(''), keyOf = (g: GearItem, i: number) => `${i}|${g.slot}`
 const groups = computed(() => [...Map.groupBy((props.gear ?? []).map((g, i) => ({ g, key: keyOf(g, i) })), x => (x.g.kept ? 'Da valutare' : 'Addosso'))])
-const cap = computed(() => (props.item.rarity === 2 ? 3 : props.item.rarity)), room = (side: string) => props.item.mods.filter(m => m.side === side).length < cap.value
+const most = computed(() => props.pool?.most ?? 3), cap = computed(() => (props.item.rarity === 2 ? most.value : props.item.rarity)), room = (side: string) => props.item.mods.filter(m => m.side === side).length < cap.value
 const set = (mods: CraftMod[], rarity = props.item.rarity) => emit('change', { ...props.item, rarity, mods })
 const series = (m: CraftMod) => props.pool?.list.find(s => s.key === m.key)
 function tier(at: number, n: number) { const s = series(props.item.mods[at])!, t = s.tiers[n - 1]; set(props.item.mods.map((m, i) => (i === at ? { ...m, tier: n, level: t.level, affix: t.affix, text: t.text } : m))) }
 const drop = (at: number) => set(props.item.mods.filter((_, i) => i !== at))
-/** Fractured: one modifier at most. */
-const lock = (at: number) => set(props.item.mods.map((m, i) => { const { fractured, ...rest } = m; return i === at && !fractured ? { ...rest, fractured: true } : rest }))
+/** Fractured: one modifier at most in PoE 1, any number in PoE 2 thanks to Forgemarks. */
+const lock = (at: number) => set(props.item.mods.map((m, i) => { const { fractured, ...rest } = m; return i === at ? (fractured ? rest : { ...rest, fractured: true }) : props.game === 'poe2' ? m : rest }))
 function rarity(r: 0 | 1 | 2) {
-  const most = r === 2 ? 3 : r, count = { Prefix: 0, Suffix: 0 }
-  set(props.item.mods.filter(m => ++count[m.side] <= most), r)
+  const cap = r === 2 ? most.value : r, count = { Prefix: 0, Suffix: 0 }
+  set(props.item.mods.filter(m => ++count[m.side] <= cap), r)
 }
 const free = computed(() => (['Prefix', 'Suffix'] as const).filter(room).map(side => ({
   side, title: side === 'Prefix' ? 'Prefissi' : 'Suffissi',
@@ -28,7 +28,7 @@ const free = computed(() => (['Prefix', 'Suffix'] as const).filter(room).map(sid
 function add(v: string) {
   const s = props.pool?.list.find(x => x.key === v), side = v === 'other-Prefix' ? 'Prefix' : v === 'other-Suffix' ? 'Suffix' : s?.side
   if (!side) return
-  const made = (s: CraftSeries): CraftMod => ({ key: s.key, side: s.side, group: s.group, tier: 1, level: s.tiers[0].level, affix: s.tiers[0].affix, text: s.tiers[0].text, ...(s.source === 'veiled' || s.source === 'desecrated' ? { special: true } : {}) })
+  const made = (s: CraftSeries): CraftMod => ({ key: s.key, side: s.side, group: s.group, tier: 1, level: s.tiers[0].level, affix: s.tiers[0].affix, text: s.tiers[0].text, ...(s.source === 'veiled' || s.source === 'desecrated' ? { special: true } : {}), ...(s.source === 'bloodforged' ? { fractured: true } : {}), ...(s.source === 'emotion' ? { crafted: true } : {}) })
   let n = 0
   while (props.item.mods.some(m => m.key === `altro-m${n}`)) n++
   set([...props.item.mods, s ? made(s) : { key: `altro-m${n}`, side, group: `altro-m${n}`, tier: 0, level: 1, affix: '', text: [side === 'Prefix' ? 'un prefisso qualunque' : 'un suffisso qualunque'] }])
@@ -50,7 +50,7 @@ const kept = (m: CraftMod) => props.wants.has(m.key) && m.tier > 0 && m.tier <= 
       <div class="row"><Art :game="game" :base="base" :size="38" /><b class="grow">{{ base }}</b><label class="small">Rarità <select :value="item.rarity" @change="rarity(Number(($event.target as HTMLSelectElement).value) as 0 | 1 | 2)"><option :value="0">Bianco</option><option :value="1">Magico</option><option :value="2">Raro</option></select></label></div>
       <ul v-if="item.mods.length" class="list">
         <li v-for="(m, i) in item.mods" :key="m.key">
-          <p><span class="mod">{{ m.text.join(' / ') }}</span><span class="muted small block">{{ m.side === 'Prefix' ? 'Prefisso' : 'Suffisso' }}{{ m.crafted ? ', dal banco' : '' }}{{ m.special ? (game === 'poe2' ? ', dissacrato' : ', svelato') : '' }}{{ m.fractured ? ', fratturato' : '' }}{{ m.tier || m.crafted ? '' : ', conta come mod che non serve' }}</span></p>
+          <p><span class="mod">{{ m.text.join(' / ') }}</span><span class="muted small block">{{ m.side === 'Prefix' ? 'Prefisso' : 'Suffisso' }}{{ m.crafted ? (game === 'poe2' ? ', Crafted' : ', dal banco') : '' }}{{ m.special ? (game === 'poe2' ? ', dissacrato' : ', svelato') : '' }}{{ m.fractured ? ', fratturato' : '' }}{{ m.tier || m.crafted ? '' : ', conta come mod che non serve' }}</span></p>
           <div class="acts">
             <select v-if="series(m) && m.tier" :value="m.tier" :aria-label="`Tier di ${m.text[0]}`" @change="tier(i, Number(($event.target as HTMLSelectElement).value))"><option v-for="(_, n) in series(m)!.tiers" :key="n" :value="n + 1">T{{ n + 1 }}</option></select>
             <button v-if="series(m) && m.tier" :aria-pressed="kept(m)" :title="kept(m) ? 'Fa parte dell\'item che vuoi' : 'Aggiungilo a quelli che vuoi'" @click="emit('want', m.key, m.tier)">{{ kept(m) ? 'Tenuto' : 'Tieni' }}</button>

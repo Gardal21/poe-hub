@@ -9,22 +9,26 @@ export function checkWants(t: Target, input: unknown): Want[] {
   const wants = (Array.isArray(input) ? input : []).map(w => ({ key: String(w?.key), tier: Number(w?.tier) }))
   const found = wants.map(w => t.list.find(s => s.key === w.key && s.source !== 'genesis'))
   if (found.some((s, i) => !s || !(wants[i].tier >= 1 && wants[i].tier <= s.tiers.length))) throw new BadRequest('Uno dei mod scelti non esce su questa base a questo livello.')
-  for (const side of ['Prefix', 'Suffix']) if (found.filter(s => s!.side === side).length > 3) throw new BadRequest(`Al massimo 3 ${side === 'Prefix' ? 'prefissi' : 'suffissi'}.`)
+  for (const side of ['Prefix', 'Suffix']) if (found.filter(s => s!.side === side).length > (t.base.type === 'Jewel' ? 2 : 3)) throw new BadRequest(`Al massimo ${t.base.type === 'Jewel' ? 2 : 3} ${side === 'Prefix' ? 'prefissi' : 'suffissi'}.`)
   if (new Set(found.map(s => `${s!.side}|${s!.group}`)).size < found.length) throw new BadRequest('Due dei mod scelti si escludono a vicenda: non possono stare sullo stesso item.')
+  if (found.filter(s => s!.source === 'bloodforged').length > 1) throw new BadRequest('Un item può avere un solo mod Bloodforged.')
+  if (found.filter(s => s!.source === 'emotion').length > 1) throw new BadRequest('Un jewel può avere un solo mod dato da una Liquid Emotion.')
   if (found.filter(s => s!.source === 'veiled').length > 1) throw new BadRequest('Un item può avere un solo mod svelato.')
   return wants
 }
 /** Whatever the page sends becomes an item the rules can read: modifiers of the base are looked up again. */
 export function checkItem(t: Target, input: any): CraftItem {
-  const rarity = [0, 1, 2].includes(input?.rarity) ? input.rarity as 0 | 1 | 2 : 0, cap = rarity === 2 ? 3 : rarity
+  const rarity = [0, 1, 2].includes(input?.rarity) ? input.rarity as 0 | 1 | 2 : 0, most = t.base.type === 'Jewel' ? 2 : 3, cap = rarity === 2 ? most : rarity
   const mods = (Array.isArray(input?.mods) ? input.mods.slice(0, 6) : []).map((m: any): CraftMod => {
     const s = t.list.find(x => x.key === m?.key), tier = Number(m?.tier), at = s?.tiers[tier - 1], side = s?.side ?? (m?.side === 'Suffix' ? 'Suffix' : 'Prefix'), flags = { ...(m?.fractured ? { fractured: true } : {}), ...(m?.crafted ? { crafted: true } : {}), ...(m?.special ? { special: true } : {}) }
     const text = (Array.isArray(m?.text) ? m.text : []).slice(0, 4).map((x: unknown) => String(x).slice(0, 200))
-    return s && at && !m.crafted ? { key: s.key, side, group: s.group, tier, level: at.level, affix: at.affix, text: at.text, ...flags }
+    // what the bench gives has values of its own; what is crafted in PoE 2 is a modifier like the others
+    return s && at && !(m.crafted && t.g === 'poe1') ? { key: s.key, side, group: s.group, tier, level: at.level, affix: at.affix, text: at.text, ...flags }
       : { key: String(m?.key ?? '').slice(0, 200), side, group: s?.group ?? String(m?.group ?? m?.key ?? '').slice(0, 200), tier: s && at ? tier : 0, level: 1, affix: String(m?.affix ?? '').slice(0, 80), text, ...flags }
   })
-  for (const side of ['Prefix', 'Suffix']) if (mods.filter((m: CraftMod) => m.side === side).length > cap) throw new BadRequest(rarity === 2 ? `Un raro ha al massimo 3 ${side === 'Prefix' ? 'prefissi' : 'suffissi'}.` : rarity ? 'Un item magico ha al massimo un prefisso e un suffisso.' : 'Un item normale non ha mod.')
+  for (const side of ['Prefix', 'Suffix']) if (mods.filter((m: CraftMod) => m.side === side).length > cap) throw new BadRequest(rarity === 2 ? `Un ${most === 3 ? 'raro' : 'jewel raro'} ha al massimo ${most} ${side === 'Prefix' ? 'prefissi' : 'suffissi'}.` : rarity ? 'Un item magico ha al massimo un prefisso e un suffisso.' : 'Un item normale non ha mod.')
   if (mods.filter((m: CraftMod) => m.special).length > 1) throw new BadRequest(`Un item può avere un solo mod ${t.g === 'poe2' ? 'dissacrato' : 'svelato'}.`)
+  if (t.g === 'poe2' && mods.filter((m: CraftMod) => m.crafted).length > 1) throw new BadRequest('Un item può avere un solo mod Crafted.')
   // a modifier that only the influence can give says that it is there already
   const influenced = t.later && (input?.influenced || mods.some((m: CraftMod) => m.tier && t.list.find(s => s.key === m.key)!.tiers[m.tier - 1].before === 0))
   return { rarity, mods, ...(influenced ? { influenced: true } : {}), ...(input?.corrupted ? { corrupted: true } : {}) }
@@ -146,7 +150,7 @@ export class Planner {
   }
   /** One of them. It stops at every step: hard goals take seconds, and by then the page may have moved on. */
   route(id: string, code: number, stop: () => boolean = () => false): CraftRoute | null {
-    const { allowed, core, keep } = ROUTES[id], blank = keep && !(id === 'mine' && this.state(code).fractured !== null), fits = (w: Way) => allowed(w) && !(blank && w.id === 'Orb of Scouring'), mine = this.ways.filter(fits)
+    const { allowed, core, keep } = ROUTES[id], blank = keep && !(id === 'mine' && this.state(code).fractured.length), fits = (w: Way) => allowed(w) && !(blank && w.id === 'Orb of Scouring'), mine = this.ways.filter(fits)
     const work = this.everything && mine.every(ROUTES.best.allowed) ? this.full.simpler(code, fits, keep) : new Road(this.shop, mine, keep, undefined, this.everything?.most(this.everything.space.reach(code))).simpler(code)
     let step = work.next()
     while (!step.done) { if (stop()) return null; step = work.next() }
@@ -157,10 +161,10 @@ export class Planner {
 
   private state(code: number): CraftState {
     const k = this.shop.wants.length
-    if (code === GOAL || code === LOST) return { rarity: 2, good: code === GOAL ? this.shop.wants.map((_, i) => i) : [], bad: [], prefixes: 0, suffixes: 0, fractured: null, special: null, influenced: false, end: code === GOAL ? 'done' : 'lost' }
+    if (code === GOAL || code === LOST) return { rarity: 2, good: code === GOAL ? this.shop.wants.map((_, i) => i) : [], bad: [], prefixes: 0, suffixes: 0, fractured: [], special: null, influenced: false, end: code === GOAL ? 'done' : 'lost' }
     const x = this.shop.model.state(code), of = (n: number) => x.status.flatMap((v, i) => (v === n ? [i] : []))
     const which = (n: number) => (!n ? null : n <= k ? n - 1 : n === k + 1 ? 'prefix' : 'suffix')
-    return { rarity: x.rarity, good: of(1), bad: of(2), prefixes: x.junk[0], suffixes: x.junk[1], fractured: which(x.fractured), special: which(x.mark), influenced: x.zone === 1 }
+    return { rarity: x.rarity, good: of(1), bad: of(2), prefixes: x.junk[0], suffixes: x.junk[1], fractured: [...x.locked.flatMap((on, i) => (on ? [i] : [])), ...new Array(x.held[0]).fill('prefix'), ...new Array(x.held[1]).fill('suffix')], special: which(x.mark), influenced: x.zone === 1 }
   }
 
   private describe(id: string, code: number): CraftRoute | null {
@@ -253,12 +257,16 @@ const ROUTES: Record<string, { name: string; g?: 'poe1' | 'poe2'; core?: boolean
   '-abyss': { g: 'poe2', name: "Senza ossa dell'Abyss", allowed: no('abyss') },
   '-catalyst': { g: 'poe2', name: 'Senza catalizzatori', allowed: no('catalyst') },
   '-homogen': { g: 'poe2', name: 'Senza omen Homogenising', allowed: no('homogen') },
+  '-forge': { g: 'poe2', name: 'Senza Forgemark', allowed: no('forge') },
+  '-emotion': { g: 'poe2', name: 'Senza Liquid Emotion', allowed: no('emotion') },
   '-better': { g: 'poe2', name: 'Senza orb Greater e Perfect', allowed: no('better') },
-  simple: { g: 'poe2', name: 'Solo orb, senza omen, essenze, ossa e Fracturing', allowed: no('omen', 'essence', 'fracture', 'abyss', 'alloy') },
-  abyss: { g: 'poe2', core: true, name: "Con orb e ossa dell'Abyss", allowed: no('essence', 'alloy', 'catalyst', 'homogen', 'fracture') },
-  alloy: { g: 'poe2', core: true, name: 'Con orb e Alloy', allowed: no('essence', 'abyss', 'catalyst', 'homogen', 'fracture') },
-  catalyst: { g: 'poe2', core: true, name: 'Con orb e catalizzatori', allowed: no('essence', 'abyss', 'alloy', 'homogen', 'fracture') },
-  homogen: { g: 'poe2', core: true, name: 'Con orb e omen Homogenising', allowed: no('essence', 'abyss', 'alloy', 'catalyst', 'fracture') },
+  simple: { g: 'poe2', name: 'Solo orb, senza omen, essenze, ossa, Forgemark e Fracturing', allowed: no('omen', 'essence', 'fracture', 'abyss', 'alloy', 'forge', 'emotion') },
+  abyss: { g: 'poe2', core: true, name: "Con orb e ossa dell'Abyss", allowed: no('essence', 'alloy', 'catalyst', 'homogen', 'fracture', 'forge', 'emotion') },
+  alloy: { g: 'poe2', core: true, name: 'Con orb e Alloy', allowed: no('essence', 'abyss', 'catalyst', 'homogen', 'fracture', 'forge') },
+  catalyst: { g: 'poe2', core: true, name: 'Con orb e catalizzatori', allowed: no('essence', 'abyss', 'alloy', 'homogen', 'fracture', 'forge') },
+  homogen: { g: 'poe2', core: true, name: 'Con orb e omen Homogenising', allowed: no('essence', 'abyss', 'alloy', 'catalyst', 'fracture', 'forge', 'emotion') },
+  forge: { g: 'poe2', core: true, name: 'Con orb e Forgemark', allowed: no('essence', 'abyss', 'alloy', 'catalyst', 'homogen', 'fracture', 'emotion') },
+  emotion: { g: 'poe2', core: true, name: 'Con orb e Liquid Emotion', allowed: no('abyss', 'homogen', 'fracture', 'forge') },
   corrupt: { g: 'poe2', core: true, name: 'Con Omen of Putrefaction: alla fine è corrotto', allowed: w => w.kinds.includes('corrupt') || [FRESH, 'Orb of Alchemy'].includes(w.id) },
 }
 
@@ -314,7 +322,8 @@ export async function craftPlay(b: any, table: PriceTable, rnd: () => number = M
     if (!w || !act(w)) throw new BadRequest('Questa orb non si può usare sull\'item com\'è adesso.')
   }
   const code = readItem(shop, item), seen = new Set<string>()
-  const done = p.done(item), a = planned && !done ? p.advise(route, item) : null
+  // without a strategy to follow it would have to look for one, as long as the page does when asked
+  const done = p.done(item), a = planned && !done && (Array.isArray(b.steps) || b.action === 'auto') ? p.advise(route, item) : null
   return {
     item, done, advice: a && { way: a.way, chance: a.chance, left: a.left }, log, used, spent: shop.parts([...spent]),
     ways: shop.ways.filter(w => shop.model.fits(w.needs, code) && !seen.has(w.id) && seen.add(w.id)).map(w => p.show(w)),

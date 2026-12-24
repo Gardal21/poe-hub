@@ -80,6 +80,7 @@ watch(setup, async s => {
   } catch (e) { if (turn === ticket) { pool.value = null; loaded = ''; error.value = (e as Error).message } }
 })
 
+const most = computed(() => pool.value?.most ?? 3)
 const chosen = computed(() => [...wants.value.keys()].flatMap(k => pool.value?.list.find(s => s.key === k) ?? []))
 const names = computed(() => chosen.value.map(s => brief(s.tiers[0].text)))
 const warn = ref('')
@@ -87,9 +88,11 @@ function toggle(s: CraftSeries) {
   const w = new Map(wants.value)
   warn.value = ''
   if (!w.delete(s.key)) {
-    if (chosen.value.filter(x => x.side === s.side).length >= 3) { warn.value = `Hai già scelto 3 ${s.side === 'Prefix' ? 'prefissi' : 'suffissi'}: togline uno.`; return }
+    if (chosen.value.filter(x => x.side === s.side).length >= most.value) { warn.value = `Hai già scelto ${most.value} ${s.side === 'Prefix' ? 'prefissi' : 'suffissi'}: togline uno.`; return }
     const twin = chosen.value.find(x => x.group === s.group && x.side === s.side)
     if (s.source === 'veiled' && chosen.value.some(x => x.source === 'veiled')) { warn.value = 'Un item può avere un solo mod svelato: togli l\'altro.'; return }
+    if (s.source === 'bloodforged' && chosen.value.some(x => x.source === 'bloodforged')) { warn.value = 'Un item può avere un solo mod Bloodforged: togli l\'altro.'; return }
+    if (s.source === 'emotion' && chosen.value.some(x => x.source === 'emotion')) { warn.value = 'Un jewel può avere un solo mod dato da una Liquid Emotion: togli l\'altro.'; return }
     if (twin) { warn.value = `Non può stare insieme a "${brief(twin.tiers[0].text)}": il gioco li esclude a vicenda.`; return }
     w.set(s.key, Math.min(2, s.tiers.length))
   }
@@ -128,7 +131,7 @@ function pick(key: string) {
   picked.value = key
   const g = gear.value?.[parseInt(key)], b = g && find(g.item.base)
   if (!g || !b) { source = null; mine.value = { rarity: 2, mods: [] }; return }
-  void take(b, g.item.ilvl, g.influences, list => ({ rarity: RARITY[g.item.rarity] ?? 2, mods: explain(g.mods, list) }))
+  void take(b, g.item.ilvl, g.influences, list => ({ rarity: RARITY[g.item.rarity] ?? 2, mods: explain(g.mods, list, b.type === 'Jewel' ? 2 : 3) }))
 }
 /** The worn item that a target of the build would replace: a craft can start from it too. */
 const rival = computed(() => { const i = from.value ? (gear.value ?? []).findIndex(g => g.slot === from.value && !g.kept && !g.corrupted) : -1; return i < 0 ? null : { key: `${i}|${from.value}`, item: gear.value![i].item } })
@@ -177,6 +180,9 @@ function setPrice(name: string, text: string) {
 // ---- the strategy
 const wanted = computed(() => [...wants.value].map(([key, tier]) => ({ key, tier })))
 const request = computed(() => ({ ...setup.value, wants: wanted.value, basePrice: Number(basePrice.value) || 0 }))
+/** For the bench: a new base has to load before the choices made on the old one can be checked against it. */
+const settled = ref(request.value)
+watch([request, pool], () => { if (loaded === JSON.stringify(setup.value)) settled.value = request.value })
 /** Work for a goal that has changed is called off. */
 let work = new AbortController()
 watch([request, start], () => { work.abort(); looking.value = 0; plan.value = null; route.value = 'best'; target.value = null; effect.value = null; said.value = '' }, { deep: true })
@@ -245,7 +251,7 @@ const verdict = computed(() => {
       : `Siamo lì: craftarlo costa in media ${num(craft)} divine, ma con il rischio di spendere molto di più. Comprarlo è più sicuro.`
 })
 const missing = computed(() => plan.value?.manual.filter(m => m.price === null).length ?? 0)
-const slotsLeft = (side: string) => Math.max(0, 3 - chosen.value.filter(s => s.side === side).length)
+const slotsLeft = (side: string) => Math.max(0, most.value - chosen.value.filter(s => s.side === side).length)
 const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }, { id: 'goal', title: 'L\'item che vuoi', w: 4 }, { id: 'plan', title: 'Strategia migliore', w: 7 }, { id: 'bench', title: 'Banco di prova', w: 5 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 7 }, { id: 'buy', title: 'Craftare o comprare', w: 5 }].filter(p => plan.value || ['mods', 'goal', 'bench'].includes(p.id)))
 </script>
 
@@ -312,7 +318,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
         </details>
       </div></template>
 
-      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :request="asked && plan ? asked.request : request" :start="asked && plan ? asked.start : start" :route="plan ? current?.id ?? 'best' : 'best'" :steps="plan ? current?.steps.map(s => s.id) : undefined" :money="cost" /></template>
+      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :request="asked && plan ? asked.request : settled" :start="asked && plan ? asked.start : start" :route="plan ? current?.id ?? 'best' : 'best'" :steps="plan ? current?.steps.map(s => s.id) : undefined" :money="cost" /></template>
 
       <template #build>
         <p v-if="!build" class="empty">Importa una build per vedere cosa cambia con questo item.</p>

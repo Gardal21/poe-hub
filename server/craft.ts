@@ -1,13 +1,13 @@
 import type { CraftBase, CraftPart, CraftPool, CraftSeries, CraftTier, Game, Want } from '../shared/types.ts'
-import { alloyMod, alloys, benchCost, benchCosts, craftData, fossils, poe2Weights, weightKey, type Alloy, type BenchCosts, type Cost, type CraftData, type Fossil, type RawBase, type RawMod, type Weights } from './craftdata.ts'
+import { alloyMod, alloys, benchCost, benchCosts, craftData, fossils, isEssence, poe2Weights, weightKey, type Alloy, type BenchCosts, type Cost, type CraftData, type Fossil, type RawBase, type RawMod, type Weights } from './craftdata.ts'
 import { junkLeft, type Draw, type Levels, type Side } from './craftmath.ts'
 import { BadRequest, asGame } from './errors.ts'
 import { gameData } from './gamedata.ts'
 
-const GEAR = new Set(['Amulet', 'Ring', 'Belt', 'Quiver', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Focus', 'Bow', 'Crossbow', 'Claw', 'Dagger', 'Wand', 'Sceptre', 'Staff', 'Spear', 'Flail', 'Talisman', 'Trap',
-  'One Handed Axe', 'Two Handed Axe', 'One Handed Mace', 'Two Handed Mace', 'One Handed Sword', 'Two Handed Sword', 'One Hand Axe', 'Two Hand Axe', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword'])
+const GEAR = new Set(['Amulet', 'Ring', 'Belt', 'Quiver', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Tower Shield', 'Crest Shield', 'Targe', 'Buckler', 'Focus', 'Bow', 'Crossbow', 'Claw', 'Dagger', 'Wand', 'Sceptre', 'Staff', 'Quarterstaff', 'Spear', 'Flail', 'Talisman', 'Trap',
+  'One Handed Axe', 'Two Handed Axe', 'One Handed Mace', 'Two Handed Mace', 'One Handed Sword', 'Two Handed Sword', 'One Hand Axe', 'Two Hand Axe', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'Jewel'])
 /** The files of PoE 2 have claws, the game does not: no skill uses them and nobody finds one. */
-const craftable = (g: Game, type: string) => GEAR.has(type) && !(g === 'poe2' && type === 'Claw')
+const craftable = (g: Game, type: string) => GEAR.has(type) && type !== (g === 'poe2' ? 'Claw' : 'Jewel')
 
 export async function craftBases(g: Game): Promise<CraftBase[]> {
   return (await craftData(g)).bases.filter(b => craftable(g, b.type)).map(b => ({ name: b.name, type: b.type, subType: b.subType, level: b.level, implicit: Array.isArray(b.implicit) ? b.implicit : [], quality: !!b.quality }))
@@ -54,14 +54,27 @@ export function series(mods: RawMod[], tags: Set<string>, ilvl: number, source: 
   return [...out.values()].filter(s => s.tiers.length)
 }
 
-/** Puts published estimates in place of the plain yes or no of PoE 2 data. */
-export function weigh(list: Series[], weights: Weights) {
+/**
+ * What the notes of a patch say about how often a modifier appears, until the estimates take it in: each line counts only while
+ * the estimate is still the one from before. Cast speed on rings and amulets, 25% more often, has no estimate to correct.
+ */
+const TUNED: { patch: string; types: string[]; text: RegExp; was: number; now: number }[] = [
+  { patch: '1.0.1', types: ['Ring', 'Amulet'], text: /Life Regeneration per second$/, was: 1000, now: 800 },
+  { patch: '1.0.1', types: ['Ring'], text: /increased (Fire|Cold|Lightning|Chaos) Damage$/, was: 500, now: 750 },
+]
+/** Puts published estimates in place of the plain yes or no of PoE 2 data. Returns the patch whose changes had to be added. */
+export function weigh(list: Series[], weights: Weights, type = ''): string | undefined {
+  const tuned = TUNED.filter(t => t.types.includes(type))
+  let patch: string | undefined
   const known = Object.values(weights).sort((a, b) => a - b), typical = known[known.length >> 1]
   for (const s of list) for (const x of [...s.tiers, ...s.above]) {
     const w = weights[weightKey(s.side, x.affix, x.level)]
     x.weight = w ?? typical
     if (w === undefined) x.guess = true
+    const t = tuned.find(t => t.was === w && x.text.length === 1 && t.text.test(x.text[0]))
+    if (t) { x.weight = t.now; patch = t.patch }
   }
+  return patch
 }
 
 /** The six influences, with the orb that adds each one. */
@@ -72,7 +85,32 @@ export interface Target {
   /** at most two; `later`: the base does not have them yet */
   influences: string[]; later: boolean
 }
-export const essenceMod = (data: CraftData, e: CraftData['essences'][number], type: string) => data.mods.find(m => m.source === 'Item' && m.id === e.mods[type])
+/** Essences call some classes by the internal name of the game. */
+const ESSENCE_CLASS: Record<string, string> = { Quarterstaff: 'Warstaff', 'Tower Shield': 'TowerShield', 'Crest Shield': 'CrestShield', Trap: 'TrapTool' }
+/** The Bloodvials, by the name the game data give to their modifiers. */
+export const VIALS: Record<string, string> = { conquerors_karui_mod: 'Bloodvial of Komaki', conquerors_ezomyte_mod: 'Bloodvial of Eldra', conquerors_maraketh_mod: 'Bloodvial of Rithva', conquerors_vampire_mod: 'Bloodvial of Sevira' }
+export const emotionsOf = (data: CraftData, base: RawBase) => (data.emotions ?? []).flatMap(e => {
+  const x = e.mods[base.name] ?? {}, mods = [x.Prefix, x.Suffix].flatMap(id => data.mods.filter(m => m.source === 'Jewel' && m.id === id))
+  // one more prefix or suffix than the others would need arithmetic of its own
+  return mods.length && !/Contempt$/.test(e.name) ? [{ name: e.name, mods }] : []
+})
+export const essenceMod = (data: CraftData, e: CraftData['essences'][number], type: string) => { const id = e.mods[ESSENCE_CLASS[type] ?? type] ?? e.mods[type]; return data.mods.find(m => m.source === 'Item' && m.id === id) }
+
+/** What the game shows of the essences that give one of several modifiers, and which ones those are. */
+const SHOWN: Record<string, RegExp> = {
+  EssenceDisplayAttributes1: /^\+\(9-12\) to (Strength|Dexterity|Intelligence)$/, EssenceDisplayAttributes2: /^\+\(17-20\) to (Strength|Dexterity|Intelligence)$/, EssenceDisplayAttributes3: /^\+\(25-27\) to (Strength|Dexterity|Intelligence)$/,
+  EssenceDisplayAttributes5: /^\(7-10\)% increased (Strength|Dexterity|Intelligence)$/,
+  EssenceDisplayDefences1: /^\(27-42\)% increased (Armour|Evasion|Energy Shield)/, EssenceDisplayDefences2: /^\(56-67\)% increased (Armour|Evasion|Energy Shield)/, EssenceDisplayDefences3: /^\(68-79\)% increased (Armour|Evasion|Energy Shield)/,
+}
+/** Every essence with what it adds to the base, one of these at random when they are more. Those that Path of Building does not have yet are read from the web. */
+export const essencesOf = (t: Pick<Target, 'data' | 'base' | 'alloys' | 'tags'>): { name: string; mods: RawMod[] }[] => {
+  const several = (e: CraftData['essences'][number]) => {
+    const id = e.mods[ESSENCE_CLASS[t.base.type] ?? t.base.type] ?? '', shape = SHOWN[id], own = id.endsWith('5')
+    return shape ? t.data.mods.filter(m => m.source === 'Item' && m.text.length === 1 && shape.test(m.text[0]) && (own ? m.id.startsWith('Essence') : spawnWeight(m, t.tags) > 0)) : []
+  }
+  const known = t.data.essences.map(e => { const one = essenceMod(t.data, e, t.base.type); return { name: e.name, mods: one ? [one] : several(e) } }), names = new Set(known.map(e => e.name))
+  return [...known, ...t.alloys.filter(a => isEssence(a.name) && !names.has(a.name)).map(a => ({ name: a.name, mods: [alloyMod(t.data.mods, a, t.base)].filter(m => !!m) }))].filter(e => e.mods.length)
+}
 
 export interface TargetOptions { influences?: string[]; later?: boolean; fossils?: Fossil[]; alloys?: Alloy[]; costs?: BenchCosts; estimate?: { url: string; weights: Weights } | null }
 export function buildTarget(g: Game, data: CraftData, base: RawBase, ilvl: number, o: TargetOptions = {}): Target {
@@ -80,24 +118,27 @@ export function buildTarget(g: Game, data: CraftData, base: RawBase, ilvl: numbe
   const own = base.tags.filter(t => !t.startsWith('genesis_tree')), tags = new Set(own)
   const influences = [...new Set(o.influences)].filter(x => INFLUENCES[x] && base.influence?.[x]).slice(0, 2), later = !!o.later && influences.length > 0
   for (const x of influences) tags.add(base.influence![x])
-  const rolled = (m: RawMod) => m.source === 'Item' && m.affix !== 'Subterranean' && m.affix !== 'of the Underground'
+  const jewel = base.type === 'Jewel', rolled = (m: RawMod) => m.source === (jewel ? 'Jewel' : 'Item') && m.affix !== 'Subterranean' && m.affix !== 'of the Underground'
   const list = series(data.mods.filter(rolled), tags, ilvl, 'normal', later ? new Set(own) : undefined)
   const have = new Set(list.map(s => s.key)), usable = (o.fossils ?? []).filter(f => !f.forbidden_tags.some(x => tags.has(x)) && (!f.allowed_tags.length || f.allowed_tags.some(x => tags.has(x))))
   // modifiers that only an essence, a fossil, an alloy or the unveiling can give
   const added = new Map<string, string[]>()
   for (const f of usable) for (const id of f.added_mods) added.set(id, [...added.get(id) ?? [], f.name])
   for (const s of series(data.mods.filter(m => added.has(m.id)), tags, ilvl, 'fossil')) list.push({ ...s, by: [...new Set(s.tiers.flatMap(x => added.get(x.id)!))] })
-  const given = (source: 'essence' | 'alloy', all: { name: string; mod?: RawMod }[]) => {
+  const given = (source: 'essence' | 'alloy' | 'emotion', all: { name: string; mod?: RawMod }[]) => {
     const mods = [...new Set(all.map(x => x.mod))].filter((m): m is RawMod => !!m && !have.has(keyOf(m)))
     const any = series(mods.map(m => ({ ...m, level: 1, keys: ['*'], weights: [1], mulKeys: [], muls: [] })), new Set(['*']), ilvl, source)
     list.push(...any.map(s => ({ ...s, tiers: s.tiers.map(x => ({ ...x, weight: 0 })), by: [...new Set(all.filter(x => s.tiers.some(t => t.id === x.mod?.id)).map(x => x.name))] })))
   }
-  given('essence', data.essences.map(e => ({ name: e.name, mod: essenceMod(data, e, base.type) })))
+  given('essence', essencesOf({ data, base, tags, alloys: o.alloys ?? [] }).flatMap(e => e.mods.map(mod => ({ name: e.name, mod }))))
   if (g === 'poe1') {
     list.push(...series(data.mods.filter(m => m.source === 'Veiled'), tags, ilvl, 'veiled'))
     list.push(...elevated(data.mods, influences.map(x => base.influence![x]), ilvl))
   } else {
-    given('alloy', (o.alloys ?? []).map(a => ({ name: a.name, mod: alloyMod(data.mods, a, base) })))
+    given('emotion', emotionsOf(data, base).flatMap(e => e.mods.map(mod => ({ name: e.name, mod }))))
+    const vials = (id: string) => (data.mods.find(m => m.id === id)?.tags ?? []).flatMap(t => VIALS[t] ?? [])
+    list.push(...series(data.mods.filter(m => m.source === 'Bloodmarked'), tags, ilvl, 'bloodforged').map(s => ({ ...s, by: vials(s.tiers[0].id) })))
+    given('alloy', (o.alloys ?? []).filter(a => !isEssence(a.name)).map(a => ({ name: a.name, mod: alloyMod(data.mods, a, base) })))
     const abyss = data.mods.filter(m => m.source === 'Desecrated'), wider = new Set([...tags, 'breach_desecration']), lord = (list: Series[]) => list.map(s => {
       const m = abyss.find(x => x.id === (s.tiers[0] ?? s.above[0]).id)!, by = LORDS.filter(l => m.keys.includes(`${l}_mod`))
       return by.length ? { ...s, by } : s
@@ -105,12 +146,12 @@ export function buildTarget(g: Game, data: CraftData, base: RawBase, ilvl: numbe
     list.push(...lord(series(abyss, tags, ilvl, 'desecrated')))
     if (['Amulet', 'Ring', 'Belt'].includes(base.type)) list.push(...series(abyss.filter(m => !spawnWeight(m, tags)), wider, ilvl, 'desecrated').map(s => ({ ...s, otherworldly: true })))
   }
-  if (o.estimate) weigh(list.filter(s => s.source === 'normal' || s.source === 'desecrated'), o.estimate.weights)
+  const known = o.estimate && Object.keys(o.estimate.weights).length > 0, tuned = known ? weigh(list.filter(s => s.source === 'normal' || s.source === 'desecrated'), o.estimate!.weights, base.type) : undefined
   if (g === 'poe2' && own.length < base.tags.length) {
     const only = new Set(base.tags.filter(t => t.startsWith('genesis_tree')))
     list.push(...series(data.mods.filter(m => rolled(m) && !spawnWeight(m, tags)), only, ilvl, 'genesis'))
   }
-  return { g, base, tags, ilvl, influences, later, list, data, fossils: usable, alloys: o.alloys ?? [], costs: o.costs ?? {}, weights: g === 'poe1' ? { kind: 'game' } : o.estimate ? { kind: 'estimate', url: o.estimate.url } : { kind: 'equal' } }
+  return { g, base, tags, ilvl, influences, later, list, data, fossils: usable, alloys: o.alloys ?? [], costs: o.costs ?? {}, weights: g === 'poe1' ? { kind: 'game' } : { kind: known ? 'estimate' : 'equal', ...(o.estimate ? { url: o.estimate.url } : {}), ...(tuned ? { tuned } : {}) } }
 }
 
 /** Elevated modifiers whose ordinary version can roll on the base: the two share their internal name. */
@@ -165,8 +206,8 @@ export async function craftPool(b: any, table: PriceTable): Promise<CraftPool> {
       return { ...s, ...(otherworldly ? { by: ['Altered Collarbone'] } : {}), tiers: s.tiers.map(({ id: _, before: __, ...x }) => x), above: s.above.map(({ id: _, before: __, ...x }) => x), bench: line ? { text: line.text, cost: line.cost } : null }
     }),
     bench: bench.map(({ group: _, ...m }) => m),
-    essences: t.data.essences.flatMap(e => { const m = essenceMod(t.data, e, t.base.type); return m ? [{ name: e.name, side: m.type, text: m.text.join(' / '), price: price(e.name) }] : [] }).sort((a, b2) => a.side.localeCompare(b2.side) || a.name.localeCompare(b2.name)),
-    weights: t.weights,
+    essences: essencesOf(t).map(({ name, mods }) => ({ name, side: mods[0].type, text: mods.map(m => m.text.join(' / ')).join(' oppure '), price: price(name) })).sort((a, b2) => a.side.localeCompare(b2.side) || a.name.localeCompare(b2.name)),
+    weights: t.weights, most: t.base.type === 'Jewel' ? 2 : 3,
   }
 }
 
@@ -188,6 +229,8 @@ export interface Spec {
   lord?: string; altered?: boolean
   /** only what the influence adds */
   influence?: boolean
+  /** what a Bloodmark can become: the name of the vial */
+  blood?: string
 }
 /** Catalysing Exaltation with 20% of quality: 1 + 0.2 for each point, the estimate of Craft of Exile. */
 export const CATALYSED = 5
@@ -198,6 +241,7 @@ export const fromLevel = <T extends { level: number }>(tiers: T[], min: number) 
 export function tierWeights(s: Series, spec: Spec, before = false): number[] {
   const none = () => s.tiers.map(() => 0), has = (types: string[]) => types.some(x => s.tags.includes(x))
   if (spec.veiled) return s.source === 'veiled' ? s.tiers.map(x => x.weight) : none()
+  if (spec.blood || s.source === 'bloodforged') return s.source === 'bloodforged' && s.by!.includes(spec.blood ?? '') ? s.tiers.map(x => x.weight) : none()
   if (s.source === 'desecrated') return !spec.abyss || (spec.lord && !s.by?.includes(spec.lord)) || (s.otherworldly && !spec.altered) ? none() : s.tiers.map(x => x.weight)
   if (spec.abyss === 'only' || !(s.source === 'normal' || (s.source === 'fossil' && spec.fossils?.some(f => s.by!.includes(f.name)))) || (spec.types && !has(spec.types))) return none()
   const scale = (spec.fossils ?? []).reduce((k, f) => [...f.positive_mod_weights, ...f.negative_mod_weights].reduce((n, w) => (s.tags.includes(w.tag) ? n * w.weight / 100 : n), k), 1) * (spec.boost && has(spec.boost) ? CATALYSED : 1)
@@ -216,7 +260,7 @@ export function drawFor(list: Series[], wants: Want[], spec: Spec, before = fals
     if (i < 0) others[sideOf(s)].set(s.group, (others[sideOf(s)].get(s.group) ?? 0) + all)
     else if (found[i] === s) { const g = sum(w.slice(0, wants[i].tier)); good[i] += g; bad[i] += all - g } else bad[i] += all
   }
-  return { good, bad, junk: [junkLeft([...others[0].values()]), junkLeft([...others[1].values()])], ...(spec.influence || spec.veiled || spec.abyss === 'only' ? { apart: true } : {}) }
+  return { good, bad, junk: [junkLeft([...others[0].values()]), junkLeft([...others[1].values()])], ...(spec.influence || spec.veiled || spec.blood || spec.abyss === 'only' ? { apart: true } : {}) }
 }
 
 export function levelsFor(list: Series[], wants: Want[], spec: Spec): Levels {

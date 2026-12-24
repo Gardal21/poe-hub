@@ -14,17 +14,17 @@ interface Option { s: CraftSeries; at: number; lines: { i: number; ranges: [numb
 
 /**
  * Which modifiers make the lines of an item: the game shows only the sums, so two that give the same thing become one line.
- * Looks for the fewest that explain every value, at most three on each side; what nothing explains is kept as it is.
+ * Looks for the fewest that explain every value, at most `most` on each side; what nothing explains is kept as it is.
  */
-export function explain(lines: Line[], list: CraftSeries[]): CraftMod[] {
+export function explain(lines: Line[], list: CraftSeries[], most = 3): CraftMod[] {
   const named = lines.map(l => skeleton(l.text)), rolled = lines.map(l => values(l.text)), options: Option[] = []
   for (const s of list) {
     const at = s.tiers[0].text.map(t => named.indexOf(skeleton(t)))
     if (at.includes(-1) || new Set(at).size < at.length || s.source === 'genesis') continue
     s.tiers.forEach((t, n) => options.push({ s, at: n, lines: at.map((i, j) => ({ i, ranges: ranges(t.text[j]) })) }))
   }
-  // the bench gives values of its own, below the ones of the table
-  const own = lines.map(l => !!l.crafted), weight = (o: Option) => Math.log(o.s.tiers[o.at].weight || 0.5) + (o.s.source === 'normal' ? 0 : -4)
+  // the bench gives values of its own, below the ones of the table; the emotions of PoE 2 do not
+  const bench = !list.some(s => s.source === 'emotion'), own = lines.map(l => bench && !!l.crafted), weight = (o: Option) => Math.log(o.s.tiers[o.at].weight || 0.5) + (o.s.source === 'normal' ? 0 : -4)
   let best: { score: number; picks: Option[]; left: number[] } = { score: -Infinity, picks: [], left: lines.map((_, i) => i) }, budget = 40_000
   const low = rolled.map(v => v.map(() => 0)), high = rolled.map(v => v.map(() => 0)), picks: Option[] = [], left: number[] = [], count = { Prefix: 0, Suffix: 0 }
   const fits = (i: number) => rolled[i].every((v, n) => v >= low[i][n] - 0.051 && v <= high[i][n] + 0.051)
@@ -38,7 +38,7 @@ export function explain(lines: Line[], list: CraftSeries[]): CraftMod[] {
       return
     }
     for (const o of options) {
-      if (count[o.s.side] >= 3 || !o.lines.some(l => l.i === i) || picks.some(p => p.s.group === o.s.group && p.s.side === o.s.side)) continue
+      if (count[o.s.side] >= most || !o.lines.some(l => l.i === i) || picks.some(p => p.s.group === o.s.group && p.s.side === o.s.side)) continue
       if (o.lines.some(l => own[l.i] || left.includes(l.i) || l.ranges.some(([lo], n) => low[l.i][n] + lo > rolled[l.i][n] + 0.051))) continue
       const move = (by: 1 | -1) => { count[o.s.side] += by; for (const l of o.lines) l.ranges.forEach(([lo, hi], n) => { low[l.i][n] += by * lo; high[l.i][n] += by * hi }) }
       move(1); picks.push(o)
@@ -48,15 +48,15 @@ export function explain(lines: Line[], list: CraftSeries[]): CraftMod[] {
     if (!picks.some(p => p.lines.some(l => l.i === i))) { left.push(i); visit(i + 1, score - 200); left.pop() }
   }
   visit(0, 0)
-  const flags = (l: Line) => ({ ...(l.fractured ? { fractured: true } : {}), ...(l.desecrated ? { special: true } : {}) })
+  const flags = (l: Line) => ({ ...(l.fractured ? { fractured: true } : {}), ...(l.desecrated ? { special: true } : {}), ...(l.crafted && !bench ? { crafted: true } : {}) })
   const mods = best.picks.map((o): CraftMod => {
     const t = o.s.tiers[o.at], mine = o.lines.map(l => lines[l.i]), shared = o.lines.some(l => best.picks.some(p => p !== o && p.lines.some(x => x.i === l.i)))
-    return { key: o.s.key, side: o.s.side, group: o.s.group, tier: o.at + 1, level: t.level, affix: t.affix, text: shared ? t.text : mine.map(l => l.text), ...Object.assign({}, ...mine.map(flags)), ...(['veiled', 'desecrated'].includes(o.s.source) ? { special: true } : {}) }
+    return { key: o.s.key, side: o.s.side, group: o.s.group, tier: o.at + 1, level: t.level, affix: t.affix, text: shared ? t.text : mine.map(l => l.text), ...Object.assign({}, ...mine.map(flags)), ...(['veiled', 'desecrated'].includes(o.s.source) ? { special: true } : {}), ...(o.s.source === 'bloodforged' ? { fractured: true } : {}), ...(o.s.source === 'emotion' ? { crafted: true } : {}) }
   })
   for (const i of best.left) {
-    const l = lines[i], room = (side: 'Prefix' | 'Suffix') => mods.filter(m => m.side === side).length < 3
+    const l = lines[i], room = (side: 'Prefix' | 'Suffix') => mods.filter(m => m.side === side).length < most
     // quality or a special base can push a value out of its range: it is still that modifier, and its best tier
-    const like = !l.crafted && list.filter(s => s.tiers[0].text.length === 1 && skeleton(s.tiers[0].text[0]) === named[i] && (!l.side || s.side === l.side) && room(s.side) && !mods.some(m => m.group === s.group && m.side === s.side)).sort((x, y) => Number(y.source === 'normal') - Number(x.source === 'normal'))[0]
+    const like = !own[i] && list.filter(s => s.tiers[0].text.length === 1 && skeleton(s.tiers[0].text[0]) === named[i] && (!l.side || s.side === l.side) && room(s.side) && !mods.some(m => m.group === s.group && m.side === s.side)).sort((x, y) => Number(y.source === 'normal') - Number(x.source === 'normal'))[0]
     if (like) {
       const at = like.tiers.findIndex(t => ranges(t.text[0]).every(([lo], n) => rolled[i][n] >= lo))
       if (at >= 0) { const t = like.tiers[at]; mods.push({ key: like.key, side: like.side, group: like.group, tier: at + 1, level: t.level, affix: t.affix, text: [l.text], ...flags(l) }); continue }

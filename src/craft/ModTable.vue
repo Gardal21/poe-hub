@@ -10,15 +10,17 @@ const props = defineProps<{ game: Game; pool: CraftPool; wants: Map<string, numb
 const emit = defineEmits<{ toggle: [s: CraftSeries]; tier: [key: string, tier: number] }>()
 const find = ref(''), tag = ref(''), source = ref('normal'), min = ref(0), open = ref(new Set<string>())
 
-const SOURCES: [string, string][] = [['normal', 'Orb'], ['essence', 'Essenze'], ['fossil', 'Fossili'], ['veiled', 'Veiled'], ['elevated', 'Elevati'], ['alloy', 'Alloy'], ['desecrated', 'Abyss'], ['bench', 'Banco'], ['genesis', 'Genesis Tree']]
+const SOURCES: [string, string][] = [['normal', 'Orb'], ['essence', 'Essenze'], ['fossil', 'Fossili'], ['veiled', 'Veiled'], ['elevated', 'Elevati'], ['alloy', 'Alloy'], ['emotion', 'Emozioni'], ['desecrated', 'Abyss'], ['bloodforged', 'Bloodforged'], ['bench', 'Banco'], ['genesis', 'Genesis Tree']]
 const ABOUT: Record<string, string> = {
   essence: 'Il mod che ogni essenza garantisce su questa base.', fossil: 'Escono solo usando il loro fossile.', bench: 'Si aggiungono al banco: niente caso, ma i valori sono più bassi.',
   veiled: 'Li danno i Veiled Orb: quando sveli il mod scegli fra tre, estratti con questi pesi. Un item può averne uno solo.', elevated: 'Si ottengono con Orb of Dominance dal mod normale della stessa influenza.', alloy: 'Il mod che ogni Alloy garantisce su questa base, al posto di uno a caso.',
+  emotion: 'Il mod che ogni Liquid Emotion garantisce su questo jewel, al posto di uno a caso. È Crafted, e un item ne può avere uno solo.',
+  bloodforged: 'Li dà il Bloodvial: segna un suffisso, e al Reforging Bench diventa uno a caso dei suoi, fratturato. Un item ne può avere uno solo, e non insieme ai Forgemark. I pesi non sono pubblici: contano tutti uguali.',
   desecrated: 'Si ottengono con le ossa dell\'Abyss: al Well of Souls scegli fra tre, e almeno uno è di questi. I loro pesi non sono pubblici, quindi la stima li conta tutti uguali. Un item può averne uno solo, a meno di corromperlo con Omen of Putrefaction.', genesis: 'Li dà solo il Genesis Tree di Breach, nessuna orb. La strategia non li considera.',
 }
 const has = (id: string) => id === 'normal' || (id === 'bench' ? props.pool.bench.length > 0 : id === 'essence' ? props.pool.essences.length > 0 : props.pool.list.some(s => s.source === id))
 const sources = computed(() => SOURCES.filter(([id]) => has(id)))
-watch(() => props.pool, () => { if (!has(source.value)) source.value = 'normal' })
+watch(() => props.pool, () => { if (!has(source.value)) source.value = 'normal'; if (!leveled.value) min.value = 0 })
 const FAMILIES = ['fire', 'cold', 'lightning', 'chaos', 'physical', 'elemental', 'damage', 'life', 'mana', 'defences', 'defence', 'resource', 'resistance', 'attack', 'caster', 'critical', 'speed', 'attribute', 'minion', 'ailment', 'gem']
 const tags = computed(() => FAMILIES.filter(t => props.pool.list.some(s => s.source === source.value && s.tags.includes(t))))
 watch(tags, t => { if (!t.includes(tag.value)) tag.value = '' })
@@ -40,6 +42,8 @@ const sides = computed(() => (['Prefix', 'Suffix'] as const).map(side => ({
   rows: props.pool.list.filter(s => s.side === side && s.source === source.value && (!tag.value || s.tags.includes(tag.value)) && (words(s.tiers[0].text.join(' ')) || s.tiers.some(t => words(t.affix)))).map(s => ({ s, w: weight(s), live: live(s) })).sort((a, b) => b.w - a.w || a.s.tiers[0].text[0].localeCompare(b.s.tiers[0].text[0])),
   bench: props.pool.bench.filter(b => b.side === side && words(b.text)), essences: props.pool.essences.filter(e => e.side === side && (words(e.text) || words(e.name))),
 })))
+/** The modifiers of jewels have all level 1: better orbs change nothing there. */
+const leveled = computed(() => props.pool.list.some(s => s.source === 'normal' && s.tiers.some(t => t.level > 1)))
 const wantable = computed(() => source.value !== 'genesis')
 const toggle = (key: string) => { const o = new Set(open.value); if (!o.delete(key)) o.add(key); open.value = o }
 const weighed = computed(() => weights.value && props.pool.weights.kind !== 'equal' && total.value.all > 0)
@@ -53,12 +57,13 @@ const LEVELS: [number, string][] = [[0, 'Orb normale'], [35, 'Greater (liv. 35+)
     <div class="row filters">
       <input v-model="find" type="search" placeholder="Cerca un mod, es. maximum Life" aria-label="Cerca un mod" class="grow" />
       <label v-if="tags.length">Tipo <select v-model="tag"><option value="">Tutti</option><option v-for="t in tags" :key="t">{{ t }}</option></select></label>
-      <label v-if="game === 'poe2' && source === 'normal'">Percentuali con <select v-model.number="min"><option v-for="[v, t] in LEVELS" :key="v" :value="v">{{ t }}</option></select></label>
+      <label v-if="game === 'poe2' && source === 'normal' && leveled">Percentuali con <select v-model.number="min"><option v-for="[v, t] in LEVELS" :key="v" :value="v">{{ t }}</option></select></label>
     </div>
     <p v-if="ABOUT[source]" class="muted small">{{ ABOUT[source] }}</p>
     <p v-if="source === 'normal'" class="small" :class="pool.weights.kind === 'equal' ? 'notice' : 'muted'">
       <template v-if="pool.weights.kind === 'game'">I pesi sono quelli dei dati di gioco.</template>
-      <template v-else-if="pool.weights.kind === 'estimate'">In PoE 2 i pesi veri non sono pubblici: questi sono le stime di <a :href="pool.weights.url" target="_blank" rel="noreferrer">poe2db</a> (CC BY-NC-SA 3.0). Con "?" manca anche la stima, e c'è un peso tipico.</template>
+      <template v-else-if="pool.weights.kind === 'estimate'">In PoE 2 i pesi veri non sono pubblici: questi sono le stime di <a :href="pool.weights.url" target="_blank" rel="noreferrer">poe2db</a> (CC BY-NC-SA 3.0). Con "?" manca anche la stima, e c'è un peso tipico.<template v-if="pool.weights.tuned"> Su questa base ho aggiunto i ritocchi della patch {{ pool.weights.tuned }}, che poe2db non ha ancora.</template></template>
+      <template v-else-if="pool.weights.url">In PoE 2 i pesi veri non sono pubblici, e per questa base nemmeno <a :href="pool.weights.url" target="_blank" rel="noreferrer">poe2db</a> ha ancora stime. Ogni tier conta uguale: percentuali e costi sono solo indicativi.</template>
       <template v-else>I pesi stimati di poe2db non sono arrivati, quindi ogni tier conta uguale: le percentuali sono solo indicative. Riprova tra qualche minuto.</template>
     </p>
     <div class="sides">

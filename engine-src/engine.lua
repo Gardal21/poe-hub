@@ -1203,6 +1203,9 @@ end
 local function socketsOf(base) return isPoe2 and m_max((base.socketLimit or 0) - 2, 0) or 0 end
 
 local SKIP = { Flask = true, Charm = true, Tincture = true }
+-- PoE 2 has a class for each kind of shield; what holds for one holds for all of them
+local SHIELDS = { Shield = true, ["Tower Shield"] = true, ["Crest Shield"] = true, Targe = true, Buckler = true }
+local function alike(a, b) return a == b or SHIELDS[a] and SHIELDS[b] or false end
 -- Bases for a slot, ordered by how the plain base fits the build. Without `want` the kind of weapon worn is kept;
 -- `want` names the kind to use, or is false when any will do.
 local function rankBases(calc, before, slotName, weight, cost, perKind, want)
@@ -1215,7 +1218,7 @@ local function rankBases(calc, before, slotName, weight, cost, perKind, want)
 			if ok and valid then
 				t_insert(out, { name = name, type = base.type, subType = base.subType, level = base.req and base.req.level or 0, armour = base.weapon ~= nil or base.armour ~= nil, score = -huge,
 					-- skills and nodes ask for a kind of weapon: keep the one in use
-					other = want and base.type ~= want or (base.weapon or slotName:find("^Weapon")) and cur and cur.base and cur.base.type ~= base.type or false })
+					other = want and base.type ~= want or (base.weapon or slotName:find("^Weapon")) and cur and cur.base and not alike(cur.base.type, base.type) or false })
 			end
 		end
 	end
@@ -1530,7 +1533,7 @@ local function gemNeeds()
 				local e = gem.enabled and gem.gemData and gem.gemData.grantedEffect
 				if e and not e.support then
 					if e.weaponTypes and next(e.weaponTypes) and (i == build.mainSocketGroup or worn and e.weaponTypes[worn.base.type]) then t_insert(sets, e.weaponTypes) end
-					if e.skillTypes and SkillType.RequiresShield and e.skillTypes[SkillType.RequiresShield] and off and off.type == "Shield" then shield = true end
+					if e.skillTypes and SkillType.RequiresShield and e.skillTypes[SkillType.RequiresShield] and off and SHIELDS[off.type] then shield = true end
 				end
 			end
 		end
@@ -1610,9 +1613,9 @@ local function chooseWeapons(q, slots)
 			tried = tried + 1
 			place("Weapon 1", o.item)
 			answer({ progress = 0.02 * tried, text = "Weapon 1" })
-			local seconds = free["Weapon 2"] and best("Weapon 2", uselessOff, function(kind) return not shield or kind == "Shield" end) or {}
+			local seconds = free["Weapon 2"] and best("Weapon 2", uselessOff, function(kind) return not shield or SHIELDS[kind] or false end) or {}
 			local second = seconds[1]
-			for _, x in ipairs(seconds) do if mine and off and off.base.type == x.type and x.value > second.value - 6 then second = x end end
+			for _, x in ipairs(seconds) do if mine and off and alike(off.base.type, x.type) and x.value > second.value - 6 then second = x end end
 			if second or not shield then t_insert(pairsOf, { main = o.type, off = second and second.type or false, value = second and second.value or o.value, mine = mine }); hold[pairsOf[#pairsOf]] = { o.item, second and second.item } end
 		end
 	end
@@ -2521,7 +2524,7 @@ function commands.craftdata()
 			t_insert(list, { name = name, type = b.type, subType = b.subType, level = b.req and b.req.level or 0, tags = tags, influence = b.influenceTags, implicit = implicit, quality = (b.weapon or b.armour) and true or false })
 		end
 	end
-	local sources = isPoe2 and { Item = data.itemMods.Item, Jewel = data.itemMods.Jewel, Desecrated = data.itemMods.Desecrated }
+	local sources = isPoe2 and { Item = data.itemMods.Item, Jewel = data.itemMods.Jewel, Desecrated = data.itemMods.Desecrated, Bloodmarked = data.itemMods.Bloodmarked }
 		or { Item = data.itemMods.Explicit, Delve = data.itemMods.Delve, Jewel = data.itemMods.Jewel, JewelAbyss = data.itemMods.JewelAbyss, Veiled = data.veiledMods }
 	for source, modList in pairs(sources) do
 		for id, m in pairs(modList) do
@@ -2542,7 +2545,9 @@ function commands.craftdata()
 		for _, l in ipairs(m) do t_insert(text, strip(l)) end
 		t_insert(bench, { type = m.type, text = text, group = m.group, level = m.level, types = types })
 	end
-	return { bases = list, mods = mods, essences = essences, bench = bench }
+	local emotions = {}
+	for _, e in pairs(data.emotions or {}) do t_insert(emotions, { name = e.name, mods = e.mods }) end
+	return { bases = list, mods = mods, essences = essences, bench = bench, emotions = emotions }
 end
 
 ---------------------------------------------------------------- loop

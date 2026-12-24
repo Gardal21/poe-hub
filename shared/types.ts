@@ -242,7 +242,7 @@ export interface CraftTier { level: number; affix: string; text: string[]; weigh
 export interface CraftSeries {
   key: string; side: 'Prefix' | 'Suffix'; group: string; tags: string[]
   /** where it comes from; all but the last can be asked for */
-  source: 'normal' | 'essence' | 'fossil' | 'veiled' | 'elevated' | 'alloy' | 'desecrated' | 'genesis'
+  source: 'normal' | 'essence' | 'fossil' | 'veiled' | 'elevated' | 'alloy' | 'emotion' | 'desecrated' | 'bloodforged' | 'genesis'
   /** what gives it: the names of the essences, fossils or alloys, or the lord of the Abyss */
   by?: string[]
   /** best first; `above` are the ones that need a higher item level */
@@ -253,8 +253,10 @@ export interface CraftPool {
   list: CraftSeries[]
   bench: { side: 'Prefix' | 'Suffix'; text: string; cost: CraftPart[] | null }[]
   essences: { name: string; side: 'Prefix' | 'Suffix'; text: string; price: number | null }[]
-  /** game: real weights; estimate: from `url`; equal: nothing known, every tier counts the same */
-  weights: { kind: 'game' | 'estimate' | 'equal'; url?: string }
+  /** game: real weights; estimate: from `url`; equal: nothing known, every tier counts the same (`url` has no estimates yet). `tuned`: the patch whose changes were added to the estimates */
+  weights: { kind: 'game' | 'estimate' | 'equal'; url?: string; tuned?: string }
+  /** prefixes and suffixes of a rare */
+  most: number
 }
 /** A wanted modifier: any tier from 1 to `tier`. */
 export interface Want { key: string; tier: number }
@@ -266,7 +268,7 @@ export interface CraftItem { rarity: 0 | 1 | 2; mods: CraftMod[]; /** an influen
 export interface GearItem { slot: string; kept?: boolean; item: BuildItem; corrupted?: boolean; influences: string[]; mods: { text: string; side?: 'Prefix' | 'Suffix'; fractured?: boolean; crafted?: boolean; desecrated?: boolean }[] }
 
 /** An item as the strategy sees it: `good` and `bad` are indexes of the wanted modifiers. */
-export interface CraftState { rarity: 0 | 1 | 2; good: number[]; bad: number[]; prefixes: number; suffixes: number; fractured: number | 'prefix' | 'suffix' | null; special: number | 'prefix' | 'suffix' | null; influenced: boolean; end?: 'done' | 'lost' }
+export interface CraftState { rarity: 0 | 1 | 2; good: number[]; bad: number[]; prefixes: number; suffixes: number; fractured: (number | 'prefix' | 'suffix')[]; special: number | 'prefix' | 'suffix' | null; influenced: boolean; end?: 'done' | 'lost' }
 export interface CraftStep {
   id: string; name: string; note?: string; parts: CraftPart[]; cost: number; uses: number
   /** off the main road: only when something went wrong */

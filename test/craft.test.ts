@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CraftItem, CraftSeries, Want } from '../shared/types.ts'
-import { buildTarget, fromLevel, series, spawnWeight, weigh, type TargetOptions } from '../server/craft.ts'
-import { benchCost, readWeights, weightKey, weightPage, type CraftData, type Fossil, type RawBase, type RawMod } from '../server/craftdata.ts'
+import { buildTarget, essencesOf, fromLevel, series, spawnWeight, weigh, type TargetOptions } from '../server/craft.ts'
+import { benchCost, classNow, readWeights, weightKey, weightPage, type CraftData, type Fossil, type RawBase, type RawMod } from '../server/craftdata.ts'
 import { GOAL, Space, junkLeft, random } from '../server/craftmath.ts'
 import { Planner, checkItem, checkWants } from '../server/craftplan.ts'
 import { play, readItem, type Witness } from '../server/craftsim.ts'
@@ -69,10 +69,40 @@ describe('estimated weights', () => {
     expect(tier('Cold1').weight).toBeGreaterThan(0)
   })
   it('knows which page a base belongs to', () => {
-    expect(weightPage({ type: 'Ring', tags: ['ring', 'default'] })).toBe('Rings')
-    expect(weightPage({ type: 'Staff', tags: ['warstaff'] })).toBe('Quarterstaves')
-    expect(weightPage({ type: 'Shield', tags: ['buckler', 'dex_armour'] })).toBe('Bucklers')
-    expect(weightPage({ type: 'Body Armour', tags: ['str_int_armour'] })).toBe('Body_Armours_str_int')
+    expect(weightPage({ name: '', type: 'Ring', tags: ['ring', 'default'] })).toBe('Rings')
+    expect(weightPage({ name: '', type: 'Quarterstaff', tags: ['warstaff'] })).toBe('Quarterstaves')
+    expect(weightPage({ name: '', type: 'Buckler', tags: ['buckler', 'dex_armour'] })).toBe('Bucklers')
+    expect(weightPage({ name: '', type: 'Body Armour', tags: ['str_int_armour'] })).toBe('Body_Armours_str_int')
+    expect(weightPage({ name: 'Time-Lost Ruby', type: 'Jewel', tags: [] })).toBe('Time-Lost_Ruby')
+  })
+})
+
+describe('what a patch changed before the data did', () => {
+  it('gives shields and quarterstaves the class they have now', () => {
+    const now = (type: string, ...tags: string[]) => classNow({ type, tags })
+    expect([now('Shield', 'str_shield', 'str_armour'), now('Shield', 'str_int_armour'), now('Shield', 'str_dex_armour'), now('Shield', 'buckler', 'dex_armour'), now('Staff', 'warstaff'), now('Staff', 'staff'), now('Targe', 'x')]).toEqual(['Tower Shield', 'Crest Shield', 'Targe', 'Buckler', 'Quarterstaff', 'Staff', 'Targe'])
+  })
+  it('finds the essence of a class the data still call by its old name', () => {
+    const made = (type: string, inside: string) => buildTarget('poe2', { ...data, essences: [{ name: 'Essence of X', mods: { [inside]: 'Life3' } }] }, { ...base, type }, 84).list.find(x => x.group === 'life')!.tiers[0]
+    expect(made('Quarterstaff', 'Warstaff').id).toBe('Life3')
+    const t = buildTarget('poe2', { ...data, essences: [{ name: 'Essence of X', mods: { TowerShield: 'Life3' } }] }, { ...base, type: 'Tower Shield' }, 84)
+    expect(new Workshop(t, [want('Life3')], prices({}), 1).ways.some(w => w.id.startsWith('Essence of X'))).toBe(true)
+  })
+  it('an essence shown with a choice gives one of those the base can have, at random', () => {
+    const attribute = (name: string, on: number) => mod(name, 'Suffix', name, 44, on, { text: [`+(25-27) to ${name}`] })
+    // with as many suffixes as in the game: the plan does not know whether the other attribute is on the item already
+    const rest = Array.from({ length: 16 }, (_, i) => mod(`Rest${i}`, 'Suffix', `rest${i}`, 1, 1000))
+    const from = { ...data, mods: [...mods, ...rest, attribute('Strength', 1000), attribute('Dexterity', 1000), attribute('Intelligence', 0)], essences: [{ name: 'Greater Essence of the Infinite', mods: { Ring: 'EssenceDisplayAttributes3' } }] }, t = buildTarget('poe2', from, base, 84)
+    expect(essencesOf(t).map(e => e.mods.map(m => m.id))).toEqual([['Strength', 'Dexterity']])
+    const shop = new Workshop(t, [{ key: t.list.find(s => s.group === 'Dexterity')!.key, tier: 1 }], prices({ ...MONEY, 'Greater Essence of the Infinite': 0.2 }), 2), p = new Planner(shop), r = p.best(readItem(shop, white))!, { mean, error } = follow(p, shop, 700)
+    expect(r.steps.some(s => s.id === 'Greater Essence of the Infinite')).toBe(true)
+    expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.02)
+  })
+  it('corrects an estimate only while it is the one from before the patch', () => {
+    const regen = (weight: number, type: string) => { const list = [{ side: 'Suffix', tiers: [{ affix: 'of X', level: 1, weight: 1, text: ['(1-2) Life Regeneration per second'] }], above: [] }] as any, patch = weigh(list, { [weightKey('Suffix', 'of X', 1)]: weight }, type); return [list[0].tiers[0].weight, patch] }
+    expect(regen(1000, 'Ring')).toEqual([800, '1.0.1'])
+    expect(regen(900, 'Ring')).toEqual([900, undefined])
+    expect(regen(1000, 'Belt')).toEqual([1000, undefined])
   })
 })
 
@@ -216,6 +246,7 @@ const more = [
   mod('Veil1', 'Prefix', 'veil', 1, 1000, { source: 'Veiled' }), mod('Veil2', 'Suffix', 'veil2', 1, 500, { source: 'Veiled' }), mod('Veil3', 'Suffix', 'veil3', 1, 800, { source: 'Veiled' }), mod('Veil4', 'Prefix', 'veil4', 1, 700, { source: 'Veiled' }),
   mod('Abyss1', 'Prefix', 'abyss1', 65, 1000, { source: 'Desecrated', keys: ['ring', 'ulaman_mod'], weights: [1, 1] }), mod('Abyss2', 'Suffix', 'abyss2', 65, 1000, { source: 'Desecrated', keys: ['ring', 'kurgal_mod'], weights: [1, 1] }), mod('Abyss3', 'Prefix', 'abyss3', 65, 1000, { source: 'Desecrated', keys: ['ring', 'kurgal_mod'], weights: [1, 1] }),
   mod('CrusadeSpeed1', 'Prefix', 'speed', 1, 600, { keys: ['ring_crusader'], weights: [600] }), mod('CrusadeSpeed2', 'Prefix', 'speed', 70, 300, { keys: ['ring_crusader'], weights: [300] }), mod('CrusadeSpeedMaven', 'Prefix', 'speed', 85, 0, { keys: ['ring_crusader'], weights: [0], affix: "Elevated Crusader's", stats: 'speed+' }), mod('CrusadeAura1', 'Suffix', 'aura', 1, 500, { keys: ['ring_crusader'], weights: [500] }),
+  ...[1, 2, 3].map(i => mod(`Blood${i}`, 'Suffix', `blood${i}`, 65, 1, { source: 'Bloodmarked', keys: ['ring'], weights: [1], tags: ['conquerors_maraketh_mod'] })), mod('Blood4', 'Suffix', 'blood4', 65, 1, { source: 'Bloodmarked', keys: ['amulet', 'ring'], weights: [1, 0], tags: ['conquerors_vampire_mod'] }),
   mod('HunterDot1', 'Suffix', 'dot', 1, 500, { keys: ['ring_basilisk'], weights: [500] }), mod('HunterCurse1', 'Prefix', 'curse', 1, 250, { keys: ['ring_basilisk'], weights: [250] }),
 ]
 // as many as there are in the game, or the ones already on the item would weigh too much
@@ -242,6 +273,8 @@ describe('special ways', () => {
     ['catalysts', 'poe2', 'best', 'catalyst', [['Life3', 1], ['Mana1', 1], ['Fire2', 1]], {}, drop('Omen of Homogenising Exaltation', 'Preserved Collarbone', 'Ancient Collarbone')],
     ['a type already on the item', 'poe2', 'best', 'homogen', [['Life3', 1], ['Fire2', 1], ['CrusadeTwin', 1]], {}, drop('Omen of Catalysing Exaltation', 'Preserved Collarbone', 'Ancient Collarbone')],
     ['a corrupted finish', 'poe2', 'corrupt', 'corrupt', [['Abyss1', 1], ['Abyss2', 1]], {}, RICH],
+    ['Forgemarks', 'poe2', 'forge', 'forge', [['Life3', 1], ['Fire2', 1], ['Mana1', 1]], {}, { ...RICH, 'Vermilion Gold': 1, 'Auric Gold': 2, 'Eternal Gold': 3 }],
+    ['a Bloodforged modifier', 'poe2', 'best', 'blood', [['Blood1', 1], ['Life3', 2]], {}, { ...RICH, 'Bloodvial of Rithva': 6 }],
   ] as [string, 'poe1' | 'poe2', string, string, [string, number][], TargetOptions, Record<string, number>][])('%s: costs what the plan says', (_, g, route, kind, wanted, o, money) => {
     const twin = { ...tagged, mods: [...tagged.mods, mod('CrusadeTwin', 'Prefix', 'twin', 1, 100, { tags: ['fire'] })] }
     const { shop, p } = ready(g, wanted, o, money, kind === 'homogen' ? twin : tagged), code = readItem(shop, white), r = route === 'best' ? p.best(code)! : p.route(route, code)!
@@ -249,6 +282,35 @@ describe('special ways', () => {
     const { mean, error } = follow(p, shop, 700, white, route)
     expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.02)
     expect(r.buy.reduce((n, b) => n + b.qty * b.price!, 0)).toBeCloseTo(r.cost, 2)
+  })
+  it('Forgemarks fracture what they give, on the same side, and work once', () => {
+    const { shop } = ready('poe2', [['Life3', 1]]), made = (...ids: string[]) => checkItem(shop.t, { rarity: 2, mods: ids.map(id => ({ key: want(id).key, tier: 1 })) })
+    const it4 = made('Mana1', 'Es1', 'Cold1', 'Str1'), forge = (name: string) => shop.ways.find(w => w.id === `Vermilion Gold ${name}`)!, after = play(shop, forge('2+1'), it4, random(5))!
+    expect(after.mods.filter(m => m.fractured).map(m => m.side).sort()).toEqual(['Prefix', 'Prefix', 'Suffix'])
+    expect(after.mods.filter(m => !m.fractured && m.side === 'Suffix')).toHaveLength(1)
+    expect(play(shop, forge('1+0'), after, random(5))).toBeNull()
+    expect(play(shop, forge('0+3'), it4, random(5))).toBeNull()
+    // the state counts what is fractured on each side
+    const { held, locked, fractured } = shop.model.state(readItem(shop, after))
+    expect(held[0] + held[1] + locked.filter(Boolean).length).toBe(fractured)
+    expect(fractured).toBe(3)
+  })
+  it('a flux changes the element of a resistance and keeps its tier, if the item does not have that one already', () => {
+    const rolls = [[6, 10], [11, 15], [16, 20], [21, 25], [26, 30]], res = (e: string, list: number[][]) => list.map(([lo, hi], i) => mod(`${e}Res${i}`, 'Suffix', `${e}Res`, i * 10 + 1, 1000, { text: [`+(${lo}-${hi})% to ${e} Resistance`] }))
+    const from = { ...data, mods: [...mods, ...res('Fire', rolls), ...res('Cold', rolls), ...res('Chaos', [[4, 7], [8, 11], [12, 15], [16, 19]])] }, t = buildTarget('poe2', from, base, 84), shop = new Workshop(t, [], prices(RICH), 1)
+    const have = (...ids: string[]) => checkItem(t, { rarity: 2, mods: ids.map(id => { const s = t.list.find(x => x.tiers.some(y => y.id === id))!; return { key: s.key, tier: s.tiers.findIndex(y => y.id === id) + 1 } }) })
+    const flux = (name: string, it: CraftItem) => play(shop, shop.ways.find(w => w.id === name)!, it, random(1))?.mods.map(m => m.text[0])
+    expect(flux('Blazing Flux', have('Mana1', 'ColdRes3'))).toEqual(['+(1-6) mana', '+(21-25)% to Fire Resistance'])
+    expect(flux('Void Flux', have('ColdRes4'))).toEqual(['+(16-19)% to Chaos Resistance'])
+    expect(flux('Blazing Flux', have('ColdRes3', 'FireRes1'))).toBeUndefined()
+    expect(flux('Blazing Flux', have('Mana1', 'ChaosRes1'))).toBeUndefined()
+    expect(shop.ways.some(w => w.id === 'Crackling Flux')).toBe(false)
+    expect(shop.ways.filter(w => w.family === 'Flux').every(w => w.extra)).toBe(true)
+  })
+  it('one Bloodforged modifier for each item, from its own vial', () => {
+    const t = ready('poe2', [['Blood1', 1]]).shop.t, list = t.list.filter(s => s.source === 'bloodforged')
+    expect(list.map(s => s.by)).toEqual(new Array(3).fill(['Bloodvial of Rithva']))
+    expect(() => checkWants(t, list.slice(0, 2).map(s => ({ key: s.key, tier: 1 })))).toThrow(/Bloodforged/)
   })
   it('asks for the price of what the exchange does not trade, and the Recombinator is free until told', () => {
     const { shop, p } = ready('poe1', [['Life3', 1], ['Fire2', 1]], {}, drop('Craicic Croaker'))
@@ -275,6 +337,30 @@ describe('special ways', () => {
   it('one veiled modifier for each item', () => {
     const t = ready('poe1', [['Veil1', 1]]).shop.t, veiled = t.list.filter(s => s.source === 'veiled')
     expect(() => checkWants(t, veiled.slice(0, 2).map(s => ({ key: s.key, tier: 1 })))).toThrow(/svelato/)
+  })
+})
+
+describe('jewels', () => {
+  const jewel = (id: string, type: 'Prefix' | 'Suffix', group: string, on = 1) => mod(id, type, group, 1, on, { source: 'Jewel', keys: ['jewel'], weights: [on] })
+  const list = [...['a', 'b', 'c', 'd', 'e'].map(x => jewel(`P${x}`, 'Prefix', `p${x}`)), ...['a', 'b', 'c', 'd', 'e'].map(x => jewel(`S${x}`, 'Suffix', `s${x}`)), jewel('Only', 'Suffix', 'only', 0)]
+  const ruby: RawBase = { name: 'Ruby', type: 'Jewel', level: 1, tags: ['jewel'] }, from: CraftData = { ...data, bases: [ruby], mods: list, essences: [], emotions: [{ name: 'Liquid One', mods: { Ruby: { Prefix: 'Pa' } } }, { name: 'Liquid Two', mods: { Ruby: { Prefix: 'Pb', Suffix: 'Only' } } }, { name: 'Liquid Contempt', mods: { Ruby: { Prefix: 'Pc' } } }] }
+  const t = buildTarget('poe2', from, ruby, 82), key = (id: string) => t.list.find(s => s.tiers.some(x => x.id === id))!.key
+  const shopFor = (...ids: string[]) => new Workshop(t, checkWants(t, ids.map(id => ({ key: key(id), tier: 1 }))), prices({ ...RICH, 'Liquid One': 3, 'Liquid Two': 5, 'Raw Bloodstone': 4 }), 1)
+  it.each([['best', ['Pa', 'Sb']], ['best', ['Only', 'Pc']], ['forge', ['Pa', 'Pb', 'Sb']]])('%s, %s: costs what the plan says', (route, ids) => {
+    const shop = shopFor(...ids), p = new Planner(shop), code = readItem(shop, white), r = route === 'best' ? p.best(code)! : p.route(route, code)!, { mean, error } = follow(p, shop, 700, white, route)
+    expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.02)
+  })
+  it('have two modifiers on each side and one crafted', () => {
+    const shop = shopFor('Pa'), full = checkItem(t, { rarity: 2, mods: ['Pd', 'Pe', 'Sa', 'Sb'].map(id => ({ key: key(id), tier: 1 })) }), use = (id: string, it: CraftItem) => play(shop, shop.ways.find(w => w.id === id)!, it, random(3))
+    expect(use('Exalted Orb', full)).toBeNull()
+    const after = use('Liquid One', full)!
+    expect(after.mods).toHaveLength(4)
+    expect(after.mods.filter(m => m.crafted).map(m => m.key)).toEqual([key('Pa')])
+    // the server reads it back as it was, crafted and with its tier
+    expect(checkItem(t, after)).toEqual(after)
+    expect(use('Liquid Two', after)).toBeNull()
+    expect(shop.ways.some(w => w.id === 'Liquid Contempt')).toBe(false)
+    expect(() => checkWants(t, ['Pa', 'Pb', 'Pc'].map(id => ({ key: key(id), tier: 1 })))).toThrow(/2 prefissi/)
   })
 })
 
