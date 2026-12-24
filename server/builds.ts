@@ -5,6 +5,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, NodeResult, PobFile, SupportResult, TwoWay, Upgrade } from '../shared/types.ts'
 import { USER_AGENT } from './config.ts'
+import { searchable } from './tradeids.ts'
 import { db } from './db.ts'
 import { answered, remember } from './answers.ts'
 import { askBuild, type Loaded, type Turn } from './engine.ts'
@@ -156,9 +157,10 @@ export async function run(b: any, signal?: AbortSignal) {
   const wear = b.params?.with ? targetItems(row.id, b.params.with) : undefined
   const l = loaded(row), q = { weight: row.weight, ...b.params, wear, cmd: b.cmd }, key = [l.key, JSON.stringify(q)], turn = { quiet: !!b.quiet, signal }
   const known = answered(row.game, key) as any
-  if (known) { if (b.cmd === 'anoints') priceAnoints(row.game, known.list); return known }
+  if (known) { if (b.cmd === 'anoints') priceAnoints(row.game, known.list); if (b.cmd === 'rare') searchable(row.game, known.valuable); return known }
   const r = await askBuild(row.game, l, q, turn)
   if (b.cmd === 'anoints') priceAnoints(row.game, r.list)
+  if (b.cmd === 'rare') searchable(row.game, r.valuable)
   if (wear) await seenToday(row, r, b, turn)
   return remember(row.game, key, r)
 }

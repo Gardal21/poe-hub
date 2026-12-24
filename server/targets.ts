@@ -11,6 +11,7 @@ import { askBuild, solve } from './engine.ts'
 import { BadRequest } from './farming.ts'
 import { market } from './market.ts'
 import { metaFor, refsKey } from './refs.ts'
+import { searchable } from './tradeids.ts'
 
 /** How much can be spent: tier of the modifiers, how many useful ones on an item, dearest rune in divine orbs. */
 export const TIERS: Record<Tier, { tier: number; mods: number; rune: number; chase: boolean }> = {
@@ -41,7 +42,11 @@ const saved = (id: number) => db.prepare('SELECT * FROM targets WHERE build_id =
 export function targetState(id: unknown): TargetState {
   const row = getBuild(id), job = jobs.get(row.id), now = core(row, loaded(row).xml)
   const tiers: TargetState['tiers'] = {}
-  for (const s of saved(row.id)) tiers[s.tier] = { ...JSON.parse(s.result) as Target, madeAt: s.made_at, stale: s.core !== now }
+  for (const s of saved(row.id)) {
+    const t = JSON.parse(s.result) as Target
+    for (const i of t.items) searchable(row.game, i.valuable?.mods)
+    tiers[s.tier] = { ...t, madeAt: s.made_at, stale: s.core !== now }
+  }
   const all = job && Object.values(job.progress)
   return { tiers, chase: chase(row.game), job: job ? { progress: all!.reduce((a, b) => a + b, 0) / all!.length, text: job.text, error: job.error, running: Object.values(job.progress).some(p => p < 1) && !job.error } : null }
 }

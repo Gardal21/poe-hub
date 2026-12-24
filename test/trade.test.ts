@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Game } from '../shared/types.ts'
 import { family, kindOf } from '../shared/slots.ts'
 import { alike, habits, type Study } from '../server/refs.ts'
+import { searchable } from '../server/tradeids.ts'
 import { gemTradeUrl, uniqueTradeUrl, wishUrl } from '../src/trade.ts'
 
 const queryOf = (url: string) => JSON.parse(new URL(url).searchParams.get('q')!)
@@ -30,6 +31,13 @@ describe('trade links', () => {
       expect(ids).toHaveLength(7)
       expect(ids.filter((id: string) => !known.includes(`"${id}"`))).toEqual([])
     }
+  })
+  it('leaves out what the site cannot look for', () => {
+    // physical damage on a weapon, called otherwise by the site; an unknown number; an implicit; a plain modifier
+    const mods = [mod(1805374733, 75, 10), mod(1, 5, 5), mod(1509134228, 5, 5, 'Exarch'), mod(3299347043, 100, 10)]
+    searchable('poe1', mods)
+    searchable('poe1', mods)
+    expect(mods.map(m => m.hash)).toEqual([1509134228, undefined, 1509134228, 3299347043])
   })
   it('finds uniques and gems by name', () => {
     expect(queryOf(uniqueTradeUrl('poe1', 'L', 'The Taming', 'Prismatic Ring')).query).toMatchObject({ name: 'The Taming', type: 'Prismatic Ring' })
