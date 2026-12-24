@@ -5,7 +5,8 @@ import type { AppState, Game, GameState } from '../shared/types.ts'
 import { GAMES, HOUR, ROOT, currentLeague, dayOf, registry, saveRegistry, startOf } from './config.ts'
 import { artFile } from './art.ts'
 import { addBuild, buildSummary, convert, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listUpgrades, pobFiles, run, saveUpgrade } from './builds.ts'
-import { craftBases, craftPlan, craftPool } from './craft.ts'
+import { craftBases, craftPool } from './craft.ts'
+import { craftPlan, craftPlay } from './craftplan.ts'
 import { db } from './db.ts'
 import { change, changedCode, diaryXml, editDiary, listDiary, restore } from './diary.ts'
 import { engineInfo, update, updateEngine } from './engine.ts'
@@ -93,6 +94,7 @@ const routes: Record<string, Handler> = {
   'GET /api/craft/bases': q => craftBases(asGame(q.get('game'))),
   'POST /api/craft/pool': (_, b) => craftPool(b),
   'POST /api/craft/plan': (_, b) => craftPlan(b),
+  'POST /api/craft/play': (_, b) => craftPlay(b),
   'POST /api/engine/update': () => { updateEngine(); return { ok: true } },
   'POST /api/refresh': async () => { await refreshGameData(); void runSync(); return { ok: true } },
 }

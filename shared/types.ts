@@ -170,21 +170,49 @@ export interface Compared { error?: string; item?: BuildItem; slots?: SlotChange
 export interface Upgrade { id: number; slot: string; name: string; raw: string; price: number | null; item?: BuildItem; change: SlotChange | null }
 
 export interface CraftBase { name: string; type: string; subType?: string; level: number; implicit: string[]; quality: boolean }
+export interface CraftPart { name: string; qty: number; price: number | null }
+/** `guess`: nobody publishes a weight, the typical one of the page stands in. */
+export interface CraftTier { level: number; affix: string; text: string[]; weight: number; guess?: boolean }
 export interface CraftSeries {
-  key: string; side: 'Prefix' | 'Suffix'; group: string
-  /** share of all prefixes (or suffixes) that are of this kind */
-  share: number
-  tiers: { level: number; affix: string; text: string[] }[]
-  bench: string | null
+  key: string; side: 'Prefix' | 'Suffix'; group: string; tags: string[]
+  /** where it comes from; only the first three can be asked for */
+  source: 'normal' | 'essence' | 'fossil' | 'desecrated' | 'genesis'
+  /** best first; `above` are the ones that need a higher item level */
+  tiers: CraftTier[]; above: CraftTier[]
+  bench: { text: string; cost: CraftPart[] | null } | null
+}
+export interface CraftPool {
+  list: CraftSeries[]
+  bench: { side: 'Prefix' | 'Suffix'; text: string; cost: CraftPart[] | null }[]
+  essences: { name: string; side: 'Prefix' | 'Suffix'; text: string; price: number | null }[]
+  /** game: real weights; estimate: from `url`; equal: nothing known, every tier counts the same */
+  weights: { kind: 'game' | 'estimate' | 'equal'; url?: string }
 }
 /** A wanted modifier: any tier from 1 to `tier`. */
 export interface Want { key: string; tier: number }
-export interface CraftMethod {
-  name: string; detail: string; chance: number; tries: number
-  /** attempts that are enough nine times out of ten */
-  unlucky: number
-  each: number | null; cost: number | null
-  parts: { name: string; qty: number; price: number | null }[]
+/** `tier` counts from 1, 0 when it is not one of the base (crafted, or pasted and unknown). */
+export interface CraftMod { key: string; side: 'Prefix' | 'Suffix'; group: string; tier: number; level: number; affix: string; text: string[]; fractured?: boolean; crafted?: boolean }
+export interface CraftItem { rarity: 0 | 1 | 2; mods: CraftMod[] }
+
+/** An item as the strategy sees it: `good` and `bad` are indexes of the wanted modifiers. */
+export interface CraftState { rarity: 0 | 1 | 2; good: number[]; bad: number[]; prefixes: number; suffixes: number; fractured: number | 'prefix' | 'suffix' | null; end?: 'done' | 'lost' }
+export interface CraftStep {
+  id: string; name: string; note?: string; parts: CraftPart[]; cost: number; uses: number
+  /** off the main road: only when something went wrong */
+  repair: boolean
+  /** chance to get closer to the goal, in the most common case */
+  chance: number
+  when: { state: CraftState; share: number }[]; others: number
+  /** what comes out in the most common case, by the step it leads to; -1 is the finished item. `similar`: `state` is only the likeliest of several */
+  then: { step: number; chance: number; state: CraftState; similar: boolean }[]
 }
-export interface OrbOdds { name: string; chance: number; each: number | null; perHit: number | null; sure: boolean; note: string }
-export interface CraftPlan { methods: CraftMethod[]; orbs: OrbOdds[]; divPrice: number | null }
+export interface CraftRoute { id: string; name: string; cost: number; unlucky: number; actions: number; steps: CraftStep[]; buy: CraftPart[] }
+export interface CraftPlan { routes: CraftRoute[]; divPrice: number | null; unpriced: string[]; done: boolean }
+export interface CraftWay { id: string; family: string; label: string; parts: CraftPart[]; note?: string }
+export interface CraftAdvice { way: CraftWay; chance: number; left: number }
+export interface CraftPlay {
+  item: CraftItem; ways: CraftWay[]; advice: CraftAdvice | null; done: boolean
+  /** what each action did, newest last */
+  log: { name: string; added: string[]; removed: string[] }[]
+  spent: CraftPart[]; used: number
+}
