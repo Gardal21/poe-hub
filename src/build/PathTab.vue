@@ -81,7 +81,7 @@ const openSeen = ref(0)
       <p v-if="seen.error.value" class="notice" role="alert">{{ seen.error.value }}</p>
       <p v-else-if="!sorted.length" class="empty">{{ seen.loading.value ? 'Calcolo…' : 'Hai trovato qualcosa sul trade? Incollalo nella pagina Item e aggiungilo: qui vedi quale rende di più per ogni divine.' }}</p>
       <template v-else>
-        <p class="muted small">Provati al posto di quello che indossi oggi. Scrivi il prezzo: in cima va quello che migliora di più la build per ogni divine.</p>
+        <p class="muted small">Provati al posto di quello che indossi oggi. Scrivi il prezzo: in cima va quello che migliora di più la build per ogni divine. <a :href="`#${b.game}/item`">Confrontane due tra loro</a></p>
         <div class="scroll"><table>
           <thead><tr><th>Item</th><th class="num">Danno</th><th class="num">Sopravvivenza</th><th>Prezzo (div)</th><th class="num">Resa a divine</th><th /></tr></thead>
           <tbody><template v-for="u in sorted" :key="u.id">

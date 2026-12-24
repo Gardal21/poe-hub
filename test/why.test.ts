@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compareStates, titleOf } from '../server/diary.ts'
 import { gameText } from '../src/gametext.ts'
-import { lineReason, mend, verdict } from '../src/why.ts'
+import { lineReason, mend, verdict, winner } from '../src/why.ts'
 import type { BuildState, Target } from '../shared/types.ts'
 
 const change = (dps: number, ehp: number, diff: { k: string; a: number; b: number }[] = []) => ({ dps, ehp, diff, problems: [] })
@@ -42,6 +42,16 @@ describe('build diary', () => {
     expect(titleOf(compareStates(state({ gems: gems('Fire Mastery') }), state({ gems: gems('Deliberation') })))).toBe('Gas Arrow: Deliberation al posto di Fire Mastery')
     expect(titleOf(compareStates(state({ nodes: { 1: 'Small' } }), state({ nodes: { 2: 'Stand and Deliver', 3: 'Small' }, big: ['Stand and Deliver'] })))).toBe('Albero: Stand and Deliver')
     expect(compareStates(state({}), state({}))).toEqual([])
+  })
+})
+
+describe('one item or the other', () => {
+  it('names the better one and says when it is a trade-off', () => {
+    expect(winner({ dps: 5, ehp: 3, score: 8 }, 'A', 'B')).toBe('Per questa build è meglio A.')
+    expect(winner({ dps: -5, ehp: -3, score: -8 }, 'A', 'B')).toBe('Per questa build è meglio B.')
+    expect(winner({ dps: 9, ehp: -4, score: 5 }, 'A', 'B')).toContain('scambio tra danno e sopravvivenza')
+    expect(winner({ dps: .1, ehp: 0, score: .1 }, 'A', 'B')).toContain('si equivalgono')
+    expect(winner({ dps: 5, ehp: 0, score: 5 }, 'Two-Stone Ring', 'Two-Stone Ring')).toContain('meglio il primo')
   })
 })
 

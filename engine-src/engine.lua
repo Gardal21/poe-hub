@@ -664,11 +664,19 @@ function commands.tree()
 end
 
 -- a pasted item against everything it could replace
+-- `against` takes the place of what is worn in the slot; an entry without text is what is worn there
 function commands.compare(q)
+	if q.against then
+		local other = newItem(q.against)
+		if not other then error("PoB non riconosce questo item") end
+		if not fits(other, q.slot) then error("Uno dei due item non va in questo slot") end
+		if owned(q.slot) then carry(other, q.slot); other:BuildModList() end
+		place(q.slot, other)
+	end
 	local calc, before = calculator()
 	local out = {}
 	for i, entry in ipairs(q.items) do
-		local item = newItem(entry.raw)
+		local item = entry.raw and newItem(entry.raw) or not entry.raw and owned(entry.slot) or nil
 		if not item then
 			out[i] = { error = "PoB non riconosce questo item" }
 		else

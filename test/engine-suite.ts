@@ -76,6 +76,22 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     expect(await listUpgrades(id)).toMatchObject([{ name: 'Doom Turn', price: 1.5, change: { slot: 'Ring 2' } }])
     expect(() => saveUpgrade({ id: 1, price: 'tanto' })).toThrow('prezzo')
   }, 60_000)
+  it.skipIf(!has)('compares two items with each other', async () => {
+    const ring = g === 'poe1' ? RING_POE1 : RING_POE2, better = ring.replace(/^\+\d+\(\d+-\d+\) to maximum Life/m, '+160 to maximum Life').replace('Doom Turn', 'Doom Loop')
+    expect(better).toContain('+160')
+    const one = async (slot: string, raw?: string, against?: string) => (await run({ id, cmd: 'compare', params: { slot, against, items: [{ raw, slot }] } })).list[0].slots[0]
+    // what separates two items is what separates each of them from today's
+    const [a, b, both] = [await one('Ring 2', ring), await one('Ring 2', better), await one('Ring 2', better, ring)]
+    expect(both.replaces).toContain('Doom Turn')
+    expect(both.life).toBeCloseTo(b.life - a.life, 3)
+    expect(both.score).toBeGreaterThan(1)
+    expect((await one('Ring 2', ring, better)).score).toBeLessThan(-1)
+    expect(await one('Ring 2', ring, ring)).toMatchObject({ dps: 0, ehp: 0, score: 0, diff: [] })
+    // the ring worn today, against the pasted one
+    const [mine, back] = [await one('Ring 1', ring), await one('Ring 1', undefined, ring)]
+    expect(back.life).toBeCloseTo(-mine.life, 3)
+    await expect(one('Belt', ring, ring)).rejects.toThrow('non va in questo slot')
+  }, 60_000)
   it.skipIf(!has)('changes the build for good, writes it in the diary and goes back', async () => {
     const start = (await buildSummary(id)).profile
     const { list } = await run({ id, cmd: 'uniques', params: { slot: 'Belt', limit: 1 } })

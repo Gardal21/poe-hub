@@ -98,6 +98,13 @@ export function lineReason(l: LineValue): { text: string; tone: '' | 'up' | 'dow
 
 const SLOT: Record<string, string> = { 'Weapon 1': 'Arma', 'Weapon 2': 'Seconda mano', Helmet: 'Elmo', 'Body Armour': 'Armatura', Gloves: 'Guanti', Boots: 'Stivali', Amulet: 'Amuleto', 'Ring 1': 'Anello 1', 'Ring 2': 'Anello 2', 'Ring 3': 'Anello 3', Belt: 'Cintura' }
 export const slotName = (s: string, item?: { base: string } | null) => (s === 'Weapon 2' && item && /Quiver/.test(item.base) ? 'Faretra' : SLOT[s] ?? (s.startsWith('Jewel') ? 'Gioiello' : s.replace('Flask', 'Flask').replace('Charm', 'Charm')))
+/** Which of two items to keep; `c` is the build with the first in place of the second. */
+export function winner(c: Pick<Change, 'dps' | 'ehp' | 'score'>, a: string, b: string): string {
+  if (a === b) { a = 'il primo'; b = 'il secondo' }
+  if (Math.abs(c.score) < .5) return 'Per questa build si equivalgono: prendi quello che costa meno.'
+  const best = c.score > 0 ? a : b, even = c.dps * c.ehp < 0 && Math.min(Math.abs(c.dps), Math.abs(c.ehp)) > 1.5
+  return `Per questa build è meglio ${best}${even ? ', ma è uno scambio tra danno e sopravvivenza: dipende da cosa ti serve' : ''}.`
+}
 /** Rare targets have no name of their own. */
 export const itemName = (i: { name: string; base: string }) => (i.name === 'BiS' || i.name === 'Obiettivo' ? i.base : i.name)
 export const isGoal = (i: { name: string; rarity: string }) => i.rarity === 'RARE' && (i.name === 'BiS' || i.name === 'Obiettivo')

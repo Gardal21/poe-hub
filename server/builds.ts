@@ -210,7 +210,7 @@ export async function listUpgrades(buildId: unknown): Promise<Upgrade[]> {
   const rows = db.prepare('SELECT * FROM upgrades WHERE build_id = ? ORDER BY id').all(row.id) as { id: number; slot: string; name: string; raw: string; price: number | null }[]
   if (!rows.length) return []
   const { list } = await run({ id: row.id, cmd: 'compare', params: { items: rows.map(u => ({ raw: u.raw, slot: u.slot })) } })
-  return rows.map((u, i) => ({ id: u.id, slot: u.slot, name: u.name, price: u.price, change: list[i].slots?.[0] ?? null }))
+  return rows.map((u, i) => ({ id: u.id, slot: u.slot, name: u.name, raw: u.raw, price: u.price, item: list[i].item, change: list[i].slots?.[0] ?? null }))
 }
 
 export function saveUpgrade(b: any) {

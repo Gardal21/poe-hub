@@ -167,7 +167,7 @@ export interface TrialResult { total: Change; before: Profile; after: Profile; p
 export interface GemInfo { name: string; support: boolean; color?: number; about?: string; level: number; tags?: string }
 
 export interface Compared { error?: string; item?: BuildItem; slots?: SlotChange[] }
-export interface Upgrade { id: number; slot: string; name: string; price: number | null; change: SlotChange | null }
+export interface Upgrade { id: number; slot: string; name: string; raw: string; price: number | null; item?: BuildItem; change: SlotChange | null }
 
 export interface CraftBase { name: string; type: string; subType?: string; level: number; implicit: string[]; quality: boolean }
 export interface CraftSeries {
