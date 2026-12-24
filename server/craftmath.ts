@@ -2,7 +2,7 @@
  * The arithmetic of crafting, for both games.
  *
  * An item is reduced to what matters for the goal: rarity, which wanted modifiers are there (good), which are blocked by
- * a tier too low (bad), how many other modifiers fill each side, and which one is fractured. Every way of crafting is a
+ * a tier too low (bad), how many other modifiers fill each side, and which ones are fractured. Every way of crafting is a
  * short list of operations; applied to a state it gives the chance of each state that can follow. The cheapest strategy
  * is then the solution of a Markov decision process: for every state, the action with the lowest expected cost to the end.
  */
@@ -19,8 +19,12 @@ export type Op =
   /** adds until the item has as many modifiers as one of the totals, each with its chance */
   | { do: 'fill'; draw: number; totals: [number, number][] }
   /** a modifier known in advance; `want` is the wanted one it touches, -1 when none */
-  | { do: 'give'; want: number; good: boolean; side: Side; mod: string; fractured?: boolean }
+  | { do: 'give'; want: number; good: boolean; side: Side; mod: string; fractured?: boolean; crafted?: boolean }
+  /** one of two known modifiers, whichever finds a free slot on its side */
+  | { do: 'either'; of: Extract<Op, { do: 'give' }>[] }
   | { do: 'fracture' }
+  /** `marks` prefixes and suffixes chosen by the player become others of the same side, all fractured. The ones that go are those with a tier too low, then the others that are not wanted */
+  | { do: 'reforge'; draw: number; marks: [number, number] }
   | { do: 'craft'; wants: number[]; texts: string[]; meta?: string }
   /** the best of three options for the goal: one from the pool `first`, two from `rest`; `again` offers three more when none is wanted. What is taken is the special modifier of the item */
   | { do: 'reveal'; first: number; rest: number; side?: Side; again?: boolean }
@@ -47,6 +51,10 @@ export interface Needs {
   count?: [Side, number]
   /** a side with a free slot */
   room?: Side
+  /** at least this many prefixes and suffixes that are not wanted */
+  spare?: [number, number]
+  /** without a crafted modifier: an item can have only one in PoE 2 */
+  uncrafted?: boolean
   /** with or without a special modifier: unveiled in PoE 1, desecrated in PoE 2 */
   marked?: boolean
   /** before (0) or after (1) an influence is added */
@@ -68,8 +76,13 @@ export interface Levels { good: Float64Array[]; bad: Float64Array[]; junk: [Floa
 export type Spare = [code: number, p: number][]
 
 export const GOAL = -1, LOST = -2
-export interface State { rarity: Rarity; zone: 0 | 1; /** which one is the special modifier, counted like `fractured` */ mark: number; fractured: number; status: number[]; junk: [number, number]; count: [number, number] }
-type Shape = Pick<State, 'rarity' | 'status' | 'junk'> & Partial<Pick<State, 'zone' | 'mark' | 'fractured'>>
+/** `mark` and `made`: which one is the special modifier and which one the crafted one: 0 none, 1 to k a wanted one, k + 1 another prefix, k + 2 another suffix. */
+export interface State {
+  rarity: Rarity; zone: 0 | 1; mark: number; made: number; status: number[]; junk: [number, number]; count: [number, number]
+  /** fractured: which of the wanted ones, how many of the others on each side, and all together */
+  locked: boolean[]; held: [number, number]; fractured: number
+}
+type Shape = Pick<State, 'rarity' | 'status' | 'junk'> & Partial<Pick<State, 'zone' | 'mark' | 'made' | 'locked' | 'held'>>
 
 /** Average weight left on a side after 0, 1, 2… other modifiers took their groups away. */
 export function junkLeft(weights: number[]): number[] {
@@ -96,48 +109,59 @@ export class Model {
   open = false
   like: ((draw: number, status: number[]) => Draw) | null = null
   private likes = new Map<string, Draw>()
+  /** prefixes and suffixes of a rare: 3, on jewels 2 */
+  readonly most: number
   private F: number
+  /** crafted modifiers are kept track of only where they can be more than one */
+  private C: number
   private pow: number[]
   private unit: number
   private levels: Levels | null
   private seen = new Map<number, State>()
-  constructor(sides: Side[], draws: Draw[], levels: Levels | null = null) {
-    this.sides = sides; this.draws = draws; this.levels = levels
+  constructor(sides: Side[], draws: Draw[], levels: Levels | null = null, most = 3, crafts = false) {
+    this.sides = sides; this.draws = draws; this.levels = levels; this.most = most
     this.k = sides.length
     this.F = this.k + 3 // none, one of the wanted, another prefix, another suffix
-    this.pow = Array.from({ length: this.k + 1 }, (_, i) => 3 ** i)
-    this.unit = 6 * this.F * this.F
+    this.C = crafts ? this.F : 1
+    // each wanted one: missing, good, bad, good and fractured, bad and fractured
+    this.pow = Array.from({ length: this.k + 1 }, (_, i) => 6 ** i)
+    this.unit = 6 * this.F * this.C
   }
   code(s: Shape) {
     let w = 0
-    for (let i = 0; i < this.k; i++) w += s.status[i] * this.pow[i]
-    return ((s.junk[1] * 4 + s.junk[0]) * this.pow[this.k] + w) * this.unit + (((s.fractured ?? 0) * this.F + (s.mark ?? 0)) * 2 + (s.zone ?? 0)) * 3 + s.rarity
+    for (let i = 0; i < this.k; i++) w += (s.status[i] + (s.status[i] && s.locked?.[i] ? 2 : 0)) * this.pow[i]
+    const [p, q] = s.held ?? [0, 0]
+    return ((((q * 4 + s.junk[1]) * 4 + p) * 4 + s.junk[0]) * this.pow[this.k] + w) * this.unit + (((this.C > 1 ? s.made ?? 0 : 0) * this.F + (s.mark ?? 0)) * 2 + (s.zone ?? 0)) * 3 + s.rarity
   }
   state(code: number): State {
     let s = this.seen.get(code)
     if (s) return s
     let x = code
-    const rarity = (x % 3) as Rarity; x = (x - rarity) / 3
-    const zone = (x % 2) as 0 | 1; x = (x - zone) / 2
-    const mark = x % this.F; x = (x - mark) / this.F
-    const fractured = x % this.F; x = (x - fractured) / this.F
-    let w = x % this.pow[this.k]; x = (x - w) / this.pow[this.k]
-    const status: number[] = [], junk: [number, number] = [x % 4, Math.floor(x / 4)], count: [number, number] = [junk[0], junk[1]]
-    for (let i = 0; i < this.k; i++) { const d = w % 3; status.push(d); w = (w - d) / 3; if (d) count[this.sides[i]]++ }
-    this.seen.set(code, s = { rarity, zone, mark, fractured, status, junk, count })
+    const next = (n: number) => { const d = x % n; x = (x - d) / n; return d }
+    const rarity = next(3) as Rarity, zone = next(2) as 0 | 1, mark = next(this.F), made = next(this.C)
+    const status: number[] = [], locked: boolean[] = []
+    for (let i = 0; i < this.k; i++) { const d = next(6); status.push(d > 2 ? d - 2 : d); locked.push(d > 2) }
+    const a = next(4), p = next(4), b = next(4), junk: [number, number] = [a, b], held: [number, number] = [p, x], count: [number, number] = [a, b]
+    status.forEach((d, i) => { if (d) count[this.sides[i]]++ })
+    this.seen.set(code, s = { rarity, zone, mark, made, status, junk, count, locked, held, fractured: locked.filter(Boolean).length + p + x })
     return s
   }
   private want(code: number, i: number, to: number, from = 0) { return code + (to - from) * this.pow[i] * this.unit }
-  private other(code: number, side: Side, by: number) { return code + by * (side ? 4 : 1) * this.pow[this.k] * this.unit }
-  private fracture(code: number, f: number) { return code + f * 6 * this.F }
+  private other(code: number, side: Side, by: number) { return code + by * (side ? 16 : 1) * this.pow[this.k] * this.unit }
+  /** Fractures a modifier, named by its place like `mark`. */
+  private fracture(code: number, at: number) { return at <= this.k ? code + 2 * this.pow[at - 1] * this.unit : code + (at === this.k + 1 ? 4 : 64) * this.pow[this.k] * this.unit }
   private mark(code: number, m: number) { return code + m * 6 }
+  private craft(code: number, m: number) { return this.C > 1 ? code + m * 6 * this.F : code }
   private draw(i: number, s: State) { return this.plain && !s.zone ? this.plain[i] : this.draws[i] }
-  private cap = (s: State) => (s.rarity === 2 ? 3 : s.rarity)
+  private cap = (s: State) => (s.rarity === 2 ? this.most : s.rarity)
 
+  /** Modifiers of a side that are not worth keeping. */
+  private spare = (s: State, side: Side) => s.junk[side] - s.held[side] + s.status.reduce((n, x, i) => n + (x === 2 && !s.locked[i] && this.sides[i] === side ? 1 : 0), 0)
   fits(n: Needs, code: number) {
     const s = this.state(code)
     return n.rarity.includes(s.rarity) && (!n.unfractured || !s.fractured) && s.count[0] + s.count[1] >= (n.min ?? 0) && s.count[0] + s.count[1] - (s.mark ? 1 : 0) >= (n.loose ?? 0)
-      && (!n.count || s.count[n.count[0]] === n.count[1]) && (n.room === undefined || s.count[n.room] < 3)
+      && (!n.count || s.count[n.count[0]] === n.count[1]) && (n.room === undefined || s.count[n.room] < this.most) && (!n.uncrafted || !s.made)
+      && (!n.spare || ([0, 1] as const).every(side => this.spare(s, side) >= n.spare![side]))
       && (n.marked === undefined || n.marked === !!s.mark) && (n.zone === undefined || n.zone === s.zone)
       && (!n.lacks || n.lacks.every(i => !s.status[i])) && (!n.misses || n.misses.some(i => !s.status[i] && s.count[this.sides[i]] < this.cap(s))) && (!n.clean || (!s.junk[0] && !s.junk[1] && s.status.some(Boolean)))
   }
@@ -151,21 +175,22 @@ export class Model {
       return code + to - s.rarity
     }
     if (op.do === 'clear') {
-      const status = s.status.map((x, i) => (x && (s.fractured === i + 1 || this.sides[i] === op.keep) ? x : 0))
-      const junk = ([0, 1] as const).map(side => (side === op.keep ? s.junk[side] : s.fractured === this.k + 1 + side ? 1 : 0)) as [number, number]
-      const held = s.mark && (s.mark <= this.k ? status[s.mark - 1] : s.mark - this.k - 1 === op.keep)
-      return this.code({ ...s, status, junk, mark: held ? s.mark : 0 })
+      const status = s.status.map((x, i) => (x && (s.locked[i] || this.sides[i] === op.keep) ? x : 0))
+      const junk = ([0, 1] as const).map(side => (side === op.keep ? s.junk[side] : s.held[side])) as [number, number]
+      const stays = (at: number) => (at && (at <= this.k ? status[at - 1] : at - this.k - 1 === op.keep) ? at : 0)
+      return this.code({ ...s, status, junk, mark: stays(s.mark), made: stays(s.made) })
     }
     if (op.do === 'give') {
       if (s.count[op.side] >= this.cap(s) || (op.want >= 0 && s.status[op.want])) return undefined
-      const next = op.want < 0 ? this.other(code, op.side, 1) : this.want(code, op.want, op.good ? 1 : 2)
-      return op.fractured ? this.fracture(next, op.want < 0 ? this.k + 1 + op.side : op.want + 1) : next
+      if (op.crafted && s.made) return undefined
+      const at = op.want < 0 ? this.k + 1 + op.side : op.want + 1, next = op.want < 0 ? this.other(code, op.side, 1) : this.want(code, op.want, op.good ? 1 : 2), made = op.crafted ? this.craft(next, at) : next
+      return op.fractured ? this.fracture(made, at) : made
     }
     if (op.do === 'craft') {
       const count = [...s.count]
       if (op.meta) count[1]++
       for (const i of op.wants) { if (s.status[i]) return undefined; count[this.sides[i]]++; code = this.want(code, i, 1) }
-      return count[0] > 3 || count[1] > 3 ? undefined : code
+      return count[0] > this.most || count[1] > this.most ? undefined : code
     }
     if (op.do === 'take') return s.status.every(x => x === 1) ? GOAL : undefined
     if (op.do === 'influence') return s.zone ? undefined : code + 3
@@ -176,7 +201,7 @@ export class Model {
     const key = `${draw}|${s.status.map(x => (x ? 1 : 0)).join('')}`
     return this.likes.get(key) ?? this.likes.set(key, this.like!(draw, s.status)).get(key)!
   }
-  private add(from: Map<number, number>, draw: number, only?: Side, like = false): { to: Map<number, number>; stuck: Map<number, number> } {
+  private add(from: Map<number, number>, draw: number, only?: Side, like = false, lock = false): { to: Map<number, number>; stuck: Map<number, number> } {
     const to = new Map<number, number>(), stuck = new Map<number, number>()
     for (const [code, p] of from) {
       const s = this.state(code), cap = this.cap(s), d = like ? this.similar(draw, s) : this.draw(draw, s)
@@ -185,9 +210,9 @@ export class Model {
       let all = junk[0] + junk[1]
       for (let i = 0; i < this.k; i++) if (!s.status[i] && open[this.sides[i]]) all += d.good[i] + d.bad[i]
       if (all <= 0) { stuck.set(code, (stuck.get(code) ?? 0) + p); continue }
-      const put = (c: number, w: number) => { if (w > 0) to.set(c, (to.get(c) ?? 0) + p * w / all) }
-      put(this.other(code, 0, 1), junk[0]); put(this.other(code, 1, 1), junk[1])
-      for (let i = 0; i < this.k; i++) if (!s.status[i] && open[this.sides[i]]) { put(this.want(code, i, 1), d.good[i]); put(this.want(code, i, 2), d.bad[i]) }
+      const put = (c: number, w: number, at: number) => { if (w > 0) { if (lock) c = this.fracture(c, at); to.set(c, (to.get(c) ?? 0) + p * w / all) } }
+      put(this.other(code, 0, 1), junk[0], this.k + 1); put(this.other(code, 1, 1), junk[1], this.k + 2)
+      for (let i = 0; i < this.k; i++) if (!s.status[i] && open[this.sides[i]]) { put(this.want(code, i, 1), d.good[i], i + 1); put(this.want(code, i, 2), d.bad[i], i + 1) }
     }
     return { to, stuck }
   }
@@ -244,12 +269,12 @@ export class Model {
   private lowest = new Map<number, number[]>()
   /** Chance that each part of the item has the lowest level: the wanted ones in order, then the other prefixes and suffixes. */
   private lowestOdds(code: number): number[] {
-    const s = this.state(code), key = this.code({ ...s, mark: 0 })
+    const s = this.state(code), key = this.code({ ...s, mark: 0, made: 0 })
     let odds = this.lowest.get(key)
     if (odds) return odds
     const parts: { at: number; pmf: Float64Array }[] = [], L = this.levels!
-    s.status.forEach((x, i) => { if (x && s.fractured !== i + 1) parts.push({ at: i, pmf: (x === 1 ? L.good : L.bad)[i] }) })
-    for (const side of [0, 1] as const) for (let n = s.junk[side] - (s.fractured === this.k + 1 + side ? 1 : 0); n > 0; n--) parts.push({ at: this.k + side, pmf: L.junk[side] })
+    s.status.forEach((x, i) => { if (x && !s.locked[i]) parts.push({ at: i, pmf: (x === 1 ? L.good : L.bad)[i] }) })
+    for (const side of [0, 1] as const) for (let n = s.junk[side] - s.held[side]; n > 0; n--) parts.push({ at: this.k + side, pmf: L.junk[side] })
     odds = new Array(this.k + 2).fill(0)
     const above = parts.map(() => 1)
     for (let l = 0; l <= 100; l++) {
@@ -266,33 +291,52 @@ export class Model {
     for (const [code, p] of from) {
       const s = this.state(code), put = (c: number, x: number) => { if (x > 0) to.set(c, (to.get(c) ?? 0) + p * x) }
       // what goes may be the special modifier
-      const lose = (i: number, x: number) => put(this.mark(this.want(code, i, 0, s.status[i]), s.mark === i + 1 ? -s.mark : 0), x)
-      const loose = ([0, 1] as const).map(side => s.junk[side] - (s.fractured === this.k + 1 + side ? 1 : 0))
-      const drop = (side: Side, x: number) => { const c = this.other(code, side, -1), m = s.mark === this.k + 1 + side ? 1 / loose[side] : 0; put(c, x * (1 - m)); put(this.mark(c, -s.mark), x * m) }
+      const lose = (i: number, x: number) => put(this.craft(this.mark(this.want(code, i, 0, s.status[i]), s.mark === i + 1 ? -s.mark : 0), s.made === i + 1 ? -s.made : 0), x)
+      const loose = ([0, 1] as const).map(side => s.junk[side] - s.held[side])
+      const drop = (side: Side, x: number) => {
+        const c = this.other(code, side, -1), at = this.k + 1 + side, m = s.mark === at ? 1 / loose[side] : 0, n = this.C > 1 && s.made === at ? 1 / loose[side] : 0
+        put(c, x * (1 - m - n)); put(this.mark(c, -s.mark), x * m); put(this.craft(c, -s.made), x * n)
+      }
       if (op.marked) {
         if (!s.mark) return null
         if (s.mark <= this.k) lose(s.mark - 1, 1); else put(this.mark(this.other(code, (s.mark - this.k - 1) as Side, -1), -s.mark), 1)
         continue
       }
-      if (op.full && (op.side === undefined ? s.count[0] + s.count[1] < 6 : s.count[op.side] < 3)) { put(code, 1); continue }
-      const forced = op.room !== undefined && s.count[op.room] >= 3 ? op.room : undefined
+      if (op.full && (op.side === undefined ? s.count[0] + s.count[1] < 2 * this.most : s.count[op.side] < this.most)) { put(code, 1); continue }
+      const forced = op.room !== undefined && s.count[op.room] >= this.most ? op.room : undefined
       if (forced !== undefined && op.side !== undefined && op.side !== forced) return null
       const only = op.side ?? forced
       if (op.lowest) {
-        if (s.count[0] + s.count[1] <= (s.fractured ? 1 : 0)) return null
+        if (s.count[0] + s.count[1] <= s.fractured) return null
         const odds = this.lowestOdds(code)
         for (let i = 0; i < this.k; i++) if (odds[i]) lose(i, odds[i])
         for (const side of [0, 1] as const) if (odds[this.k + side]) drop(side, odds[this.k + side])
         continue
       }
       const mine = loose.map((n, side) => (only !== undefined && only !== side ? 0 : n))
-      const wanted = s.status.map((x, i) => (x && s.fractured !== i + 1 && (only === undefined || only === this.sides[i]) ? 1 : 0))
+      const wanted = s.status.map((x, i) => (x && !s.locked[i] && (only === undefined || only === this.sides[i]) ? 1 : 0))
       const n = mine[0] + mine[1] + wanted.filter(Boolean).length
       if (!n) return null
       for (const side of [0, 1] as const) if (mine[side]) drop(side, mine[side] / n)
       wanted.forEach((x, i) => { if (x) lose(i, 1 / n) })
     }
     return to
+  }
+
+  /** The marked modifiers go, and as many come on the same side, one after the other. */
+  private reforge(code: number, op: Extract<Op, { do: 'reforge' }>): Map<number, number> | null {
+    const s = this.state(code), status = [...s.status], junk: [number, number] = [...s.junk]
+    let { mark, made } = s
+    for (const side of [0, 1] as const) {
+      let n = op.marks[side]
+      if (this.spare(s, side) < n) return null
+      for (let i = 0; i < this.k && n; i++) if (status[i] === 2 && !s.locked[i] && this.sides[i] === side) { status[i] = 0; n--; if (mark === i + 1) mark = 0; if (made === i + 1) made = 0 }
+      // among the others the special ones go first: they leave room for another try
+      if (n) { junk[side] -= n; if (mark === this.k + 1 + side) { mark = 0; n-- } if (n && made === this.k + 1 + side) made = 0 }
+    }
+    let now = new Map([[this.code({ ...s, status, junk, mark, made }), 1]])
+    for (const side of [0, 1] as const) for (let n = op.marks[side]; n > 0; n--) { const r = this.add(now, op.draw, side, false, true); if (r.stuck.size) return null; now = r.to }
+    return now
   }
 
   /** How many of the wanted modifiers `mine` and of `junk` others stay when `keep` out of them all are drawn. */
@@ -338,8 +382,11 @@ export class Model {
     if (code < 0 || this.open) return code
     const s = this.state(code)
     if (s.rarity === 2 && s.status.every(x => x === 1)) return GOAL
-    return s.fractured && s.fractured <= this.k && s.status[s.fractured - 1] === 2 ? LOST : code
+    // a fractured one stays for ever: with a tier too low, or in the place that a wanted one needs
+    return s.fractured && (s.locked.some((x, i) => x && s.status[i] === 2) || s.held[0] + this.need[0] > this.most || s.held[1] + this.need[1] > this.most) ? LOST : code
   }
+  private get need() { return this.needed ??= [this.sides.filter(x => !x).length, this.sides.filter(x => x).length] }
+  private needed?: number[]
 
   /** The certain operations an action starts with: actions that wipe the item lead to the same place from everywhere. */
   lead(ops: Op[], code: number): { code: number; from: number } | null {
@@ -396,11 +443,13 @@ export class Model {
       } else if (op.do === 'become') {
         next = new Map(this.spares[op.item].map(([c, p]) => [c, p * op.odds]))
         put(aside, code, 1 - op.odds)
-      } else if (op.do === 'fracture') next = each(c => {
+      } else if (op.do === 'reforge') next = each(c => this.reforge(c, op))
+      else if (op.do === 'either') next = each(c => { const all = op.of.map(o => this.sure(o, c)).filter(t => typeof t === 'number'); return all.length ? new Map(all.map(t => [t, 1 / all.length])) : null })
+      else if (op.do === 'fracture') next = each(c => {
         // a desecrated modifier can never be the one
         const s = this.state(c), out = new Map<number, number>(), n = s.count[0] + s.count[1] - (s.mark ? 1 : 0)
         s.status.forEach((x, i) => put(out, this.fracture(c, i + 1), x && s.mark !== i + 1 ? 1 / n : 0))
-        for (const side of [0, 1] as const) put(out, this.fracture(c, this.k + 1 + side), (s.junk[side] - (s.mark === this.k + 1 + side ? 1 : 0)) / n)
+        for (const side of [0, 1] as const) put(out, this.fracture(c, this.k + 1 + side), (s.junk[side] - s.held[side] - (s.mark === this.k + 1 + side ? 1 : 0)) / n)
         return out
       })
       else next = each(c => { const t = this.sure(op, c); return t === undefined || t === null ? null : new Map([[t, 1]]) })

@@ -16,7 +16,9 @@ export function describe(s: CraftState, names: string[], game: Game): string {
   const out = [s.good.length ? `con ${join(s.good.map(i => names[i]))}` : 'senza i mod che vuoi']
   if (s.bad.length) out.push(`${join(s.bad.map(i => names[i]))} di tier troppo basso`)
   if (extra.length) out.push(`${join(extra)} che non ${s.prefixes + s.suffixes > 1 ? 'servono' : 'serve'}`)
-  if (s.fractured !== null) out.push(typeof s.fractured === 'number' ? `${names[s.fractured]} fratturato` : `fratturato un ${s.fractured === 'prefix' ? 'prefisso' : 'suffisso'} che non serve`)
+  const lost = (what: 'prefix' | 'suffix', one: string, more: string) => { const n = s.fractured.filter(x => x === what).length; return n ? [n > 1 ? `${n} ${more}` : `un ${one}`] : [] }, stuck = [...lost('prefix', 'prefisso', 'prefissi'), ...lost('suffix', 'suffisso', 'suffissi')], firm = s.fractured.filter(x => typeof x === 'number').map(i => names[i as number])
+  if (firm.length) out.push(`${join(firm)} ${firm.length > 1 ? 'fratturati' : 'fratturato'}`)
+  if (stuck.length) out.push(`${stuck.length > 1 || /^\d/.test(stuck[0]) ? 'fratturati' : 'fratturato'} ${join(stuck)} che non ${stuck.length > 1 || /^\d/.test(stuck[0]) ? 'servono' : 'serve'}`)
   // which one is the special modifier matters only when it is not a wanted one: those are known by name
   if (typeof s.special === 'string') out.push(`di cui un ${s.special === 'prefix' ? 'prefisso' : 'suffisso'} ${game === 'poe2' ? 'dissacrato' : 'svelato'}`)
   if (s.influenced) out.push('già con l\'influenza')

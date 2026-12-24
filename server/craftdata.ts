@@ -9,11 +9,18 @@ import { REPOE, get, kept } from './web.ts'
 export interface RawMod { id: string; source: string; type: 'Prefix' | 'Suffix'; affix: string; text: string[]; level: number; group: string; stats: string; keys: string[]; weights: number[]; mulKeys?: string[]; muls?: number[]; tags?: string[] }
 export interface RawBase { name: string; type: string; subType?: string; level: number; tags: string[]; influence?: Record<string, string>; implicit?: string[] | Record<string, never>; quality?: boolean }
 export interface RawBench { type: string; text: string[]; group: string; types: string[] }
-export interface CraftData { version: string; bases: RawBase[]; mods: RawMod[]; essences: { name: string; mods: Record<string, string> }[]; bench: RawBench[] }
+export interface CraftData { version: string; bases: RawBase[]; mods: RawMod[]; essences: { name: string; mods: Record<string, string> }[]; bench: RawBench[]; /** what each emotion adds to each jewel: one modifier, or one for either side */ emotions?: { name: string; mods: Record<string, { Prefix?: string; Suffix?: string }> }[] }
 export interface Fossil { name: string; added_mods: string[]; allowed_tags: string[]; forbidden_tags: string[]; negative_mod_weights: { tag: string; weight: number }[]; positive_mod_weights: { tag: string; weight: number }[] }
 
+/** Path of Building up to 0.27 has one class for all shields, and one for staves and quarterstaves. */
+export function classNow(b: Pick<RawBase, 'type' | 'tags'>) {
+  if (b.type === 'Staff' && b.tags.includes('warstaff')) return 'Quarterstaff'
+  if (b.type !== 'Shield') return b.type
+  return b.tags.includes('buckler') ? 'Buckler' : b.tags.includes('str_dex_armour') ? 'Targe' : b.tags.includes('str_int_armour') ? 'Crest Shield' : 'Tower Shield'
+}
+
 /** Raise when engine.lua changes what craftdata returns. */
-const FORMAT = 6
+const FORMAT = 7
 const cache: Partial<Record<Game, CraftData>> = {}
 export async function craftData(g: Game): Promise<CraftData> {
   const info = engineInfo(g), version = `${info?.commit}/${FORMAT}`
@@ -25,6 +32,7 @@ export async function craftData(g: Game): Promise<CraftData> {
     if (d.version === version) return cache[g] = d
   }
   const d: CraftData = { ...await ask(g, { cmd: 'craftdata' }), version }
+  if (g === 'poe2') for (const b of d.bases) b.type = classNow(b)
   fs.writeFileSync(file, JSON.stringify(d))
   return cache[g] = d
 }
@@ -64,15 +72,15 @@ export const benchCost = (costs: BenchCosts, m: RawBench, type: string) => costs
 // ---------------------------------------------------------------- PoE 2: weights are not in the game data, poe2db publishes estimates
 
 const PAGES: Record<string, string> = {
-  Ring: 'Rings', Amulet: 'Amulets', Belt: 'Belts', Quiver: 'Quivers', Focus: 'Foci', Bow: 'Bows', Crossbow: 'Crossbows', Claw: 'Claws', Dagger: 'Daggers', Wand: 'Wands', Sceptre: 'Sceptres', Spear: 'Spears', Flail: 'Flails', Talisman: 'Talismans', Trap: 'Traps',
+  Ring: 'Rings', Amulet: 'Amulets', Belt: 'Belts', Quiver: 'Quivers', Focus: 'Foci', Bow: 'Bows', Crossbow: 'Crossbows', Claw: 'Claws', Dagger: 'Daggers', Wand: 'Wands', Sceptre: 'Sceptres', Spear: 'Spears', Flail: 'Flails', Talisman: 'Talismans', Trap: 'Traps', Staff: 'Staves', Quarterstaff: 'Quarterstaves',
+  'Tower Shield': 'Tower_Shields', 'Crest Shield': 'Crest_Shields', Targe: 'Targes', Buckler: 'Bucklers',
   'One Hand Axe': 'One_Hand_Axes', 'Two Hand Axe': 'Two_Hand_Axes', 'One Hand Mace': 'One_Hand_Maces', 'Two Hand Mace': 'Two_Hand_Maces', 'One Hand Sword': 'One_Hand_Swords', 'Two Hand Sword': 'Two_Hand_Swords',
 }
 const BY_ATTRIBUTE: Record<string, string> = { Helmet: 'Helmets', 'Body Armour': 'Body_Armours', Gloves: 'Gloves', Boots: 'Boots' }
 /** The poe2db page that lists the modifiers of a base. */
-export function weightPage(b: Pick<RawBase, 'type' | 'tags'>) {
-  if (b.type === 'Staff') return b.tags.includes('warstaff') ? 'Quarterstaves' : 'Staves'
-  if (b.type === 'Shield' && b.tags.includes('buckler')) return 'Bucklers'
-  const plural = b.type === 'Shield' ? 'Shields' : BY_ATTRIBUTE[b.type]
+export function weightPage(b: Pick<RawBase, 'type' | 'tags' | 'name'>) {
+  const plural = BY_ATTRIBUTE[b.type]
+  if (b.type === 'Jewel') return b.name.replace(/ \(.+\)$/, '').replace(/ /g, '_')
   if (!plural) return PAGES[b.type] ?? null
   const attributes = b.tags.map(t => t.match(/^((?:str|dex|int)(?:_(?:str|dex|int))*)_armour$/)?.[1]).find(Boolean)
   return attributes ? `${plural}_${attributes}` : null
@@ -101,11 +109,14 @@ export async function poe2Weights(b: RawBase, version: string): Promise<{ url: s
   const page = weightPage(b)
   if (!page) return null
   const url = `https://poe2db.tw/us/${page}`, weights = await kept(`weights-${page}`, version, async () => readWeights(await (await get(url)).text()))
-  return weights && Object.keys(weights).length ? { url: `${url}#ModifiersCalc`, weights } : null
+  return weights ? { url: `${url}#ModifiersCalc`, weights } : null
 }
 
 export interface Alloy { name: string; /** what it adds, by the class of the item as poe2db calls it */ mods: Record<string, { text: string; side: 'Prefix' | 'Suffix'; level: number }> }
 const ALLOYS = ['Runic', 'Celestial', 'Sovereign', 'Transcendent', 'Swift', 'Mystic', 'Expansive', 'Prismatic', 'Cyclonic', 'Protective', 'Adaptive', "The Runefather's", "The Runebinder's"].map(n => `${n} Alloy`)
+/** New essences reach Path of Building late: their pages have the same table. */
+const ESSENCES = ['Essence of the Sanguar', 'Bloodbound Essence']
+export const isEssence = (name: string) => ESSENCES.includes(name)
 const text = (html: string) => html.replace(/<br\s*\/?>/g, ' / ').replace(/<[^>]+>/g, '').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
 /** The table "Class, Modifier, Pre/Suf" of the page of an alloy. */
 export function readAlloy(html: string): Alloy['mods'] {
@@ -114,16 +125,14 @@ export function readAlloy(html: string): Alloy['mods'] {
   if (!cells.length) throw new Error('la pagina non ha la tabella della Alloy')
   return Object.fromEntries(cells.map(([type, mod, side, level]) => [type, { text: mod, side: side as 'Prefix' | 'Suffix', level: Number(level) || 1 }]))
 }
-export const alloys = async (version: string): Promise<Alloy[]> => await kept('alloys-poe2', `${version}/2`, async () => {
+export const alloys = async (version: string): Promise<Alloy[]> => await kept('alloys-poe2', `${version}/3`, async () => {
   const out: Alloy[] = []
   // one page at a time: it is somebody else's site
-  for (const name of ALLOYS) out.push({ name, mods: readAlloy(await (await get(`https://poe2db.tw/us/${name.replace(/'/g, '').replace(/ /g, '_')}`)).text()) })
+  for (const name of [...ALLOYS, ...ESSENCES]) out.push({ name, mods: readAlloy(await (await get(`https://poe2db.tw/us/${name.replace(/'/g, '').replace(/ /g, '_')}`)).text()) })
   return out
 }) ?? []
 /** The class of a base in those tables. */
 export function alloyClass(b: Pick<RawBase, 'type' | 'tags'>) {
-  if (b.type === 'Shield') return b.tags.includes('str_dex_armour') ? 'Targes' : b.tags.includes('str_int_armour') ? 'Crest Shields' : b.tags.includes('str_armour') ? 'Tower Shields' : 'Bucklers'
-  if (b.type === 'Staff') return b.tags.includes('warstaff') ? 'Quarterstaves' : 'Staves'
   return (BY_ATTRIBUTE[b.type] ?? PAGES[b.type] ?? '').replace(/_/g, ' ')
 }
 /** Some ranges are written the other way round. */
@@ -132,6 +141,6 @@ const even = (t: string) => plain(t).replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, (_, x
 export function alloyMod(mods: RawMod[], a: Alloy, b: RawBase): RawMod | undefined {
   const x = a.mods[alloyClass(b)]
   if (!x) return undefined
-  return mods.find(m => m.id.startsWith('Alloy') && m.type === x.side && even(m.text.join('\n')) === even(x.text))
+  return mods.find(m => (m.id.startsWith('Alloy') || isEssence(a.name)) && m.type === x.side && even(m.text.join('\n')) === even(x.text))
     ?? { id: `Alloy ${a.name}`, source: 'Item', type: x.side, affix: a.name, text: x.text.split(' / '), level: x.level, group: `Alloy ${a.name}`, stats: '', keys: [], weights: [] }
 }
