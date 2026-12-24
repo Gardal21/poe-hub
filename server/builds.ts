@@ -232,7 +232,7 @@ export async function convert(id: unknown) {
 export async function copyWith(b: any) {
   const row = getBuild(b.id)
   const r = await askBuild(row.game, loaded(row), { cmd: 'apply', edits: b.edits } as { cmd: string })
-  const made = insert(row.game, String(b.name ?? '').trim() || `${row.name} (albero modificato)`, null, r.xml)
+  const made = insert(row.game, String(b.name ?? '').trim() || `${row.name.replace(/( \(albero modificato\))+$/, '')} (albero modificato)`, null, r.xml)
   db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
   return made
 }

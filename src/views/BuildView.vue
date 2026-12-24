@@ -98,7 +98,6 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
 
 <style scoped>
 .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem; } .files button { display: grid; text-align: left; white-space: normal; } .name-in { max-width: 24rem; }
-nav a { color: var(--muted); text-decoration: none; padding: .32rem .85rem; border-radius: 6px; white-space: nowrap; } nav a:hover { color: var(--text); } nav a[aria-current] { color: var(--text); }
 .weight input { width: 7rem; } .room { padding-bottom: 4.5rem; }
 /* more parts than fit on a phone: the edge fades to say there is something further */
 @media (max-width: 760px) { nav.segmented { mask-image: linear-gradient(90deg, #000 88%, transparent); padding-right: 2.2rem; } .bar > .row { width: 100%; justify-content: space-between; } }

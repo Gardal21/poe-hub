@@ -44,6 +44,8 @@ export interface Session {
 }
 export interface Strategy {
   id: number; name: string; notes: string; link: string; checkedLeague: string; archived: boolean
+  /** the saved atlas tree it is played with */
+  atlas: number | null
   sessions: Session[]
 }
 
@@ -147,7 +149,27 @@ export interface TreeNode {
   options?: { value: number | string; name: string; lines: string[] }[]
   /** PoE 2: can only be taken for a weapon set */
   weaponSet?: boolean
+  /** atlas: what the nodes around are about */
+  topic?: string
+  /** atlas: taken without spending a point */
+  free?: boolean
+  /** atlas of PoE 2: asks for a choice that the data does not list, to be looked up when needed */
+  asks?: boolean
 }
+/** One of the trees of the atlas: PoE 2 has one for the atlas and one for each league. */
+export interface AtlasTree {
+  id: string; name: string; start: number; points: number
+  nodes: TreeNode[]; links: [number, number][]
+  /** gateways: far apart, yet one leads to the other */
+  jumps: [number, number][]
+  regions: { x: number; y: number; name: string }[]
+}
+export interface AtlasData { trees: AtlasTree[]; source: string; readAt: string }
+/** What a node of PoE 2 lets one choose, and what it asks for. */
+export interface AtlasChoice { needs: string[]; options: NonNullable<TreeNode['options']>; source: string }
+/** A tree kept by the user: the nodes in the order they were taken, and the choices made. */
+export interface SavedAtlas { id: number; name: string; league: string; taken: number[]; picks: Record<string, number | string>; changedAt: string }
+
 /** One change of the passive tree, as a click would do it. `attribute` is for the travel nodes on the way, `set` a weapon set. */
 export interface TreeEdit { act: 'take' | 'drop' | 'choose' | 'ascend' | 'second' | 'clear'; id?: number; value?: number | string; set?: number; attribute?: string }
 /** The tree of a build after some changes that have not been saved. */

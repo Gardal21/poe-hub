@@ -7,6 +7,7 @@ import Both from '../ui/Both.vue'
 import Chips from '../ui/Chips.vue'
 import TreeMap from '../ui/TreeMap.vue'
 import Wait from '../ui/Wait.vue'
+import { useNodeSearch } from '../ui/search.ts'
 import { mend } from '../why.ts'
 import { useAsk, useBuild } from './store.ts'
 
@@ -96,22 +97,11 @@ const choose = (value: string | number) => doPicked(has.value.has(card.value!.id
 const elsewhere = (value: string | number) => card.value?.type === 'Mastery' && Object.entries(now.value?.own ?? {}).some(([id, o]) => o.pick === value && Number(id) !== card.value!.id)
 
 // ---- search
-const query = ref(''), map = useTemplateRef('map')
-const words = computed(() => query.value.toLowerCase().split(/\s+/).filter(w => w.length > 1))
-/** what is called that way comes before what only mentions it */
-const called = (n: TreeNode) => words.value.every(w => nameOf(n.id).toLowerCase().includes(w))
-const hits = computed(() => {
-  if (!words.value.length || !tree.data.value) return []
-  const shown = new Set(ascendancies.value), BIG = ['Keystone', 'Notable']
-  return [...byId.value.values()].filter(n => {
-    if (n.type === 'OnlyImage' || n.type.endsWith('Start') || (n.ascendancy && !shown.has(n.ascendancy))) return false
-    const text = [nameOf(n.id), ...own(n.id)?.lines ?? n.lines ?? [], ...(wants(n) ? n.options!.flatMap(o => o.lines) : [])].join(' ').toLowerCase()
-    return words.value.every(w => text.includes(w))
-  }).sort((x, y) => Number(called(y)) - Number(called(x)) || BIG.indexOf(y.type) - BIG.indexOf(x.type) || nameOf(x.id).localeCompare(nameOf(y.id)))
-})
-const found = computed(() => hits.value.map(n => n.id))
-const listed = computed(() => { const names = new Set<string>(); return hits.value.filter(n => n.type !== 'Normal' && !names.has(n.name) && names.add(n.name)).slice(0, 8) })
-function show(id: number) { picked.value = id; void look(id); map.value?.fit([id], 1) }
+const map = useTemplateRef('map')
+const { query, words, found, listed } = useNodeSearch(
+  () => { const shown = new Set(ascendancies.value); return [...byId.value.values()].filter(n => n.type !== 'OnlyImage' && !n.type.endsWith('Start') && (!n.ascendancy || shown.has(n.ascendancy))) },
+  n => ({ name: nameOf(n.id), lines: [...own(n.id)?.lines ?? n.lines ?? [], ...(wants(n) ? n.options!.flatMap(o => o.lines) : [])] }))
+function show(id: number) { picked.value = id; void look(id); map.value?.bring(); map.value?.fit([id], 1) }
 
 // ---- suggestions: on the build as it is saved, or on the changes when asked
 const followed = shallowRef<TreeEdit[]>([])
@@ -214,7 +204,7 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
           <label v-if="poe2" class="inline small muted">Nodi attributo <select v-model="attribute"><option v-for="(t, k) in NAMES" :key="k" :value="k">{{ t }}</option></select></label>
           <span class="row hist"><button :disabled="!d.steps.value.length" @click="d.undo()">Annulla</button><button :disabled="!d.undone.value.length" @click="d.redo()">Ripeti</button></span>
         </div>
-        <p v-if="words.length" class="small muted hits">{{ hits.length ? `${hits.length} ${hits.length === 1 ? 'nodo' : 'nodi'}` : 'Nessun nodo con queste parole.' }} <button v-for="n in listed" :key="n.id" class="tag" @click="show(n.id)">{{ nameOf(n.id) }}</button></p>
+        <p v-if="words.length" class="small muted hits">{{ found.length ? `${found.length} ${found.length === 1 ? 'nodo' : 'nodi'}` : 'Nessun nodo con queste parole.' }} <button v-for="n in listed" :key="n.id" class="tag" @click="show(n.id)">{{ n.name }}</button></p>
         <div class="frame"><TreeMap
           ref="map" :tree="tree.data.value" label="Albero dei talenti con i punti presi: clicca un nodo per prenderlo o toglierlo" :taken="taken" :own="now?.own" :sets="now?.sets" :grown="now?.grown" :start="start" :ascendancies="ascendancies" :found="found"
           :add="seen ? change.add : chosen && isAdd ? chosen.path : []" :drop="seen ? change.drop : chosen && !isAdd ? chosen.path : []" :focus="chosen?.id ?? picked" @pick="pick" @hover="id => { if (!picked) look(id) }"
@@ -313,18 +303,8 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
 </template>
 <style scoped>
 .trade li { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); padding: .2rem 0; }
-li { border-top: 1px solid var(--line); } .line { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: .8rem; text-align: left; white-space: normal; background: none; border: 0; border-radius: 6px; padding: .5rem .35rem; }
-.line:hover, .line[aria-expanded='true'] { background: var(--raised); }
-.more { padding: .4rem .35rem 1rem; } .mods { display: grid; color: #a9b4f5; }
+.more { padding: .4rem .35rem 1rem; }
 .next { margin: .6rem 0; padding: .6rem .8rem; border-radius: 8px; background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
-.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; } .bar input { flex: 1 1 12rem; } .bar .inline { flex-wrap: nowrap; } .hist { flex-wrap: nowrap; } .dot { display: inline-block; width: .55rem; height: .55rem; margin-right: .35rem; border-radius: 50%; } .s1 { background: var(--series-2); } .s2 { background: var(--magic); }
-.hits { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; } .hits .tag { cursor: pointer; background: var(--raised); white-space: normal; text-align: left; }
-.frame { position: relative; height: clamp(360px, 66vh, 780px); } .nowrap { white-space: nowrap; }
-.cardbox { position: absolute; top: 10px; right: 10px; width: min(340px, 45%); max-height: calc(100% - 70px); overflow: auto; overscroll-behavior: contain; z-index: 3; display: grid; align-content: start; gap: .5rem; box-shadow: 0 8px 24px rgb(0 0 0 / .4); padding: .7rem .8rem; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); animation: rise .18s ease-out; } .cardbox .line:not(:disabled):hover { background: var(--surface); } .cardbox .line:disabled { opacity: .7; } .cardbox .top { flex-wrap: nowrap; }
-.effect, .opts { margin-top: .4rem; padding-top: .4rem; border-top: 1px solid var(--line); display: grid; gap: .35rem; justify-items: start; } .opts p { margin: 0; } .effect p { margin: 0; }
 .steps li { padding: .35rem 0; font-size: .9rem; } .behind { margin-bottom: .5rem; } .stale { opacity: .55; transition: opacity .15s; } .asc { gap: .4rem 1.2rem; }
-@media (max-width: 760px) {
-  .frame { height: auto; } .frame > :first-child { height: 58vh; } .bar input { flex-basis: 100%; }
-  .cardbox { position: sticky; inset: auto 0 calc(5rem + env(safe-area-inset-bottom)); width: auto; max-height: 45vh; margin-top: .6rem; }
-}
 </style>
+<style scoped src="../ui/tree.css"></style>

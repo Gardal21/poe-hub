@@ -202,9 +202,11 @@ onMounted(() => {
 })
 onUnmounted(() => { ro.disconnect(); cancelAnimationFrame(frame); cancelAnimationFrame(glide) })
 watch(() => props.tree, () => home(true))
-watch(() => props.focus, id => { if (id && byId.value.has(id)) fit([id, ...(props.add ?? []), ...(props.drop ?? [])], 2.4); else paint() })
+watch(() => props.focus, id => { if (id && byId.value.has(id)) fit([id, ...(props.add ?? []), ...(props.drop ?? [])], 1.5); else paint() })
 watch(() => [props.taken, props.add, props.drop, props.found, props.grown, props.own, props.sets, props.ascendancies, props.start], paint)
-defineExpose({ fit, home, toAscendancy })
+/** On a phone the map can be off the screen when something is looked up. */
+const bring = () => { if (matchMedia('(max-width: 760px)').matches) box.value?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }
+defineExpose({ bring, fit, home, toAscendancy })
 </script>
 
 <template>
@@ -220,7 +222,7 @@ defineExpose({ fit, home, toAscendancy })
 </template>
 
 <style scoped>
-.map { position: relative; height: 100%; min-height: 320px; background: radial-gradient(circle at 50% 50%, var(--raised), var(--sunk) 70%); border-radius: 8px; overflow: hidden; }
+.map { position: relative; scroll-margin-top: .6rem; height: 100%; min-height: 320px; background: radial-gradient(circle at 50% 50%, var(--raised), var(--sunk) 70%); border-radius: 8px; overflow: hidden; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } canvas.over { cursor: pointer; } canvas:active { cursor: grabbing; }
 .ctl { position: absolute; right: .6rem; bottom: .6rem; display: flex; gap: .3rem; } .ctl button { padding: .2rem .65rem; }
 .tip { position: absolute; width: max-content; max-width: 280px; pointer-events: none; padding: .55rem .7rem; border-radius: 8px; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: 0 8px 24px rgb(0 0 0 / .4); z-index: 2; }

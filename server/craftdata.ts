@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Game } from '../shared/types.ts'
-import { DATA, USER_AGENT } from './config.ts'
+import { DATA } from './config.ts'
 import { ask, engineInfo } from './engine.ts'
 import { BadRequest } from './errors.ts'
+import { REPOE, get, kept } from './web.ts'
 
 export interface RawMod { id: string; source: string; type: 'Prefix' | 'Suffix'; affix: string; text: string[]; level: number; group: string; stats: string; keys: string[]; weights: number[]; mulKeys?: string[]; muls?: number[]; tags?: string[] }
 export interface RawBase { name: string; type: string; subType?: string; level: number; tags: string[]; influence?: Record<string, string>; implicit?: string[] | Record<string, never>; quality?: boolean }
@@ -29,30 +30,6 @@ export async function craftData(g: Game): Promise<CraftData> {
 }
 
 // ---------------------------------------------------------------- what the engine does not know, read once per patch
-
-const RETRY = 10 * 60_000
-const held = new Map<string, { version: string; value: unknown }>(), failed = new Map<string, number>()
-/** A table from the web, kept in data/. An old copy is better than none when the site does not answer. */
-async function kept<T>(name: string, version: string, load: () => Promise<T>): Promise<T | null> {
-  const h = held.get(name)
-  if (h?.version === version) return h.value as T
-  const file = path.join(DATA, `${name}.json`)
-  const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as { version: string; value: T } : null
-  if (saved?.version === version && saved.value) { held.set(name, saved); return saved.value }
-  if (Date.now() - (failed.get(name) ?? 0) > RETRY) try {
-    const value = await load()
-    fs.writeFileSync(file, JSON.stringify({ version, value }))
-    held.set(name, { version, value })
-    return value
-  } catch (e) { failed.set(name, Date.now()); console.warn(`${name}: ${(e as Error).message}`) }
-  return saved?.value ?? null
-}
-async function get(url: string, wait = 20_000) {
-  const res = await fetch(url, { headers: { 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(wait) })
-  if (!res.ok) throw new Error(`${url} risponde ${res.status}`)
-  return res
-}
-const REPOE = 'https://repoe-fork.github.io'
 
 export const fossils = async (version: string): Promise<Fossil[]> => await kept('fossils', version, async () => (Object.values(await (await get(`${REPOE}/fossils.min.json`)).json()) as Fossil[]).filter(f => f.name)) ?? []
 

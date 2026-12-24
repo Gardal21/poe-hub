@@ -8,8 +8,8 @@ Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca 
 
 - **Home:** la tua build, il prossimo upgrade, i punti deboli e cosa si muove sul mercato.
 - **Mercato:** prezzi del currency exchange, andamento e confronto con le leghe passate.
-- **Farming:** strategie, sessioni, divine all'ora reali.
-- **Build:** importa una build da Path of Building (file, codice o link pobb.in). Calcola l'equipaggiamento BiS partendo dalla build, a tre livelli di spesa, e il percorso per arrivarci un pezzo alla volta. Nella scheda **Prova** monti equipaggiamento e gemme e vedi subito le differenze, senza toccare la build. Poi albero, gemme, anoint e il diario dei cambi.
+- **Farming:** strategie, sessioni, divine all'ora reali. Nella scheda **Albero dell'atlas** provi e salvi più alberi, vedi il totale dei bonus e ne colleghi uno a ogni strategia.
+- **Build:** importa una build da Path of Building (file, codice o link pobb.in). Calcola l'equipaggiamento BiS partendo dalla build, a tre livelli di spesa, e il percorso per arrivarci un pezzo alla volta. Nella scheda **Prova** monti equipaggiamento e gemme e vedi subito le differenze, senza toccare la build. Nella scheda **Albero** cambi i passivi sulla mappa con un clic. Poi gemme, anoint e il diario dei cambi.
 - **Item:** incolla un item copiato con Ctrl+Alt+C per vedere tier, roll, link di ricerca e cosa cambia nella tua build. «Confronta due item» ne mette uno contro l'altro nello stesso slot: incollati, da valutare, indossati o del BiS.
 - **Crafting:** la tabella dei mod di ogni base con tier, pesi e chance, la strategia più economica passo per passo per arrivare ai mod che vuoi, e un banco di prova per craftare per finta. Puoi partire da una base bianca o da un item che hai già. Vale per PoE 1 e PoE 2.
 - **Lega:** cosa è aggiornato e cosa è cambiato dalla lega precedente.
@@ -21,6 +21,7 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 - **BiS:** parte da abilità, albero e gemme, non da quello che indossi: la stessa build, vestita o nuda, dà lo stesso BiS. Tiene al massimo le resistenze e copre attributi e Spirit. "Economico" usa rari con 4 mod di tier 3, "Buono" 5 mod di tier 2, "Massimo" 6 mod di tier 1 e gli unici rari. Ogni livello richiede circa un minuto, due con le build di confronto.
 - **Le build degli altri:** in Build, pannello omonimo, incolla i link pobb.in (o i codici) di chi gioca la tua build. L'hub conta cosa indossano e cerca il BiS in due modi, partendo da quello che usano loro e dai soli calcoli, poi tiene il migliore. Contano solo le build con la tua stessa abilità. poe.ninja blocca la lettura automatica delle sue pagine: da lì copia tu il codice dal profilo del personaggio. È il modo per trovare gli unici che funzionano solo insieme ad altri: senza build di confronto l'hub li prova solo se li hai già addosso e il resto rende meno.
 - **Prova:** scegli un pezzo dal catalogo, incollalo dal gioco o premi "Provalo" su un suggerimento. Puoi cambiare gemme, livelli e qualità. Vedi quanto porta ogni cambio e il totale, poi puoi tenerli nella build o copiare il codice per Path of Building.
+- **Albero delle skill:** passa il mouse su un nodo per vedere la strada più corta, quanto costa e cosa cambia; con un clic lo prendi o lo togli. Dal telefono il primo tocco apre la scheda del nodo, con il pulsante per prenderlo; con due dita ingrandisci la mappa. Vale anche per l'albero dell'atlas. Puoi cambiare ascendancy, scegliere le maestrie di PoE 1 e gli attributi dei nodi di PoE 2, annullare e ripetere. La build non cambia finché non premi Salva, oppure salvi una copia. Le modifiche in corso restano nel browser.
 - **Link al trade:** aprono la ricerca già compilata sul sito ufficiale. Per i rari la ricerca è pesata: ogni mod vale quanto rende alla tua build e i risultati escono dal più utile. La percentuale accanto al link dice quanto vicino all'ideale cercare.
 - Se cambi albero o gemme, l'hub ti avvisa di ricalcolare il BiS. Il cursore tra sopravvivenza e danno decide cosa conta di più.
 - Ogni suggerimento mostra cosa migliora e cosa peggiora in tutta la build, sia se lo fai oggi sia con tutto il BiS addosso.
@@ -45,6 +46,15 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 - Omen of Putrefaction corrompe l'item: è sempre una strategia a parte, mai quella consigliata, a meno che tu voglia due mod dell'Abyss insieme.
 - Il crafting copre armi, armature e accessori, non jewel e flask. Restano fuori il Recombinator di PoE 2, di cui manca una formula affidabile, e la modalità Predictable di quello di PoE 1.
 
+## Albero dell'atlas: cosa sapere
+
+- Clicca un nodo per prendere anche la strada più corta fino a lì. Se ne togli uno, tornano liberi anche quelli che restano staccati. I passaggi tra i due lati della mappa di PoE 1 contano.
+- PoE 1 ha un solo albero. PoE 2 ne ha uno principale e uno per ogni meccanica (Abyss, Breach, Delirium, Expedition, Incursion, Ritual), ciascuno con i suoi punti: li salvi tutti insieme.
+- «Cosa ti dà» somma i bonus uguali e li raggruppa per tema. I bonus "more" e "less" non si sommano: vedi solo quanti nodi li danno. L'hub non stima quanto rende un nodo: il guadagno vero è quello delle sessioni della strategia collegata.
+- PoE 1: puoi incollare un link dell'[albero ufficiale](https://www.pathofexile.com/fullscreen-atlas-skill-tree) e aprire lì il tuo. Per PoE 2 non esiste un link ufficiale.
+- PoE 2: le opzioni dei nodi che chiedono una scelta non sono nei dati di gioco pubblici. L'hub le legge da poe2db quando apri il nodo; se il sito non risponde puoi prenderlo lo stesso e scegliere dopo.
+- Se una lega nuova toglie dei nodi, aprendo un albero salvato l'hub li leva e ti dice quanti erano.
+
 ## A ogni nuova lega
 
 1. Apri l'hub qualche ora dopo il lancio: se la lega compare nei dati GGG, premi "Rendila la lega attuale" nella sezione Lega.
@@ -54,7 +64,8 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 5. Rivedi `chase.json`: è la lista degli unici troppo cari per i livelli "Economico" e "Buono".
 6. In Build togli le build di confronto della lega passata e aggiungine di nuove, poi ricalcola il BiS.
 7. Nella sezione Lega guarda gli item spariti e nuovi, poi conferma o archivia le strategie.
-8. Rileggi le [regole GGG](https://www.pathofexile.com/developer/docs) e aggiorna `policyCheckedOn` in `leagues.json`.
+8. Apri Farming → Albero dell'atlas in tutti e due i giochi: i dati si riscaricano da soli. Controlla che i punti totali siano quelli della lega e risalva gli alberi che usi. Se una pagina è cambiata, la lettura è in `server/atlas.ts`.
+9. Rileggi le [regole GGG](https://www.pathofexile.com/developer/docs) e aggiorna `policyCheckedOn` in `leagues.json`.
 
 ## Regole che il progetto rispetta
 
@@ -66,7 +77,8 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 
 - Prezzi: [currency exchange API](https://www.pathofexile.com/developer/docs/reference) ufficiale GGG.
 - Nomi e immagini degli item, fossili e costi del banco: [RePoE](https://repoe-fork.github.io). Dati e immagini appartengono a Grinding Gear Games. Le immagini si scaricano quando servono e restano in `data/art`.
-- Pesi stimati dei mod e Alloy di PoE 2: [poe2db](https://poe2db.tw/us/), contenuti con licenza [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). L'hub scarica una pagina per tipo di base, una volta per versione, e la tiene in `data/`. Non è nel repository.
+- Albero dell'atlas: per PoE 1 la pagina del [sito ufficiale](https://www.pathofexile.com/fullscreen-atlas-skill-tree), per PoE 2 RePoE. Si scaricano una volta alla settimana e a ogni lega.
+- Pesi stimati dei mod, Alloy e scelte dei nodi dell'atlas di PoE 2: [poe2db](https://poe2db.tw/us/), contenuti con licenza [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). L'hub scarica una pagina per tipo di base, una volta per versione, e una per ogni nodo con una scelta che apri; le tiene in `data/`. Non è nel repository.
 - Lettore di item: [Awakened PoE Trade](https://github.com/SnosMe/awakened-poe-trade) e [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), licenza MIT. In `vendor/` ci sono copie non modificate: non vanno cambiate a mano.
 - Calcoli, mod e pesi: [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) e la versione [PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2), licenza MIT. In `engine/` ci sono copie non modificate; `engine-src/` contiene il programma che le fa girare senza finestra. Su Linux `engine/luajit` è [LuaJIT](https://luajit.org), licenza MIT, compilato dai sorgenti ufficiali.
 - Le tue strategie, sessioni, build e upgrade sono in `data/hub.db`: è il file da salvare in un backup.
