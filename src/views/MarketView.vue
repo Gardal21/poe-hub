@@ -50,8 +50,8 @@ const rows = computed(() => {
 watch([query, category, liquid], () => { limit.value = 60 })
 const COLUMNS = computed(() => [
   { key: 'price', label: `Prezzo (${unit.value === 'div' ? 'div' : baseLabel})` },
-  { key: 'ch1', label: '24 ore' }, { key: 'ch7', label: '7 giorni' }, { key: 'flow', label: 'Scambi/ora' },
-  { key: 'outlook', label: 'Storico +7 gg*' },
+  { key: 'ch1', label: '24 ore' }, { key: 'ch7', label: '7 giorni' }, { key: 'flow', label: 'Scambi/ora', wide: true },
+  { key: 'outlook', label: 'Storico +7 gg*', wide: true },
 ])
 const sortBy = (key: string) => { sort.value = { key, dir: sort.value.key === key ? (-sort.value.dir as 1 | -1) : key === 'name' ? 1 : -1 } }
 
@@ -102,7 +102,7 @@ const PANELS = [{ id: 'list', title: 'Prezzi', w: 7 }, { id: 'detail', title: 'A
           <thead>
             <tr>
               <th :aria-sort="sort.key === 'name' ? (sort.dir > 0 ? 'ascending' : 'descending') : undefined"><button @click="sortBy('name')">Item</button></th>
-              <th v-for="c in COLUMNS" :key="c.key" class="num" :aria-sort="sort.key === c.key ? (sort.dir > 0 ? 'ascending' : 'descending') : undefined">
+              <th v-for="c in COLUMNS" :key="c.key" class="num" :class="{ wide: c.wide }" :aria-sort="sort.key === c.key ? (sort.dir > 0 ? 'ascending' : 'descending') : undefined">
                 <button @click="sortBy(c.key)">{{ c.label }}<span v-if="sort.key === c.key" aria-hidden="true">{{ sort.dir > 0 ? ' ↑' : ' ↓' }}</span></button>
               </th>
             </tr>
@@ -113,8 +113,8 @@ const PANELS = [{ id: 'list', title: 'Prezzi', w: 7 }, { id: 'detail', title: 'A
               <td class="num">{{ num(val(r, 'price')!) }}</td>
               <td class="num" :class="tone(val(r, 'ch1'))">{{ pct(val(r, 'ch1')) }}</td>
               <td class="num" :class="tone(val(r, 'ch7'))">{{ pct(val(r, 'ch7')) }}</td>
-              <td class="num muted">{{ short(val(r, 'flow')!) }}</td>
-              <td class="num" :class="tone(val(r, 'outlook'))">{{ pct(val(r, 'outlook')) }}<span v-if="r.outlook" class="muted small n">{{ r.outlook.leagues }} leghe</span></td>
+              <td class="num muted wide">{{ short(val(r, 'flow')!) }}</td>
+              <td class="num wide" :class="tone(val(r, 'outlook'))">{{ pct(val(r, 'outlook')) }}<span v-if="r.outlook" class="muted small n">{{ r.outlook.leagues }} leghe</span></td>
             </tr>
           </tbody>
         </table>
@@ -128,6 +128,7 @@ const PANELS = [{ id: 'list', title: 'Prezzi', w: 7 }, { id: 'detail', title: 'A
       <div class="who"><Art v-if="pickedRow" :game="game" :name="pickedRow.name" :size="56" /><div>
         <h2>{{ pickedRow?.name ?? 'Item non scambiato oggi' }}</h2>
         <p v-if="pickedRow" class="muted">{{ num(pickedRow.price) }} {{ baseLabel }}<template v-if="picked !== DIVINE">, {{ num(pickedRow.priceDiv) }} divine</template></p>
+        <p v-if="pickedRow" class="muted small">{{ short(val(pickedRow, 'flow')!) }} scambi all'ora<template v-if="pickedRow.outlook">, nelle leghe passate {{ pct(val(pickedRow, 'outlook')) }} nei 7 giorni dopo*</template></p>
       </div></div>
       <div class="row">
         <div class="segmented" role="group" aria-label="Periodo"><button v-for="d in [30, 60, 90]" :key="d" :aria-pressed="span === d" @click="span = d">{{ d }} giorni</button></div>
@@ -162,6 +163,11 @@ tbody tr { cursor: pointer; }
 .item { all: unset; cursor: pointer; display: block; }
 .item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .n { display: block; }
+@container (max-width: 560px) {
+  .prices .wide { display: none; }
+  .prices :is(th, td) { padding-inline: .35rem; }
+  .prices .who { gap: .5rem; }
+}
 .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
 .legend i { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: .4rem; }
 .tall { max-height: 420px; overflow: auto; }

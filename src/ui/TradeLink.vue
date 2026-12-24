@@ -19,7 +19,7 @@ const url = computed(() => (props.unique ? uniqueTradeUrl(props.game, props.leag
 <template>
   <span v-if="url" class="trade" :class="{ small }">
     <a class="button" :class="{ primary }" :href="url" target="_blank" rel="noopener noreferrer" title="Si apre sul sito di GGG, con la ricerca già scritta">{{ small ? 'Trade' : 'Cerca sul trade' }}<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.7" /></svg></a>
-    <details v-if="wish && !unique && !small" class="menu"><summary class="button" aria-label="Quanto cercare vicino all'ideale">{{ share }}%{{ max ? `, max ${most} div` : '' }}</summary><div class="pop">
+    <details v-if="wish && !unique && !small" class="menu"><summary class="button" aria-label="Quanto cercare vicino all'ideale" title="Quanto cercare vicino all'ideale, e a che prezzo">≥ {{ share }}%{{ max ? `, max ${most} div` : '' }}</summary><div class="pop">
       <label>Vicino all'ideale almeno al {{ share }}%<input v-model.number="share" type="range" min="20" max="90" step="5" /></label>
       <label>Prezzo massimo, in divine <input v-model="most" inputmode="decimal" placeholder="nessun limite" /></label>
       <p class="muted small">Sul sito i risultati sono in ordine: prima gli item che fanno di più per la tua build, mod per mod.</p>

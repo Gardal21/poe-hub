@@ -20,7 +20,30 @@ print = function(...)
 	io.stderr:write(table.concat(t, " "), "\n")
 end
 
-local t_insert, t_sort, m_min, m_max, m_floor = table.insert, table.sort, math.min, math.max, math.floor
+local t_insert, sort, m_min, m_max, m_floor = table.insert, table.sort, math.min, math.max, math.floor
+
+-- The same question must get the same answer every time. Lua walks a table in an order that changes at every start and
+-- leaves ties in any order: these two do not.
+local function t_sort(list, before)
+	local at = {}
+	for i, v in ipairs(list) do at[v] = i end
+	sort(list, function(a, b)
+		if before(a, b) then return true elseif before(b, a) then return false end
+		return at[a] < at[b]
+	end)
+end
+local keysOf = setmetatable({}, { __mode = "k" }) -- of the tables that never change
+local function ordered(t, still)
+	local keys = keysOf[t]
+	if not keys then
+		keys = {}
+		for k in pairs(t) do t_insert(keys, k) end
+		sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+		if still then keysOf[t] = keys end
+	end
+	local i = 0
+	return function() i = i + 1; if keys[i] ~= nil then return keys[i], t[keys[i]] end end
+end
 local ffi = require("ffi")
 ffi.cdef [[
 typedef struct { const uint8_t *next_in; uint32_t avail_in; unsigned long total_in; uint8_t *next_out; uint32_t avail_out; unsigned long total_out;
@@ -144,6 +167,7 @@ local function dpsOf(o)
 	return num(o.CombinedDPS) + (o.Minion and num(o.Minion.CombinedDPS) or 0)
 end
 local ELEMENTS = { "Fire", "Cold", "Lightning", "Chaos" }
+local CAPPED = { "Fire", "Cold", "Lightning" } -- the resistances every build wants at the maximum
 local ATTRIBUTES = { "Str", "Dex", "Int" }
 
 local NAMES = { Fire = "fuoco", Cold = "freddo", Lightning = "fulmine" }
@@ -151,7 +175,7 @@ local spiritAllowed = 0 -- PoB counts every Spirit gem as switched on: only what
 -- what a change breaks, compared with the build before it (two profiles)
 local function problems(before, after)
 	local list = {}
-	for _, e in ipairs({ "Fire", "Cold", "Lightning" }) do
+	for _, e in ipairs(CAPPED) do
 		local now, was = after[e .. "Resist"], before[e .. "Resist"]
 		-- below the usual 75%, or clearly below a maximum the build had raised: a point or two from a raised maximum is no trouble
 		if (now < 75 and now < was) or after["Missing" .. e .. "Resist"] > before["Missing" .. e .. "Resist"] + 2 then
@@ -211,14 +235,19 @@ local function worth(p, w, cost)
 	local v = w * ln(p.DPS) + (1 - w) * (0.5 * ln(p.TotalEHP) + 0.25 * ln(p.PhysicalMaximumHitTaken) + 0.25 * ln(m_min(p.FireMaximumHitTaken, p.ColdMaximumHitTaken, p.LightningMaximumHitTaken)))
 	v = v + 30 * p.EffectiveMovementSpeedMod
 	-- below 75% counts as missing even when a lower maximum makes it "capped"; but some builds want a resistance
-	-- negative and take that element in another way: it shows when it hurts far less than the resistance alone explains
-	local toughest = m_max(p.FireMaximumHitTaken, p.ColdMaximumHitTaken, p.LightningMaximumHitTaken)
-	for _, e in ipairs({ "Fire", "Cold", "Lightning" }) do
+	-- negative and take that element in another way: it shows when it hurts far less than the other resistances explain
+	for _, e in ipairs(CAPPED) do
 		local lack = m_max(p["Missing" .. e .. "Resist"], 75 - p[e .. "Resist"], 0)
-		if p[e .. "MaximumHitTaken"] < toughest * m_min(1, 75 / (25 + lack)) then v = v - cost.res * lack end
+		if lack > 0 then
+			local like = 0
+			for _, o in ipairs(CAPPED) do if o ~= e then like = m_max(like, p[o .. "MaximumHitTaken"] * (100 - p[o .. "Resist"]) / m_max(100 - p[e .. "Resist"], 1)) end end
+			if p[e .. "MaximumHitTaken"] < 2 * like then v = v - cost.res * lack end
+		end
 	end
 	if p.immune == 0 then v = v - cost.chaos * p.MissingChaosResist end
-	return v - cost.attr * (p.LackStr + p.LackDex + p.LackInt) - cost.spirit * m_max(p.LackSpirit - spiritAllowed, 0) - cost.mana * p.LackMana
+	v = v - cost.attr * (p.LackStr + p.LackDex + p.LackInt) - cost.spirit * m_max(p.LackSpirit - spiritAllowed, 0) - cost.mana * p.LackMana
+	-- the same sum done in another order differs in the last digits
+	return math.floor(v * 1e6 + 0.5) / 1e6
 end
 
 -- effect of a change between two profiles; weight 1 = damage only, 0 = survival only
@@ -236,10 +265,12 @@ end
 local function strip(s) return (tostring(s or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", "")) end
 
 local current -- true once a build is loaded
-local function calculator()
+local quick = false -- leaves out the Full DPS, which costs several times the rest: only during a long search
+-- `fresh`: made for what is equipped now, not for what was when the build was loaded
+local function calculator(fresh)
 	if not current then error("nessuna build caricata") end
-	local calc = build.calcsTab:GetMiscCalculator()
-	local function run(override) return calc(override or {}) end
+	local calc = fresh and build.calcsTab.calcs.getMiscCalculator(build) or build.calcsTab:GetMiscCalculator()
+	local function run(override) return calc(override or {}, not quick) end
 	return run, profile(run())
 end
 
@@ -313,6 +344,29 @@ local function itemGroups(slotName)
 	end
 	return out
 end
+-- Path of Building adds the skills an item grants only once it is worn: without this, what is worn today would count
+-- with its skill and every candidate without. Returns the groups it has added, to be taken back afterwards.
+local function lend(slotName, item, groups)
+	local list = {}
+	for _, s in ipairs(item and item.grantedSkills or {}) do
+		local skill = data.skills[s.skillId]
+		-- those that ask for a kind of item come and go by their own rules
+		local known = not skill or s.itemRequirement
+		for _, g in ipairs(groups) do known = known or g.gemList[1] and g.gemList[1].skillId == s.skillId end
+		if not known then
+			local gem = { skillId = s.skillId, nameSpec = skill.name, level = s.level, quality = 0, enabled = true, enableGlobal1 = true, fromItem = true, noSupports = s.noSupports, triggered = s.triggered, triggerChance = s.triggerChance }
+			local group = { label = "", enabled = true, gemList = { gem }, source = s.source or item.modSource or "Item:0:", slot = slotName, sourceItem = item, noSupports = s.noSupports }
+			t_insert(build.skillsTab.socketGroupList, group)
+			t_insert(list, group)
+			if not pcall(build.skillsTab.ProcessSocketGroup, build.skillsTab, group) then group.enabled = false end
+		end
+	end
+	return list
+end
+local function takeBack(list)
+	local all = build.skillsTab.socketGroupList
+	for _, g in ipairs(list or {}) do for i = #all, 1, -1 do if all[i] == g then table.remove(all, i) end end end
+end
 local function setSlot(slot, id)
 	if (slot.selItemId or 0) > 900000 then build.itemsTab.items[slot.selItemId] = nil end
 	slot.selItemId = id
@@ -321,7 +375,7 @@ end
 local function place(slotName, item)
 	local slot = build.itemsTab.slots[slotName]
 	if not slot then return end
-	original = original or { slots = {}, groups = {} }
+	original = original or { slots = {}, groups = {}, lent = {} }
 	if not original.slots[slotName] then
 		original.slots[slotName] = slot.selItemId or 0
 		original.groups[slotName] = itemGroups(slotName)
@@ -330,10 +384,13 @@ local function place(slotName, item)
 	if item then lastFake = lastFake + 1; id = lastFake; build.itemsTab.items[id] = item end
 	setSlot(slot, id)
 	for _, g in ipairs(original.groups[slotName]) do g.enabled = grants(item, g) end
+	takeBack(original.lent[slotName])
+	original.lent[slotName] = lend(slotName, item, original.groups[slotName])
 end
 local function undress()
 	if not original then return end
 	for name, id in pairs(original.slots) do setSlot(build.itemsTab.slots[name], id) end
+	for _, list in pairs(original.lent) do takeBack(list) end
 	for _, list in pairs(original.groups) do for _, g in ipairs(list) do g.enabled = true end end
 	original = nil
 end
@@ -352,9 +409,12 @@ local function carry(item, slotName)
 end
 
 local function output(calc, slotName, item)
-	local groups, was = original and original.groups[slotName] or itemGroups(slotName), {}
+	local groups, was = { unpack(original and original.groups[slotName] or itemGroups(slotName)) }, {}
+	for _, g in ipairs(original and original.lent[slotName] or {}) do t_insert(groups, g) end
 	for i, g in ipairs(groups) do was[i], g.enabled = g.enabled, grants(item, g) end
+	local lent = lend(slotName, item, groups)
 	local ok, o = pcall(calc, { repSlotName = slotName, repItem = item })
+	takeBack(lent)
 	for i, g in ipairs(groups) do g.enabled = was[i] end
 	if not ok then error(o, 0) end
 	return o
@@ -642,7 +702,7 @@ end
 function commands.uniques(q)
 	local calc, before = calculator()
 	local out, tested, cur = {}, 0, owned(q.slot)
-	for _, u in pairs(main.uniqueDB.list) do
+	for _, u in ordered(main.uniqueDB.list, true) do
 		if u.base and obtainable(u) and fits(u, q.slot) then
 			local item = u
 			if q.slot == "Amulet" then item = newItem(u:BuildRaw()); carry(item, q.slot); item:BuildModList() end
@@ -676,16 +736,18 @@ local function family(line) return (strip(line):gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)
 -- `meta` = { n = builds seen, slots = { [slot] = { rare = share, uniques = { [name] = share }, mods = { [family] = share }, types = { [type] = share } } } }
 local meta
 local function metaSlot(slotName) return meta and meta.slots[slotName:find("^Weapon") and slotName or (slotName:gsub(" %d+$", ""))] end
--- In points like those of worth(): what everybody wears wins unless the calculations are clearly against it.
-local HABIT, ODD, HABIT_MOD = 40, 15, 5
-local function trust() return meta and meta.n / (meta.n + 1) or 0 end
+-- In points like those of worth(). A unique that everybody wears says something the calculations may not see, so it
+-- weighs the most; that others wear a rare, or none of them this unique, says little and must not hide a clear gain.
+local HABIT, HABIT_RARE, ODD, HABIT_MOD = 18, 6, 4, 3
+local heed = true -- off while a search follows the calculations alone
+local function trust() return heed and meta and meta.n / (meta.n + 1) or 0 end
 local function likesUnique(slotName, item)
 	local m = metaSlot(slotName)
 	if not m then return 0 end
 	local share = m.uniques[item.title or ""] or 0
 	return trust() * (share > 0 and HABIT * share or -ODD)
 end
-local function likesRare(slotName) local m = metaSlot(slotName); return m and trust() * HABIT * (m.rare or 0) or 0 end
+local function likesRare(slotName) local m = metaSlot(slotName); return m and trust() * HABIT_RARE * (m.rare or 0) or 0 end
 local function likesType(slotName, kind) local m = metaSlot(slotName); return m and trust() * HABIT * (m.types[kind] or 0) or 0 end
 local function likesMod(slotName, mod)
 	local m = metaSlot(slotName)
@@ -774,13 +836,13 @@ local function modSeries(item, implicits)
 		t_insert(byKey[key].mods, mod)
 		rank[mod] = mod.level * 100 + (AFFIX[mod.type] and 0 or tonumber(id:match("(%d+)$")) or 0)
 	end
-	for id, mod in pairs(item.affixes or {}) do
+	for id, mod in ordered(item.affixes or {}, true) do
 		local delve = mod.affix == "Subterranean" or mod.affix == "of the Underground" -- fossil-only
 		if AFFIX[mod.type] and not delve and mod.level <= (item.itemLevel or 100) and item:GetModSpawnWeight(mod) > 0 then add(mod, id) end
 	end
 	-- PoE 1: implicits of the Searing Exarch and the Eater of Worlds, one each; those that ask for a certain enemy nearby are left out
 	if implicits and not isPoe2 and ELDRITCH[item.type] then
-		for id, mod in pairs(data.itemMods.Eldritch or {}) do
+		for id, mod in ordered(data.itemMods.Eldritch or {}, true) do
 			if not mod[1]:find("Presence") and item:GetModSpawnWeight(mod) > 0 then add(mod, id) end
 		end
 	end
@@ -824,7 +886,7 @@ local function runeSeries(item, allowed, useless)
 			if #text > 0 and (not best[key] or (r.req or 0) > best[key].req) then best[key] = { type = "Rune", rune = r.name, text = text, req = r.req or 0, limit = r.limit } end
 		end
 	end
-	for _, r in pairs(best) do
+	for _, r in ordered(best) do
 		r.key = item.type .. r.rune
 		if not (useless and useless[r.key]) then t_insert(list, r) end
 	end
@@ -991,7 +1053,7 @@ local function covered(on)
 	local list = build.configTab.modList
 	if on and not cover then
 		cover = {}
-		for _, e in ipairs({ "Fire", "Cold", "Lightning" }) do
+		for _, e in ipairs(CAPPED) do
 			if not unwanted[e] then for _, m in ipairs(modLib.parseMod("+300% to " .. e .. " Resistance")) do t_insert(cover, m); t_insert(list, m) end end
 		end
 	elseif not on and cover then
@@ -1002,7 +1064,7 @@ end
 local function findUnwanted(calc)
 	unwanted = {}
 	local list, plain = build.configTab.modList, dpsOf(calc())
-	for _, e in ipairs({ "Fire", "Cold", "Lightning" }) do
+	for _, e in ipairs(CAPPED) do
 		local mods = modLib.parseMod("+150% to " .. e .. " Resistance")
 		for _, m in ipairs(mods) do t_insert(list, m) end
 		if dpsOf(calc()) < 0.95 * plain then unwanted[e] = true end
@@ -1066,7 +1128,7 @@ local function roughRare(calc, slotName, baseName, q, cost, useless)
 		end
 	end
 	local picks = {}
-	for _, list in pairs(gains) do
+	for _, list in ordered(gains) do
 		t_sort(list, function(a, b) return a.gain > b.gain end)
 		for i = 1, m_min(#list, 3) do t_insert(picks, { type = "Prefix", mod = list[i].mod }) end
 	end
@@ -1097,25 +1159,26 @@ local function chooseWeapons(q, slots)
 			if b.score > -huge and only(b.type) and (not list[b.type] or b.score > list[b.type].score) then list[b.type] = b end
 		end
 		local out, sorted = {}, {}
-		for kind, b in pairs(list) do
+		for kind, b in ordered(list) do
 			local ok, v, item = pcall(roughRare, calc, slotName, b.name, q, FREE, seen)
 			if ok then out[kind] = { type = kind, value = v + likesRare(slotName), item = item } end
 		end
-		for _, u in pairs(main.uniqueDB.list) do
+		for _, u in ordered(main.uniqueDB.list, true) do
 			if u.base and only(u.base.type) and not skip[u.title] and obtainable(u) and fits(u, slotName) then
 				local ok, p = pcall(function() return profile(output(calc, slotName, u)) end)
 				local v = ok and worth(p, q.weight, FREE) + likesUnique(slotName, u)
 				if v and (not out[u.base.type] or v > out[u.base.type].value) then out[u.base.type] = { type = u.base.type, value = v, item = u } end
 			end
 		end
-		for kind, o in pairs(out) do o.value = o.value + likesType(slotName, kind); t_insert(sorted, o) end
+		for kind, o in ordered(out) do o.value = o.value + likesType(slotName, kind); t_insert(sorted, o) end
 		t_sort(sorted, function(a, b) if a.value ~= b.value then return a.value > b.value end return a.type < b.type end)
 		return sorted
 	end
 	local first = best("Weapon 1", useless, allowed)
-	local pairsOf, tried = {}, 0
+	local pairsOf, tried, hold = {}, 0, {}
 	for _, o in ipairs(first) do
-		local mine = worn and worn.base.type == o.type
+		-- without other builds to look at, the kind of weapon worn is the best hint of what the build is made for
+		local mine = not meta and worn and worn.base.type == o.type
 		if tried < 4 or mine then
 			tried = tried + 1
 			place("Weapon 1", o.item)
@@ -1123,7 +1186,7 @@ local function chooseWeapons(q, slots)
 			local seconds = free["Weapon 2"] and best("Weapon 2", uselessOff, function(kind) return not shield or kind == "Shield" end) or {}
 			local second = seconds[1]
 			for _, x in ipairs(seconds) do if mine and off and off.base.type == x.type and x.value > second.value - 6 then second = x end end
-			if second or not shield then t_insert(pairsOf, { main = o.type, off = second and second.type or false, value = second and second.value or o.value, mine = mine }) end
+			if second or not shield then t_insert(pairsOf, { main = o.type, off = second and second.type or false, value = second and second.value or o.value, mine = mine }); hold[pairsOf[#pairsOf]] = { o.item, second and second.item } end
 		end
 	end
 	place("Weapon 1", nil)
@@ -1133,7 +1196,7 @@ local function chooseWeapons(q, slots)
 	for _, x in ipairs(pairsOf) do if x.mine and x.value > win.value - 6 then win = x end end
 	-- a build made to fight with bare hands
 	if not worn and worth(now, q.weight, FREE) > (win and win.value or -huge) then return { main = "None", off = false, list = pairsOf } end
-	return win and { main = win.main, off = win.off, list = pairsOf } or nil
+	return win and { main = win.main, off = win.off, list = pairsOf }, win and hold[win] or nil
 end
 
 -- PoE 2 calls its emotions by the last word of their name, PoE 1 writes the oils without spaces
@@ -1199,6 +1262,8 @@ local function bestVariant(calc, slotName, source, weight, cost)
 end
 
 -- Finds the gear the build wants, starting from no gear at all: what is worn today plays no part.
+-- With other builds to learn from there are two ways in, and the caller takes the one with the higher value: from what
+-- those players wear, or (q.plain) from the calculations alone. Both are judged alike, habits included.
 -- Slots are filled in turn, several times, each one knowing the others; missing resistances and attributes
 -- weigh little in the first round and in full at the end, so they end up where they cost least.
 function commands.bis(q)
@@ -1206,12 +1271,21 @@ function commands.bis(q)
 	for _, n in ipairs(q.skip or {}) do skip[n] = true end
 	local calc, worn = calculator()
 	spiritAllowed = worn.LackSpirit
+	-- where nearly all the damage comes from the main skill, the search does without the Full DPS; sets are still compared with it
+	local function settle()
+		quick = false
+		local o = calc()
+		local full = num(o.FullDPS)
+		quick = full == 0 or math.abs(num(o.CombinedDPS) + (o.Minion and num(o.Minion.CombinedDPS) or 0) - full) < 0.15 * full
+	end
+	settle()
 	q.useless, q.fresh = {}, true
 	local slots, kept, mine = clearSet(q.locks or {})
 	-- the starting point: the uniques that many players of this build wear
 	local seeds, byTitle = {}, {}
-	if meta then
-		for _, u in pairs(main.uniqueDB.list) do if u.base and u.title and not skip[u.title] and obtainable(u) then byTitle[u.title] = u end end
+	heed = not q.plain
+	if meta and heed then
+		for _, u in ordered(main.uniqueDB.list, true) do if u.base and u.title and not skip[u.title] and obtainable(u) then byTitle[u.title] = u end end
 		for _, s in ipairs(slots) do
 			local m, top = s.kind ~= "Jewel" and metaSlot(s.name), nil
 			for title, share in pairs(m and m.uniques or {}) do
@@ -1222,7 +1296,17 @@ function commands.bis(q)
 			if top then seeds[s.name] = bestVariant(calc, s.name, byTitle[top], q.weight, FREE); place(s.name, seeds[s.name]) end
 		end
 	end
-	local weapons = q.weapons or chooseWeapons(q, slots) or {}
+	local weapons, hold = q.weapons, nil
+	if not weapons then weapons, hold = chooseWeapons(q, slots); weapons = weapons or {} end
+	-- The calculator decides when it is made whether to add up the Full DPS, and with nothing in the hands it does not:
+	-- make it again with the weapon just chosen, so that a build imported without gear is measured like any other.
+	if hold then
+		place("Weapon 1", hold[1])
+		if hold[2] then place("Weapon 2", hold[2]) end
+		calc = calculator(true)
+		settle()
+		for _, s in ipairs(slots) do if s.kind:find("^Weapon") then place(s.name, seeds[s.name]) end end
+	end
 	if seeds["Weapon 1"] and seeds["Weapon 1"].base.type ~= weapons.main then seeds["Weapon 1"] = nil end
 	if seeds["Weapon 2"] and seeds["Weapon 2"].base.type ~= weapons.off then seeds["Weapon 2"] = nil end
 	for i = #slots, 1, -1 do if slots[i].name == "Weapon 2" and weapons.off == false then table.remove(slots, i) end end
@@ -1285,7 +1369,7 @@ function commands.bis(q)
 		end
 		-- what is missing once the modifiers on the rares are taken away
 		local need = { 75, 75, 75, state.ReqStr, state.ReqDex, state.ReqInt }
-		for k, e in ipairs({ "Fire", "Cold", "Lightning" }) do need[k] = unwanted[e] and -huge or need[k] + 300 end
+		for k, e in ipairs(CAPPED) do need[k] = unwanted[e] and -huge or need[k] + 300 end
 		for k = 1, 6 do need[k] = need[k] - have[k] end
 		for _, r in ipairs(rares) do
 			local seen = {}
@@ -1344,20 +1428,19 @@ function commands.bis(q)
 		for _, o in ipairs(slots) do if o ~= s and o.item and o.item.title == u.title and o.item.rarity == u.rarity then n = n + 1 end end
 		return n < (u.limit or 9), n
 	end
-	local function liked(s, item, picks)
+	local function liked(s, item)
 		if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
 			local _, twice = spare(s, item)
 			return twice > 0 and 0 or likesUnique(s.name, item)
 		end
-		local v = likesRare(s.name)
-		for _, p in ipairs(picks or {}) do v = v + (p.like or 0) end
-		return v
+		-- the habits about its modifiers only choose among modifiers: added here they would keep any unique out
+		return likesRare(s.name)
 	end
 	local scanned = {}
 	local function uniquesFor(s, cost)
 		local list = {}
 		if not scanned[s.kind] then
-			for _, u in pairs(main.uniqueDB.list) do
+			for _, u in ordered(main.uniqueDB.list, true) do
 				if u.base and not skip[u.title] and obtainable(u) and fits(u, s.name) and (not want(s.name) or u.base.type == want(s.name)) then
 					local item = u
 					if q.tier == 1 then item = bestVariant(calc, s.name, u, q.weight, cost) end
@@ -1401,8 +1484,11 @@ function commands.bis(q)
 	-- the best set seen so far, by the full measure
 	local best
 	local function measure()
+		local was, fast = heed, quick
+		heed, quick = true, false
 		local v = worth(profile(calc()), q.weight)
-		for _, s in ipairs(slots) do if s.item then v = v + liked(s, s.item, s.picks) end end
+		for _, s in ipairs(slots) do if s.item then v = v + liked(s, s.item) end end
+		heed, quick = was, fast
 		return v
 	end
 	local function remember()
@@ -1461,7 +1547,7 @@ function commands.bis(q)
 					local found = uniquesFor(s, cost)
 					for i = 1, m_min(#found, 3) do t_insert(options, withRunes(s, found[i], cost)) end
 				end
-				if before and (n > 2 or s.seed) then t_insert(options, { item = before, value = valueOf(s.name, before, cost) + liked(s, before, s.picks), picks = s.picks, rare = s.rare, kept = true }) end
+				if before and (n > 2 or s.seed) then t_insert(options, { item = before, value = valueOf(s.name, before, cost) + liked(s, before), picks = s.picks, rare = s.rare, kept = true }) end
 				t_sort(options, function(a, b) return a.value > b.value end)
 				local win = options[1]
 				if win then s.item, s.picks, s.rare, s.options = win.item, win.picks, win.rare, options end
@@ -1493,7 +1579,7 @@ function commands.bis(q)
 	start(seeds)
 	search()
 	-- A set can be more than its pieces: some uniques only pay off together, and one slot at a time never finds them.
-	-- If today's gear still beats what was found, the search starts again from its uniques.
+	-- With no other build to learn that from, and only if today's gear beats what was found, its uniques are the hint.
 	local today = {}
 	for _, s in ipairs(slots) do
 		local item = mine[s.name]
@@ -1501,11 +1587,12 @@ function commands.bis(q)
 		place(s.name, item)
 		if item and s.kind ~= "Jewel" and (item.rarity == "UNIQUE" or item.rarity == "RELIC") then today[s.name] = item end
 	end
-	if measure() > best.value and next(today) then
+	if not meta and next(today) and measure() > best.value then
 		steps = done + 4 * #slots
 		start(today)
 		search()
 	end
+	quick = false
 	for i, s in ipairs(slots) do
 		local b = best.sets[i]
 		s.item, s.picks, s.options, s.rare, s.valuable = b.item, b.picks, b.options, b.rare, b.valuable
@@ -1515,6 +1602,7 @@ function commands.bis(q)
 	for _, s in ipairs(slots) do
 		if s.name == "Amulet" and s.item then
 			answer({ progress = 0.985, text = s.name })
+			settle()
 			local top
 			for _, d in ipairs(rankAnoints(calc, profile(calc()), s.item, q.weight, runes)) do
 				d.score = d.score + likesMod(s.name, { "Allocates " .. d.name }) * 4
@@ -1530,6 +1618,7 @@ function commands.bis(q)
 			end
 		end
 	end
+	quick = false
 	local after, out = profile(calc()), {}
 	for _, k in ipairs(kept) do
 		local item = itemIn(k.slot)
@@ -1576,7 +1665,8 @@ function commands.bis(q)
 				mine = valueOf(s.name, mine[s.name], FULL) - worth(after, q.weight), empty = valueOf(s.name, nil, FULL) - worth(after, q.weight) })
 		end
 	end
-	return { items = out, kept = kept, weapons = weapons, profile = after, diff = diff(worn, after), score = worth(after, q.weight) - worth(worn, q.weight) }
+	heed = true
+	return { items = out, kept = kept, weapons = weapons, value = best.value, profile = after, diff = diff(worn, after), score = worth(after, q.weight) - worth(worn, q.weight) }
 end
 
 -- From what is worn to the target, one item at a time: each step is the one that helps most at that point.
@@ -1927,7 +2017,7 @@ end
 -- the uniques that go in a slot and the text of the item worn there, only to be looked up: nothing is calculated
 function commands.catalog(q)
 	local list, worn = {}, itemIn(q.slot)
-	for _, u in pairs(main.uniqueDB.list) do
+	for _, u in ordered(main.uniqueDB.list, true) do
 		if u.base and not (u.source or ""):find("No longer obtainable") and fits(u, q.slot) then
 			t_insert(list, { item = describeItem(u), raw = u:BuildRaw() })
 		end
@@ -2001,7 +2091,7 @@ for line in io.stdin:lines() do
 		local ok, r = xpcall(function()
 			if not command then error("comando sconosciuto") end
 			-- the rest of the gear can be the target set instead of what is worn
-			meta = q.meta
+			meta, heed, quick = q.meta, true, false
 			for _, e in ipairs(q.wear or {}) do if e.slot ~= q.slot then place(e.slot, newItem(e.raw)) end end
 			return command(q)
 		end, function(e) io.stderr:write(debug.traceback(tostring(e)), "\n"); return (tostring(e):gsub("^[^:]*:%d+: ", "")) end)

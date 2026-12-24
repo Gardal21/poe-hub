@@ -9,7 +9,7 @@ Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca 
 - **Home:** la tua build, il prossimo upgrade, i punti deboli e cosa si muove sul mercato.
 - **Mercato:** prezzi del currency exchange, andamento e confronto con le leghe passate.
 - **Farming:** strategie, sessioni, divine all'ora reali.
-- **Build:** importa una build da Path of Building (file, codice o link pobb.in). Calcola l'equipaggiamento BiS partendo dalla build, a tre livelli di spesa, e il percorso per arrivarci un pezzo alla volta. Poi albero, gemme, anoint e il diario dei cambi.
+- **Build:** importa una build da Path of Building (file, codice o link pobb.in). Calcola l'equipaggiamento BiS partendo dalla build, a tre livelli di spesa, e il percorso per arrivarci un pezzo alla volta. Nella scheda **Prova** monti equipaggiamento e gemme e vedi subito le differenze, senza toccare la build. Poi albero, gemme, anoint e il diario dei cambi.
 - **Item:** incolla un item copiato con Ctrl+Alt+C per vedere tier, roll, link di ricerca e cosa cambia nella tua build.
 - **Crafting:** in PoE 1 il costo medio di ogni metodo per arrivare ai mod scelti, da confrontare con il prezzo di acquisto. In PoE 2 il confronto tra le orb da usare adesso.
 - **Lega:** cosa è aggiornato e cosa è cambiato dalla lega precedente.
@@ -18,13 +18,17 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 
 ## Build e Crafting: cosa sapere
 
-- **BiS:** parte da abilità, albero e gemme, non da quello che indossi. Tiene al massimo le resistenze e copre attributi e Spirit. "Economico" usa rari con 4 mod di tier 3, "Buono" 5 mod di tier 2, "Massimo" 6 mod di tier 1 e gli unici rari. Il calcolo dura circa un minuto.
+- **BiS:** parte da abilità, albero e gemme, non da quello che indossi: la stessa build, vestita o nuda, dà lo stesso BiS. Tiene al massimo le resistenze e copre attributi e Spirit. "Economico" usa rari con 4 mod di tier 3, "Buono" 5 mod di tier 2, "Massimo" 6 mod di tier 1 e gli unici rari. Ogni livello richiede circa un minuto, due con le build di confronto.
+- **Le build degli altri:** in Build, pannello omonimo, incolla i link pobb.in (o i codici) di chi gioca la tua build. L'hub conta cosa indossano e cerca il BiS in due modi, partendo da quello che usano loro e dai soli calcoli, poi tiene il migliore. Contano solo le build con la tua stessa abilità. È il modo per trovare gli unici che funzionano solo insieme ad altri: senza build di confronto l'hub li prova solo se li hai già addosso e il resto rende meno.
+- **Prova:** scegli un pezzo dal catalogo, incollalo dal gioco o premi "Provalo" su un suggerimento. Puoi cambiare gemme, livelli e qualità. Vedi quanto porta ogni cambio e il totale, poi puoi tenerli nella build o copiare il codice per Path of Building.
+- **Link al trade:** aprono la ricerca già compilata sul sito ufficiale. Per i rari la ricerca è pesata: ogni mod vale quanto rende alla tua build e i risultati escono dal più utile. La percentuale accanto al link dice quanto vicino all'ideale cercare.
 - Se cambi albero o gemme, l'hub ti avvisa di ricalcolare il BiS. Il cursore tra sopravvivenza e danno decide cosa conta di più.
 - Ogni suggerimento mostra cosa migliora e cosa peggiora in tutta la build, sia se lo fai oggi sia con tutto il BiS addosso.
 - **Diario:** ogni cambio fatto dall'hub viene scritto con il suo effetto, e puoi tornare a una versione precedente. Per le build collegate a un file di Path of Building il diario registra i cambi quando apri la pagina Build, ma le modifiche si fanno in Path of Building.
 
 - Servono i calcoli di Path of Building: installali dalla sezione Lega o con `npm run engine` (circa 600 MB, richiede Git). Su Linux servono anche `make` e un compilatore C (su Ubuntu `build-essential`): lo script compila la versione di LuaJIT usata da Path of Building.
 - Le build prese dai file di Path of Building restano collegate: l'hub le rilegge ma non le modifica mai.
+- Le risposte dei calcoli restano salvate in `data/hub.db` e valgono finché non cambia la build o il motore: la seconda volta una pagina si apre subito.
 - I prezzi di unici e rari vanno scritti a mano: GGG non pubblica un'API per leggerli.
 - **Le percentuali di PoE 2 sono stime.** I pesi dei mod non sono pubblici, quindi ogni tier conta uguale.
 - In PoE 1 si assume che un raro abbia 4, 5 o 6 mod in rapporto 8:3:1 e che metà delle Alteration dia due mod. La seconda non ha una fonte.
@@ -37,8 +41,9 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 3. Aspetta che Path of Building pubblichi la versione della lega, poi in Lega premi "Cerca aggiornamenti" e lancia `npm test`. In Build crea una copia sull'albero nuovo.
 4. Ricontrolla le regole di crafting scritte a mano in `server/craft.ts`: costi Harvest (`HARVEST`), livelli minimi delle orb di PoE 2 (`POE2_ORBS`), distribuzione dei mod (`SPLIT`).
 5. Rivedi `chase.json`: è la lista degli unici troppo cari per i livelli "Economico" e "Buono".
-6. Nella sezione Lega guarda gli item spariti e nuovi, poi conferma o archivia le strategie.
-7. Rileggi le [regole GGG](https://www.pathofexile.com/developer/docs) e aggiorna `policyCheckedOn` in `leagues.json`.
+6. In Build togli le build di confronto della lega passata e aggiungine di nuove, poi ricalcola il BiS.
+7. Nella sezione Lega guarda gli item spariti e nuovi, poi conferma o archivia le strategie.
+8. Rileggi le [regole GGG](https://www.pathofexile.com/developer/docs) e aggiorna `policyCheckedOn` in `leagues.json`.
 
 ## Regole che il progetto rispetta
 

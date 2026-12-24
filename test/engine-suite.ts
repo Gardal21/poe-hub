@@ -149,6 +149,8 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     const [dressed, naked] = [await bis(own), await bis(bare)]
     expect(names(dressed).length).toBe(2)
     expect(names(dressed)).toEqual(names(naked))
+    // down to the last modifier: the search neither looks at what is worn nor changes its mind from one run to the next
+    expect(dressed.items.map(i => i.raw)).toEqual(naked.items.map(i => i.raw))
     const rare = dressed.items.find(i => i.valuable)!
     expect(rare.valuable!.mods.filter(m => m.hash && m.roll).length).toBeGreaterThan(5)
     // the same build, worn by somebody else with a unique nobody would calculate their way to
@@ -162,6 +164,7 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     expect(state.n).toBe(2)
     expect(state.slots.Gloves.uniques).toMatchObject([{ name: odd.item.name, n: 2 }])
     const told = await bis(own, await metaFor(row))
+    expect((await bis(bare, await metaFor(row))).items.map(i => i.raw)).toEqual(told.items.map(i => i.raw))
     const gloves = told.items.find(i => i.slot === 'Gloves')!
     expect([gloves.item, ...gloves.others.map(o => o.item)].map(i => i.name)).toContain(odd.item.name)
   }, 120_000)

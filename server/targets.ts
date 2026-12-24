@@ -24,7 +24,7 @@ const asTier = (t: unknown) => { if (typeof t !== 'string' || !(t in TIERS)) thr
 const chase = (g: 'poe1' | 'poe2'): string[] => JSON.parse(fs.readFileSync(path.join(ROOT, 'chase.json'), 'utf8'))[g]
 
 /** Grows when the search changes so much that the sets found before are worth looking for again. */
-const SEARCH = 2
+const SEARCH = 3
 /** What the target depends on: tree, gems, options, choices and the builds to learn from, but not the gear worn. */
 export function core(row: Row, xml: string) {
   const parts = ['Build', 'Tree', 'Skills', 'Config'].map(tag => xml.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '')
@@ -56,19 +56,24 @@ export async function findTarget(b: any) {
   const job: Job = { progress: Object.fromEntries(names.map(n => [n, 0])), text: '', error: null, stop: new AbortController() }
   jobs.set(row.id, job)
   const rows = market(row.game).rows, meta = await metaFor(row)
-  const one = async (name: Tier) => {
-    const t = TIERS[name]
+  // with other builds to learn from there are two ways in, from what they wear and from the calculations alone: the better one wins
+  const ways = meta ? [false, true] : [false], found: Partial<Record<Tier, (Target & { value: number })[]>> = {}
+  const one = async ({ name, plain }: { name: Tier; plain: boolean }) => {
+    const t = TIERS[name], share = (done: number) => { parts[`${name}${plain}`] = done; job.progress[name] = ways.reduce((a, w) => a + (parts[`${name}${w}`] ?? 0), 0) / ways.length }
     const result = await solve(row.game, l, {
-      cmd: 'bis', meta, weight: row.weight, tier: t.tier, mods: t.mods, ilvl: 82, locks: prefs.locks,
+      cmd: 'bis', meta, plain, weight: row.weight, tier: t.tier, mods: t.mods, ilvl: 82, locks: prefs.locks,
       skip: [...prefs.skip, ...(t.chase ? [] : chase(row.game))],
       runes: rows.length ? rows.filter(r => r.priceDiv <= t.rune).map(r => r.name) : undefined,
-    } as { cmd: string }, (done, text) => { job.progress[name] = Math.min(done, 0.99); job.text = text }, job.stop.signal)
+    } as { cmd: string }, (done, text) => { share(Math.min(done, 0.99)); job.text = text }, job.stop.signal)
     if (job.stop.signal.aborted) return
-    db.prepare('INSERT OR REPLACE INTO targets (build_id, tier, made_at, core, result) VALUES (?, ?, ?, ?, ?)').run(row.id, name, new Date().toISOString(), key, JSON.stringify(result))
-    job.progress[name] = 1
+    const all = found[name] = [...found[name] ?? [], result]
+    if (all.length < ways.length) return share(1)
+    const best = all.reduce((a, b) => (b.value > a.value ? b : a))
+    db.prepare('INSERT OR REPLACE INTO targets (build_id, tier, made_at, core, result) VALUES (?, ?, ?, ?, ?)').run(row.id, name, new Date().toISOString(), key, JSON.stringify(best))
+    share(1)
   }
   // half the processor at most
-  const queue = [...names], lanes = Math.max(1, Math.min(3, Math.floor(os.cpus().length / 2) - 1))
+  const queue = names.flatMap(name => ways.map(plain => ({ name, plain }))), parts: Record<string, number> = {}, lanes = Math.max(1, Math.min(3, Math.floor(os.cpus().length / 2) - 1))
   const lane = async () => { for (let n; (n = queue.shift());) await one(n) }
   Promise.all(Array.from({ length: lanes }, lane)).then(() => jobs.delete(row.id), e => {
     if (job.stop.signal.aborted) return
