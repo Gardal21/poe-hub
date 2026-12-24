@@ -1,8 +1,7 @@
 import type { Entry, Game, Session, Strategy } from '../shared/types.ts'
-import { GAMES, currentLeague } from './config.ts'
+import { currentLeague } from './config.ts'
 import { db } from './db.ts'
-
-export class BadRequest extends Error {}
+import { BadRequest, asGame } from './errors.ts'
 
 const text = (v: unknown, name: string, required = false) => {
   const s = typeof v === 'string' ? v.trim() : ''
@@ -12,10 +11,6 @@ const text = (v: unknown, name: string, required = false) => {
 const num = (v: unknown, name: string, min = 0) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < min) throw new BadRequest(`${name}: numero non valido`)
   return v
-}
-export const asGame = (v: unknown): Game => {
-  if (!GAMES.includes(v as Game)) throw new BadRequest('gioco non valido')
-  return v as Game
 }
 
 export function totals(entries: Entry[]) {

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import zlib from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { forget } from '../server/answers.ts'
-import { addBuild, buildSummary as summaryOf, getBuild, loaded, convert, deleteBuild, editBuild, listBuilds, listUpgrades, run, saveUpgrade } from '../server/builds.ts'
+import { addBuild, buildSummary as summaryOf, getBuild, loaded, convert, deleteBuild, deleteUpgrade, editBuild, listBuilds, listGear, listUpgrades, run, saveUpgrade } from '../server/builds.ts'
 import { change, changedCode, editDiary, listDiary, restore } from '../server/diary.ts'
 import { askBuild, engineInfo, stopEngine, study } from '../server/engine.ts'
 import { type Study, metaFor, refsState, saveStudies } from '../server/refs.ts'
@@ -56,6 +56,18 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     expect((await buildSummary(other)).profile).toEqual(before)
     deleteBuild(other)
     expect(listBuilds(g).find(b => b.active)?.id).toBe(id)
+  }, 60_000)
+  it.skipIf(!has)('lists the gear a craft can start from, with what is on it', async () => {
+    const ring = g === 'poe2' ? RING_POE2 : RING_POE1
+    saveUpgrade({ buildId: id, slot: 'Ring 1', name: 'Prova', raw: ring })
+    const gear = await listGear(id), worn = gear.filter(x => !x.kept), kept = gear.filter(x => x.kept)
+    expect(worn.length).toBeGreaterThan(0)
+    expect(worn.every(x => x.item.rarity !== 'UNIQUE')).toBe(true)
+    expect(worn.some(x => x.mods.length > 2 && x.mods.every(m => m.text))).toBe(true)
+    expect(kept).toHaveLength(1)
+    expect(kept[0].slot).toBe('Ring 1')
+    expect(kept[0].mods.length).toBeGreaterThan(1)
+    for (const u of await listUpgrades(id)) deleteUpgrade(u.id)
   }, 60_000)
   it.skipIf(!has)('converts into a copy and keeps the original', async () => {
     const copy = await convert(id)

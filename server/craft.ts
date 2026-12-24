@@ -1,46 +1,7 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import type { CraftBase, CraftMethod, CraftPlan, CraftSeries, Game, OrbOdds, Want } from '../shared/types.ts'
-import { pricesByName } from './builds.ts'
-import { DATA, USER_AGENT } from './config.ts'
-import { ask, engineInfo } from './engine.ts'
-import { BadRequest, asGame } from './farming.ts'
-
-interface RawMod { id: string; source: string; type: 'Prefix' | 'Suffix'; affix: string; text: string[]; level: number; group: string; stats: string; keys: string[]; weights: number[]; mulKeys?: string[]; muls?: number[]; tags?: string[] }
-interface RawBase { name: string; type: string; subType?: string; level: number; tags: string[]; influence?: Record<string, string>; implicit?: string[] | Record<string, never>; quality?: boolean }
-export interface CraftData { version: string; bases: RawBase[]; mods: RawMod[]; essences: { name: string; mods: Record<string, string> }[]; bench: { type: string; text: string[]; group: string; types: string[] }[] }
-export interface Fossil { name: string; added_mods: string[]; allowed_tags: string[]; forbidden_tags: string[]; negative_mod_weights: { tag: string; weight: number }[]; positive_mod_weights: { tag: string; weight: number }[] }
-
-/** Raise when engine.lua changes what craftdata returns. */
-const FORMAT = 5
-const cache: Partial<Record<Game, CraftData>> = {}
-async function craftData(g: Game): Promise<CraftData> {
-  const info = engineInfo(g), version = `${info?.commit}/${FORMAT}`
-  if (!info) throw new BadRequest('Il motore di Path of Building non è installato. Installalo dalla pagina Lega.')
-  if (cache[g]?.version === version) return cache[g]
-  const file = path.join(DATA, `craft-${g}.json`)
-  if (fs.existsSync(file)) {
-    const d = JSON.parse(fs.readFileSync(file, 'utf8')) as CraftData
-    if (d.version === version) return cache[g] = d
-  }
-  const d: CraftData = { ...await ask(g, { cmd: 'craftdata' }), version }
-  fs.writeFileSync(file, JSON.stringify(d))
-  return cache[g] = d
-}
-
-let fossilList: Fossil[] | null = null
-async function fossils(version: string): Promise<Fossil[]> {
-  if (fossilList) return fossilList
-  const file = path.join(DATA, 'fossils.json')
-  const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as { version: string; list: Fossil[] } : null
-  if (saved?.version === version) return fossilList = saved.list
-  try {
-    const res = await fetch('https://repoe-fork.github.io/fossils.min.json', { headers: { 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(20_000) })
-    const list = (Object.values(await res.json()) as Fossil[]).filter(f => f.name)
-    fs.writeFileSync(file, JSON.stringify({ version, list }))
-    return fossilList = list
-  } catch { return saved?.list ?? [] }
-}
+import type { CraftBase, CraftPart, CraftPool, CraftSeries, CraftTier, Game, Want } from '../shared/types.ts'
+import { alloyMod, alloys, benchCost, benchCosts, craftData, fossils, poe2Weights, weightKey, type Alloy, type BenchCosts, type Cost, type CraftData, type Fossil, type RawBase, type RawMod, type Weights } from './craftdata.ts'
+import { junkLeft, type Draw, type Levels, type Side } from './craftmath.ts'
+import { BadRequest, asGame } from './errors.ts'
 
 const GEAR = new Set(['Amulet', 'Ring', 'Belt', 'Quiver', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Focus', 'Bow', 'Crossbow', 'Claw', 'Dagger', 'Wand', 'Sceptre', 'Staff', 'Spear', 'Flail', 'Talisman', 'Trap',
   'One Handed Axe', 'Two Handed Axe', 'One Handed Mace', 'Two Handed Mace', 'One Handed Sword', 'Two Handed Sword', 'One Hand Axe', 'Two Hand Axe', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword'])
@@ -49,6 +10,8 @@ export async function craftBases(g: Game): Promise<CraftBase[]> {
   return (await craftData(g)).bases.filter(b => GEAR.has(b.type)).map(b => ({ name: b.name, type: b.type, subType: b.subType, level: b.level, implicit: Array.isArray(b.implicit) ? b.implicit : [], quality: !!b.quality }))
     .sort((a, b) => a.type.localeCompare(b.type) || b.level - a.level || a.name.localeCompare(b.name))
 }
+
+// ---------------------------------------------------------------- the modifiers of a base
 
 /** The first matching tag decides the weight, as in the game data. */
 export function spawnWeight(m: Pick<RawMod, 'keys' | 'weights' | 'mulKeys' | 'muls'>, tags: Set<string>) {
@@ -59,313 +22,203 @@ export function spawnWeight(m: Pick<RawMod, 'keys' | 'weights' | 'mulKeys' | 'mu
   return w
 }
 
-export interface Tier { id: string; level: number; affix: string; text: string[]; weight: number }
-export interface Series { key: string; side: 'Prefix' | 'Suffix'; group: string; tags: string[]; tiers: Tier[] }
+/** `before`: its weight on the same base without the influence that is going to be added. */
+export interface Tier extends CraftTier { id: string; before?: number }
+export interface Series {
+  key: string; side: 'Prefix' | 'Suffix'; group: string; tags: string[]; source: CraftSeries['source']; tiers: Tier[]; above: Tier[]
+  by?: string[]
+  /** only the Altered Collarbone offers it */
+  otherworldly?: boolean
+  /** of an elevated modifier: the one that a Orb of Dominance turns into it */
+  from?: string
+}
+export const keyOf = (m: RawMod) => `${m.type}|${m.group}|${m.stats}`
+export const sideOf = (s: { side: 'Prefix' | 'Suffix' }): Side => (s.side === 'Prefix' ? 0 : 1)
 
-/** Every modifier that can appear on the base, as series of tiers, best first. */
-export function series(mods: RawMod[], tags: Set<string>, ilvl: number, only?: Set<string>): Series[] {
+/** Modifiers as series of tiers, best first. Those above the item level are kept apart. */
+export function series(mods: RawMod[], tags: Set<string>, ilvl: number, source: Series['source'] = 'normal', before?: Set<string>): Series[] {
   const out = new Map<string, Series>()
   for (const m of mods) {
-    if (only ? !only.has(m.id) : m.source !== 'Item' || m.affix === 'Subterranean' || m.affix === 'of the Underground') continue
-    const weight = m.level <= ilvl ? spawnWeight(m, tags) : 0
+    const weight = spawnWeight(m, tags)
     if (weight <= 0) continue
-    const key = `${m.type}|${m.group}|${m.stats}`
-    if (!out.has(key)) out.set(key, { key, side: m.type, group: m.group, tags: m.tags ?? [], tiers: [] })
-    out.get(key)!.tiers.push({ id: m.id, level: m.level, affix: m.affix, text: m.text, weight })
+    const key = keyOf(m) + (source === 'normal' || source === 'essence' ? '' : `|${source}`)
+    if (!out.has(key)) out.set(key, { key, side: m.type, group: m.group, tags: m.tags ?? [], source, tiers: [], above: [] })
+    const s = out.get(key)!, tier: Tier = { id: m.id, level: m.level, affix: m.affix, text: m.text, weight }
+    if (before) tier.before = spawnWeight(m, before)
+    ;(m.level <= ilvl ? s.tiers : s.above).push(tier)
   }
-  for (const s of out.values()) s.tiers.sort((a, b) => b.level - a.level)
-  return [...out.values()]
+  for (const s of out.values()) { s.tiers.sort((a, b) => b.level - a.level); s.above.sort((a, b) => b.level - a.level) }
+  return [...out.values()].filter(s => s.tiers.length)
 }
 
-const INFLUENCES = ['shaper', 'elder', 'crusader', 'basilisk', 'eyrie', 'adjudicator']
-interface Target { g: Game; base: RawBase; tags: Set<string>; ilvl: number; list: Series[]; data: CraftData }
-async function target(b: any): Promise<Target> {
+/** Puts published estimates in place of the plain yes or no of PoE 2 data. */
+export function weigh(list: Series[], weights: Weights) {
+  const known = Object.values(weights).sort((a, b) => a - b), typical = known[known.length >> 1]
+  for (const s of list) for (const x of [...s.tiers, ...s.above]) {
+    const w = weights[weightKey(s.side, x.affix, x.level)]
+    x.weight = w ?? typical
+    if (w === undefined) x.guess = true
+  }
+}
+
+/** The six influences, with the orb that adds each one. */
+export const INFLUENCES: Record<string, string> = { shaper: "Shaper's Exalted Orb", elder: "Elder's Exalted Orb", crusader: "Crusader's Exalted Orb", basilisk: "Hunter's Exalted Orb", eyrie: "Redeemer's Exalted Orb", adjudicator: "Warlord's Exalted Orb" }
+const LORDS = ['amanamu', 'kurgal', 'ulaman']
+export interface Target {
+  g: Game; base: RawBase; tags: Set<string>; ilvl: number; list: Series[]; data: CraftData; fossils: Fossil[]; alloys: Alloy[]; costs: BenchCosts; weights: CraftPool['weights']
+  /** at most two; `later`: the base does not have them yet */
+  influences: string[]; later: boolean
+}
+export const essenceMod = (data: CraftData, e: CraftData['essences'][number], type: string) => data.mods.find(m => m.source === 'Item' && m.id === e.mods[type])
+
+export interface TargetOptions { influences?: string[]; later?: boolean; fossils?: Fossil[]; alloys?: Alloy[]; costs?: BenchCosts; estimate?: { url: string; weights: Weights } | null }
+export function buildTarget(g: Game, data: CraftData, base: RawBase, ilvl: number, o: TargetOptions = {}): Target {
+  // some PoE 2 bases carry the tags of the Genesis Tree, whose modifiers no orb can roll
+  const own = base.tags.filter(t => !t.startsWith('genesis_tree')), tags = new Set(own)
+  const influences = [...new Set(o.influences)].filter(x => INFLUENCES[x] && base.influence?.[x]).slice(0, 2), later = !!o.later && influences.length > 0
+  for (const x of influences) tags.add(base.influence![x])
+  const rolled = (m: RawMod) => m.source === 'Item' && m.affix !== 'Subterranean' && m.affix !== 'of the Underground'
+  const list = series(data.mods.filter(rolled), tags, ilvl, 'normal', later ? new Set(own) : undefined)
+  const have = new Set(list.map(s => s.key)), usable = (o.fossils ?? []).filter(f => !f.forbidden_tags.some(x => tags.has(x)) && (!f.allowed_tags.length || f.allowed_tags.some(x => tags.has(x))))
+  // modifiers that only an essence, a fossil, an alloy or the unveiling can give
+  const added = new Map<string, string[]>()
+  for (const f of usable) for (const id of f.added_mods) added.set(id, [...added.get(id) ?? [], f.name])
+  for (const s of series(data.mods.filter(m => added.has(m.id)), tags, ilvl, 'fossil')) list.push({ ...s, by: [...new Set(s.tiers.flatMap(x => added.get(x.id)!))] })
+  const given = (source: 'essence' | 'alloy', all: { name: string; mod?: RawMod }[]) => {
+    const mods = [...new Set(all.map(x => x.mod))].filter((m): m is RawMod => !!m && !have.has(keyOf(m)))
+    const any = series(mods.map(m => ({ ...m, level: 1, keys: ['*'], weights: [1], mulKeys: [], muls: [] })), new Set(['*']), ilvl, source)
+    list.push(...any.map(s => ({ ...s, tiers: s.tiers.map(x => ({ ...x, weight: 0 })), by: [...new Set(all.filter(x => s.tiers.some(t => t.id === x.mod?.id)).map(x => x.name))] })))
+  }
+  given('essence', data.essences.map(e => ({ name: e.name, mod: essenceMod(data, e, base.type) })))
+  if (g === 'poe1') {
+    list.push(...series(data.mods.filter(m => m.source === 'Veiled'), tags, ilvl, 'veiled'))
+    list.push(...elevated(data.mods, influences.map(x => base.influence![x]), ilvl))
+  } else {
+    given('alloy', (o.alloys ?? []).map(a => ({ name: a.name, mod: alloyMod(data.mods, a, base) })))
+    const abyss = data.mods.filter(m => m.source === 'Desecrated'), wider = new Set([...tags, 'breach_desecration']), lord = (list: Series[]) => list.map(s => {
+      const m = abyss.find(x => x.id === (s.tiers[0] ?? s.above[0]).id)!, by = LORDS.filter(l => m.keys.includes(`${l}_mod`))
+      return by.length ? { ...s, by } : s
+    })
+    list.push(...lord(series(abyss, tags, ilvl, 'desecrated')))
+    if (['Amulet', 'Ring', 'Belt'].includes(base.type)) list.push(...series(abyss.filter(m => !spawnWeight(m, tags)), wider, ilvl, 'desecrated').map(s => ({ ...s, otherworldly: true })))
+  }
+  if (o.estimate) weigh(list.filter(s => s.source === 'normal' || s.source === 'desecrated'), o.estimate.weights)
+  if (g === 'poe2' && own.length < base.tags.length) {
+    const only = new Set(base.tags.filter(t => t.startsWith('genesis_tree')))
+    list.push(...series(data.mods.filter(m => rolled(m) && !spawnWeight(m, tags)), only, ilvl, 'genesis'))
+  }
+  return { g, base, tags, ilvl, influences, later, list, data, fossils: usable, alloys: o.alloys ?? [], costs: o.costs ?? {}, weights: g === 'poe1' ? { kind: 'game' } : o.estimate ? { kind: 'estimate', url: o.estimate.url } : { kind: 'equal' } }
+}
+
+/** Elevated modifiers whose ordinary version can roll on the base: the two share their internal name. */
+function elevated(mods: RawMod[], tags: string[], ilvl: number): Series[] {
+  const stem = (id: string) => id.replace(/_+$/, '').replace(/Maven$/, '').replace(/\d+$/, '').replace(/_+$/, ''), out: Series[] = []
+  for (const tag of tags) {
+    const mine = mods.filter(m => m.source === 'Item' && m.keys.includes(tag))
+    for (const e of mine) {
+      if (!/Elevated/.test(e.affix)) continue
+      const from = mine.filter(m => m.type === e.type && m.weights[m.keys.indexOf(tag)] > 0 && stem(m.id) === stem(e.id)).sort((a, b) => b.level - a.level)[0]
+      if (!from || out.some(s => s.from === from.id)) continue
+      const tier: Tier = { id: e.id, level: from.level, affix: e.affix, text: e.text, weight: 0 }, on = from.level <= ilvl
+      if (on) out.push({ key: `${keyOf(e)}|elevated`, side: e.type, group: e.group, tags: e.tags ?? [], source: 'elevated', tiers: [tier], above: [], from: from.id })
+    }
+  }
+  return out
+}
+
+export async function target(b: any): Promise<Target> {
   const g = asGame(b.game), data = await craftData(g)
   const base = data.bases.find(x => x.name === b.base && GEAR.has(x.type))
   if (!base) throw new BadRequest('Scegli una base.')
   const ilvl = Number(b.ilvl)
   if (!(ilvl >= 1 && ilvl <= 100)) throw new BadRequest('Il livello item va da 1 a 100.')
-  const tags = new Set(base.tags)
-  if (INFLUENCES.includes(b.influence) && base.influence?.[b.influence]) tags.add(base.influence[b.influence])
-  return { g, base, tags, ilvl, data, list: series(data.mods, tags, ilvl) }
+  const o: TargetOptions = {}
+  if (g === 'poe1') {
+    [o.fossils, o.costs] = await Promise.all([fossils(data.version), benchCosts(data.version)])
+    o.influences = (Array.isArray(b.influences) ? b.influences : []).map(String); o.later = !!b.later
+  } else [o.estimate, o.alloys] = await Promise.all([poe2Weights(base, data.version), alloys(data.version)])
+  return buildTarget(g, data, base, ilvl, o)
 }
 
-export async function craftPool(b: any): Promise<CraftSeries[]> {
-  const t = await target(b)
-  const total = { Prefix: 0, Suffix: 0 }
-  const sum = (s: Series) => s.tiers.reduce((n, x) => n + x.weight, 0)
-  for (const s of t.list) total[s.side] += sum(s)
-  return t.list.map(s => ({
-    key: s.key, side: s.side, group: s.group, share: sum(s) / total[s.side],
-    tiers: s.tiers.map(x => ({ level: x.level, affix: x.affix, text: x.text })),
-    bench: benchLine(t, s),
-  })).sort((a, b2) => a.side.localeCompare(b2.side) || b2.share - a.share)
+export type Price = (name: string) => number | null
+/** What the exchange trades, by name. */
+export type PriceTable = Record<string, number>
+/** Prices of the exchange; `own` are the ones typed by the user for what is not traded there. */
+export function priceList(g: Game, table: PriceTable, own: unknown = {}): Price {
+  const mine = own && typeof own === 'object' ? own as Record<string, unknown> : {}, typed = (n: string) => { const x = Object.hasOwn(mine, n) ? mine[n] : null; return typeof x === 'number' && x >= 0 && x < 1e9 ? x : null }
+  const base = g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
+  return name => (name === base ? 1 : table[name] ?? typed(name))
 }
+export const priced = (cost: Cost, price: Price): CraftPart[] => cost.map(([name, qty]) => ({ name, qty, price: price(name) }))
+export const benchOf = (t: Target) => t.data.bench.filter(m => m.types.includes(t.base.type))
 
-function benchLine(t: Target, s: Series) {
-  const best = t.data.bench.filter(m => m.type === s.side && m.group === s.group && m.types.includes(t.base.type.replace('Thrusting ', '')))
-  return best.length ? best[best.length - 1].text.join(' / ') : null
-}
-
-// ---------------------------------------------------------------- odds of rolling a rare
-
-export interface Entry { side: 0 | 1; group: string; tags: string[]; weight: number; good: number; want: number }
-
-export function entries(list: Series[], wants: { key: string; tier: number }[], scale: (s: Series) => number = () => 1): Entry[] {
-  return list.map(s => {
-    const want = wants.findIndex(w => w.key === s.key), k = scale(s)
-    return { side: (s.side === 'Prefix' ? 0 : 1) as 0 | 1, group: s.group, tags: s.tags, want,
-      weight: k * s.tiers.reduce((n, x) => n + x.weight, 0), good: want < 0 ? 0 : k * s.tiers.slice(0, wants[want].tier).reduce((n, x) => n + x.weight, 0) }
-  }).filter(e => e.weight > 0)
-}
-
-/** Small seeded generator: the same question always gets the same answer. */
-function random(seed = 0x9e3779b9) {
-  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
-}
-
-export interface Roll { affixes: number; limit?: number; first?: (e: Entry) => boolean; blocked?: string[]; taken?: [number, number]; trials?: number }
-/**
- * Chance that every wanted modifier is among `affixes` random ones, drawn one by one by weight without repeating a group
- * and with at most `limit` prefixes and suffixes. Wanted modifiers are drawn more often than in the game and each draw
- * is reweighted by its true odds, so rare outcomes stay accurate with few trials.
- */
-export function chance(pool: Entry[], wants: number, r: Roll) {
-  const rnd = random(), limit = r.limit ?? 3, trials = r.trials ?? 20_000, n = pool.length
-  const groups = [...new Set(pool.map(e => e.group))], groupOf = pool.map(e => groups.indexOf(e.group))
-  const weight = pool.map(e => e.weight), good = pool.map(e => e.good), side = pool.map(e => e.side)
-  const first = r.first ? pool.map(r.first) : null
-  const used = new Uint8Array(groups.length), blocked = (r.blocked ?? []).map(g => groups.indexOf(g)).filter(i => i >= 0)
-  let sum = 0
-  for (let t = 0; t < trials; t++) {
-    used.fill(0)
-    for (const b of blocked) used[b] = 1
-    const count = [r.taken?.[0] ?? 0, r.taken?.[1] ?? 0]
-    let need = wants, odds = 1
-    for (let d = 0; d < r.affixes && need > 0; d++) {
-      const left = r.affixes - d
-      if (need > left) { odds = 0; break }
-      const open = (i: number) => !used[groupOf[i]] && count[side[i]] < limit && (d > 0 || !first || first[i])
-      let all = 0, hit = 0
-      for (let i = 0; i < n; i++) if (open(i)) { all += weight[i]; hit += good[i] }
-      if (all <= 0) { odds = 0; break }
-      const aim = hit <= 0 ? 0 : hit >= all || need === left ? 1 : Math.min(0.9, Math.max(need / left, hit / all))
-      const take = aim === 1 || (aim > 0 && rnd() < aim)
-      let x = rnd() * (take ? hit : all - hit), pick = -1
-      for (let i = 0; i < n; i++) {
-        if (!open(i)) continue
-        const w = take ? good[i] : weight[i] - good[i]
-        if (w <= 0) continue
-        pick = i
-        if ((x -= w) <= 0) break
-      }
-      odds *= take ? hit / all / aim : (all - hit) / all / (1 - aim)
-      if (take) need--
-      else if (pool[pick].want >= 0) { odds = 0; break } // a lower tier now blocks the wanted one
-      used[groupOf[pick]] = 1
-      count[side[pick]]++
-    }
-    if (need === 0) sum += odds
-  }
-  return sum / trials
-}
-
-/** Rares rolled by an orb have 4, 5 or 6 modifiers in proportion 8 : 3 : 1. */
-const SPLIT: [number, number][] = [[4, 8 / 12], [5, 3 / 12], [6, 1 / 12]]
-const rare = (pool: Entry[], wants: number, given: number, r: Omit<Roll, 'affixes'> = {}) =>
-  SPLIT.reduce((p, [n, share]) => p + share * (wants > n - given ? 0 : wants === 0 ? 1 : chance(pool, wants, { ...r, affixes: n - given })), 0)
-
-// ---------------------------------------------------------------- methods
-
-const HARVEST: [string, string[], string, number][] = [
-  ['Fire', ['fire'], 'Wild', 50], ['Cold', ['cold'], 'Vivid', 50], ['Lightning', ['lightning'], 'Primal', 50], ['Physical', ['physical'], 'Vivid', 50],
-  ['Life', ['life'], 'Wild', 75], ['Defence', ['defences', 'defence'], 'Primal', 75], ['Attack', ['attack'], 'Wild', 75], ['Caster', ['caster'], 'Primal', 75],
-  ['Chaos', ['chaos'], 'Vivid', 100], ['Speed', ['speed'], 'Vivid', 150], ['Critical', ['critical'], 'Primal', 150],
-]
-
-/** Middle of the first range in a line: enough to compare an essence with a tier. */
-const size = (text: string[]) => { const n = (text[0].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number); return n.length > 1 ? (Math.abs(n[0]) + Math.abs(n[1])) / 2 : Math.abs(n[0] ?? 0) }
-
-function checkWants(t: Target, input: unknown): Want[] {
-  const wants = (Array.isArray(input) ? input : []) as Want[]
-  if (!wants.length) throw new BadRequest('Scegli almeno un mod.')
-  const found = wants.map(w => t.list.find(s => s.key === w.key))
-  if (found.some((s, i) => !s || !(wants[i].tier >= 1 && wants[i].tier <= s.tiers.length))) throw new BadRequest('Uno dei mod scelti non esce su questa base a questo livello.')
-  for (const side of ['Prefix', 'Suffix']) if (found.filter(s => s!.side === side).length > 3) throw new BadRequest(`Al massimo 3 ${side === 'Prefix' ? 'prefissi' : 'suffissi'}.`)
-  if (new Set(found.map(s => s!.group)).size < found.length) throw new BadRequest('Due dei mod scelti si escludono a vicenda: non possono stare sullo stesso item.')
-  return wants
-}
-
-export async function craftPlan(b: any): Promise<CraftPlan> {
-  const t = await target(b), wants = checkWants(t, b.wants)
-  const prices = pricesByName(t.g), base = t.g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
-  const price = (name: string) => (name === base ? 1 : prices.get(name)?.price ?? null)
-  const div = price('Divine Orb')
-  return t.g === 'poe1'
-    ? { methods: await planPoe1(t, wants, price), orbs: [], divPrice: div }
-    : { methods: [], orbs: planPoe2(t, wants, b.present ?? [], [Number(b.prefixes) || 0, Number(b.suffixes) || 0], price), divPrice: div }
-}
-
-type Price = (name: string) => number | null
-type Part = [name: string, qty: number]
-function method(name: string, detail: string, p: number, parts: Part[], price: Price, once: Part[] = []): CraftMethod {
-  const cost = (list: Part[]) => list.reduce<number | null>((n, [item, qty]) => { const each = price(item); return n === null || each === null ? null : n + each * qty }, 0)
-  const each = cost(parts), fixed = cost(once)
+export async function craftPool(b: any, table: PriceTable): Promise<CraftPool> {
+  const t = await target(b), price = priceList(t.g, table)
+  const bench = benchOf(t).map(m => { const cost = benchCost(t.costs, m, t.base.type); return { side: m.type as 'Prefix' | 'Suffix', group: m.group, text: m.text.join(' / '), cost: cost && priced(cost, price) } })
   return {
-    name, detail, chance: p, tries: 1 / p, unlucky: p >= 1 ? 1 : Math.log(0.1) / Math.log(1 - p),
-    each, cost: each === null || fixed === null ? null : each / p + fixed,
-    parts: [...parts, ...once].map(([item, qty]) => ({ name: item, qty, price: price(item) })),
+    list: t.list.map(({ otherworldly, from: _, ...s }) => {
+      const line = bench.filter(m => m.side === s.side && m.group === s.group).at(-1)
+      return { ...s, ...(otherworldly ? { by: ['Altered Collarbone'] } : {}), tiers: s.tiers.map(({ id: _, before: __, ...x }) => x), above: s.above.map(({ id: _, before: __, ...x }) => x), bench: line ? { text: line.text, cost: line.cost } : null }
+    }),
+    bench: bench.map(({ group: _, ...m }) => m),
+    essences: t.data.essences.flatMap(e => { const m = essenceMod(t.data, e, t.base.type); return m ? [{ name: e.name, side: m.type, text: m.text.join(' / '), price: price(e.name) }] : [] }).sort((a, b2) => a.side.localeCompare(b2.side) || a.name.localeCompare(b2.name)),
+    weights: t.weights,
   }
 }
 
-export async function planPoe1(t: Target, wants: Want[], price: Price, fossilsFrom = fossils): Promise<CraftMethod[]> {
-  const out: CraftMethod[] = [], pool = entries(t.list, wants), k = wants.length
-  const of = (w: Want) => t.list.find(s => s.key === w.key)!
-  const p = rare(pool, k, 0)
-  if (p > 0) {
-    out.push(method('Chaos Orb', 'Riroll completo di un raro', p, [['Chaos Orb', 1]], price))
-    out.push(method('Alchemy + Scouring', 'Come le chaos, ma ogni tentativo costa una Scouring e una Alchemy', p, [['Orb of Scouring', 1], ['Orb of Alchemy', 1]], price))
-  }
+// ---------------------------------------------------------------- weights of one draw
 
-  // essences: one modifier guaranteed, the others random
-  for (const e of t.data.essences) {
-    const mod = t.data.mods.find(m => m.id === e.mods[t.base.type.replace('Thrusting ', '')] && m.source === 'Item')
-    if (!mod) continue
-    const i = wants.findIndex(w => {
-      const s = of(w), at = s.tiers.findIndex(x => x.id === mod.id)
-      return w.key === `${mod.type}|${mod.group}|${mod.stats}` && (at >= 0 ? at < w.tier : size(mod.text) >= size(s.tiers[w.tier - 1].text))
-    })
-    if (i < 0) continue
-    const rest = wants.filter((_, j) => j !== i)
-    const q = rare(entries(t.list, rest), rest.length, 1, { blocked: [mod.group], taken: mod.type === 'Prefix' ? [1, 0] : [0, 1] })
-    if (q > 0) out.push(method(e.name, `Garantisce ${mod.text.join(' / ')}`, q, [[e.name, 1]], price))
-  }
+/** How an orb bends the weights. */
+export interface Spec {
+  /** only modifiers of this level or more */
+  min?: number
+  /** only modifiers of these types */
+  types?: string[]
+  /** modifiers of these types are more likely, thanks to the quality of catalysts */
+  boost?: string[]
+  fossils?: Fossil[]
+  /** the options of the unveiling */
+  veiled?: boolean
+  /** what the Well of Souls offers: modifiers of the Abyss, alone or together with the ordinary ones */
+  abyss?: 'only' | 'also'
+  lord?: string; altered?: boolean
+  /** only what the influence adds */
+  influence?: boolean
+}
+/** Catalysing Exaltation with 20% of quality: 1 + 0.2 for each point, the estimate of Craft of Exile. */
+export const CATALYSED = 5
 
-  for (const [name, tags, colour, amount] of HARVEST) {
-    const first = (e: Entry) => tags.some(x => e.tags.includes(x))
-    if (!pool.some(e => e.want >= 0 && first(e))) continue
-    const q = rare(pool, k, 0, { first })
-    if (q > 0) out.push(method(`Harvest: Reforge ${name}`, `Garantisce un mod ${name}`, q, [[`${colour} Crystallised Lifeforce`, amount]], price))
-  }
+/** Tiers an orb with a minimum level can add. A type whose tiers are all below still shows up, with its best one. */
+export const fromLevel = <T extends { level: number }>(tiers: T[], min: number) => { const ok = tiers.filter(x => x.level >= min); return ok.length ? ok : tiers.slice(0, 1) }
 
-  out.push(...await planFossils(t, wants, price, fossilsFrom))
+export function tierWeights(s: Series, spec: Spec, before = false): number[] {
+  const none = () => s.tiers.map(() => 0), has = (types: string[]) => types.some(x => s.tags.includes(x))
+  if (spec.veiled) return s.source === 'veiled' ? s.tiers.map(x => x.weight) : none()
+  if (s.source === 'desecrated') return !spec.abyss || (spec.lord && !s.by?.includes(spec.lord)) || (s.otherworldly && !spec.altered) ? none() : s.tiers.map(x => x.weight)
+  if (spec.abyss === 'only' || !(s.source === 'normal' || (s.source === 'fossil' && spec.fossils?.some(f => s.by!.includes(f.name)))) || (spec.types && !has(spec.types))) return none()
+  const scale = (spec.fossils ?? []).reduce((k, f) => [...f.positive_mod_weights, ...f.negative_mod_weights].reduce((n, w) => (s.tags.includes(w.tag) ? n * w.weight / 100 : n), k), 1) * (spec.boost && has(spec.boost) ? CATALYSED : 1)
+  const open = spec.min ? new Set(fromLevel(s.tiers, spec.min)) : null
+  return s.tiers.map(x => (open && !open.has(x) ? 0 : (before ? x.before ?? x.weight : spec.influence && x.before ? 0 : x.weight) * scale))
+}
+export const sum = (list: number[]) => list.reduce((n, x) => n + x, 0)
 
-  // alterations, for up to one prefix and one suffix, plus a third modifier on the regal
-  const totals = [0, 1].map(side => pool.filter(e => e.side === side).reduce((n, e) => n + e.weight, 0))
-  const hit = (w: Want) => { const e = pool.find(x => x.want === wants.indexOf(w))!; return { side: e.side, p: e.good / totals[e.side], e } }
-  if (k <= 3) {
-    let best: CraftMethod | null = null
-    for (const last of k === 3 ? wants : [null]) {
-      const pair = wants.filter(w => w !== last).map(hit)
-      if (pair.length === 2 && pair[0].side === pair[1].side) continue
-      // half of the rerolls give one modifier, half give two; a missing side is filled with an augmentation
-      const q = pair.reduce((n, x) => n * x.p, 1), aug = pair.length === 1 ? 0.25 : 0.25 * (pair[0].p + pair[1].p)
-      if (!last) best = method('Alteration, poi Regal', `Magico con ${k === 1 ? 'il mod' : 'entrambi i mod'}, poi la Regal ne aggiunge uno a caso`, q, [['Orb of Alteration', 1], ['Orb of Augmentation', aug]], price, [['Regal Orb', 1]])
-      else {
-        const open = pool.filter(e => !pair.some(x => x.e.group === e.group)), r = pool.find(x => x.want === wants.indexOf(last))!
-        const q3 = r.good / open.reduce((n, e) => n + e.weight, 0)
-        const m = method('Alteration, poi Regal sul terzo mod', `La Regal deve dare ${of(last).tiers[last.tier - 1].text.join(' / ')}. Se sbaglia riparti da zero`, q * q3,
-          [['Orb of Alteration', 1], ['Orb of Augmentation', aug], ['Regal Orb', q], ['Orb of Scouring', q * (1 - q3)], ['Orb of Transmutation', q * (1 - q3)]], price)
-        if (!best || (m.cost ?? Infinity) < (best.cost ?? Infinity)) best = m
-      }
-    }
-    if (best) out.push(best)
+export function drawFor(list: Series[], wants: Want[], spec: Spec, before = false): Draw {
+  const found = wants.map(w => list.find(s => s.key === w.key)!)
+  const good = wants.map(() => 0), bad = wants.map(() => 0), others = [new Map<string, number>(), new Map<string, number>()]
+  for (const s of list) {
+    const w = tierWeights(s, spec, before), all = sum(w)
+    if (!all) continue
+    const i = found.findIndex(f => f === s || (f.group === s.group && f.side === s.side))
+    if (i < 0) others[sideOf(s)].set(s.group, (others[sideOf(s)].get(s.group) ?? 0) + all)
+    else if (found[i] === s) { const g = sum(w.slice(0, wants[i].tier)); good[i] += g; bad[i] += all - g } else bad[i] += all
   }
-  // several essence tiers can satisfy the same goal: keep the cheapest few
-  return out.sort((a, b) => (a.cost ?? Infinity) - (b.cost ?? Infinity)).slice(0, 12)
+  return { good, bad, junk: [junkLeft([...others[0].values()]), junkLeft([...others[1].values()])], ...(spec.influence || spec.veiled || spec.abyss === 'only' ? { apart: true } : {}) }
 }
 
-const RESONATORS = ['Primitive Chaotic Resonator', 'Potent Chaotic Resonator', 'Powerful Chaotic Resonator']
-async function planFossils(t: Target, wants: Want[], price: Price, from: typeof fossils) {
-  const usable = (await from(t.data.version)).filter(f => !f.forbidden_tags.some(x => t.tags.has(x)) && (!f.allowed_tags.length || f.allowed_tags.some(x => t.tags.has(x))))
-  const odds = (set: Fossil[], trials: number) => {
-    const added = new Set(set.flatMap(f => f.added_mods))
-    const list = added.size ? [...t.list, ...series(t.data.mods, t.tags, t.ilvl, added)] : t.list
-    const scale = (s: Series) => set.reduce((k, f) => [...f.positive_mod_weights, ...f.negative_mod_weights].reduce((n, w) => (s.tags.includes(w.tag) ? n * w.weight / 100 : n), k), 1)
-    return rare(entries(list, wants, scale), wants.length, 0, { trials })
-  }
-  const cost = (set: Fossil[], p: number) => [...set.map(f => f.name), RESONATORS[set.length - 1]].reduce((n, x) => n + (price(x) ?? Infinity), 0) / p
-  const plain = rare(entries(t.list, wants), wants.length, 0, { trials: 2000 })
-  const single = usable.map(f => ({ set: [f], p: odds([f], 2000) }))
-  // only fossils that help on their own, or that remove competing modifiers, are worth pairing
-  const helpful = single.filter(x => x.p > plain * 1.05).sort((a, b) => b.p - a.p).slice(0, 7).map(x => x.set[0])
-  const pairs = helpful.flatMap((a, i) => helpful.slice(i + 1).map(b => ({ set: [a, b], p: odds([a, b], 2000) })))
-  const triples = helpful.slice(0, 5).flatMap((a, i, h) => h.slice(i + 1).flatMap((b, j) => h.slice(i + j + 2).map(c => ({ set: [a, b, c], p: odds([a, b, c], 2000) }))))
-  const best = [...single.filter(x => x.p > plain * 1.05), ...pairs, ...triples].sort((a, b) => cost(a.set, a.p) - cost(b.set, b.p)).slice(0, 4)
-  return best.map(({ set }) => method(set.map(f => f.name).join(' + '), `Resonator a ${set.length} slot`, odds(set, 20_000), [...set.map((f): Part => [f.name, 1]), [RESONATORS[set.length - 1], 1]], price))
-}
-
-// ---------------------------------------------------------------- PoE 2: one orb at a time
-
-const POE2_ORBS: { orb: string; levels: [string, number][]; omens: [string, 0 | 1][] }[] = [
-  { orb: 'Exalted Orb', levels: [['', 0], ['Greater ', 35], ['Perfect ', 50]], omens: [['Omen of Sinistral Exaltation', 0], ['Omen of Dextral Exaltation', 1]] },
-  { orb: 'Regal Orb', levels: [['', 0], ['Greater ', 35], ['Perfect ', 50]], omens: [] },
-  { orb: 'Orb of Augmentation', levels: [['', 0], ['Greater ', 44], ['Perfect ', 70]], omens: [] },
-  { orb: 'Orb of Transmutation', levels: [['', 0], ['Greater ', 44], ['Perfect ', 70]], omens: [] },
-]
-
-/** Tiers an orb can add. A type whose tiers are all below the minimum still shows up, with its best tier. */
-export const fromLevel = (s: Series, min: number) => { const ok = s.tiers.filter(x => x.level >= min); return ok.length ? ok : s.tiers.slice(0, 1) }
-
-export function planPoe2(t: Target, wants: Want[], present: string[], filler: [number, number], price: Price): OrbOdds[] {
-  const has = t.list.filter(s => present.includes(s.key))
-  const count = [0, 1].map(side => has.filter(s => (s.side === 'Prefix' ? 0 : 1) === side).length + filler[side])
-  const missing = wants.filter(w => !present.includes(w.key)), out: OrbOdds[] = []
-  if (!missing.length) return []
-  const total = count[0] + count[1]
-  for (const o of POE2_ORBS) {
-    // transmutation needs a normal item, augmentation and regal a magic one, exalted a rare one
-    const fits = o.orb === 'Orb of Transmutation' ? total === 0 : o.orb === 'Orb of Augmentation' ? total === 1 : o.orb === 'Regal Orb' ? total === 1 || (count[0] === 1 && count[1] === 1) : total >= 3
-    if (!fits) continue
-    const cap = o.orb === 'Exalted Orb' || o.orb === 'Regal Orb' ? 3 : 1
-    for (const [size2, min] of o.levels) {
-      if (min > t.ilvl) continue
-      for (const omen of [null, ...o.omens]) {
-        const open = t.list.filter(s => { const side = s.side === 'Prefix' ? 0 : 1; return count[side] < cap && !has.some(h => h.group === s.group) && (!omen || omen[1] === side) })
-        let all = 0, hit = 0
-        for (const s of open) {
-          const tiers = fromLevel(s, min), w = missing.find(x => x.key === s.key)
-          all += tiers.reduce((n, x) => n + x.weight, 0)
-          if (w) hit += tiers.filter(x => s.tiers.indexOf(x) < w.tier).reduce((n, x) => n + x.weight, 0)
-        }
-        if (!hit) continue
-        const parts = [size2 + o.orb, ...(omen ? [omen[0]] : [])], each = parts.reduce<number | null>((n, x) => { const c = price(x); return n === null || c === null ? null : n + c }, 0)
-        out.push({ name: parts.join(' + '), chance: hit / all, each, perHit: each === null ? null : each * all / hit, sure: false, note: min ? `Mod di livello ${min} o più` : '' })
-      }
-    }
-  }
-  // chaos: takes one modifier away at random, then adds one
-  const spare = filler[0] + filler[1]
-  if (total >= 3 && spare > 0) for (const [size2, min] of [['', 0], ['Greater ', 35], ['Perfect ', 50]] as const) {
-    if (min > t.ilvl) continue
-    let p = 0
-    for (const side of [0, 1]) {
-      const after = count.map((n, i) => n - (i === side ? 1 : 0))
-      let all = 0, hit = 0
-      for (const s of t.list) {
-        if (after[s.side === 'Prefix' ? 0 : 1] >= 3 || has.some(h => h.group === s.group)) continue
-        const tiers = fromLevel(s, min), w = missing.find(x => x.key === s.key)
-        all += tiers.reduce((n, x) => n + x.weight, 0)
-        if (w) hit += tiers.filter(x => s.tiers.indexOf(x) < w.tier).reduce((n, x) => n + x.weight, 0)
-      }
-      if (all) p += filler[side] / total * hit / all
-    }
-    if (!p) continue
-    const each = price(size2 + 'Chaos Orb'), risk = Math.round(has.length / total * 100)
-    out.push({ name: size2 + 'Chaos Orb', chance: p, each, perHit: each === null ? null : each / p, sure: false, note: [min ? `Mod di livello ${min} o più` : '', risk ? `${risk}% di togliere un mod che vuoi tenere` : ''].filter(Boolean).join('. ') })
-  }
-  for (const e of t.data.essences) {
-    const mod = t.data.mods.find(m => m.id === e.mods[t.base.type] && m.source === 'Item')
-    if (!mod) continue
-    const w = missing.find(x => {
-      const s = t.list.find(y => y.key === x.key)!, at = s.tiers.findIndex(y => y.id === mod.id)
-      return x.key === `${mod.type}|${mod.group}|${mod.stats}` && (at >= 0 ? at < x.tier : size(mod.text) >= size(s.tiers[x.tier - 1].text))
-    })
-    if (!w || count[mod.type === 'Prefix' ? 0 : 1] >= 3) continue
-    const perfect = e.name.startsWith('Perfect')
-    if (perfect ? total < 3 : total < 1 || total > 2) continue
-    const each = price(e.name)
-    out.push({ name: e.name, chance: 1, each, perHit: each, sure: true, note: `${mod.text.join(' / ')}. ${perfect ? 'Toglie prima un mod a caso' : 'Da magico a raro'}` })
-  }
-  return out.sort((a, b) => (a.perHit ?? Infinity) - (b.perHit ?? Infinity))
+export function levelsFor(list: Series[], wants: Want[], spec: Spec): Levels {
+  // what no orb rolls keeps the level it has: it still counts when the lowest one goes
+  const pmf = (parts: [number, number][]) => { const a = new Float64Array(101); let all = 0; for (const [l, w] of parts) { a[Math.min(100, l)] += w; all += w } if (!all) a[1] = all = 1; return a.map(x => x / all) }
+  const of = (s: Series, from: number, to?: number): [number, number][] => { const now = tierWeights(s, spec), w = sum(now) ? now : s.tiers.map(() => 1); return s.tiers.map((x, i): [number, number] => [x.level, w[i]]).slice(from, to) }
+  const found = wants.map(w => list.find(s => s.key === w.key)!), free = list.filter(s => !found.some(f => f.group === s.group))
+  return { good: found.map((s, i) => pmf(of(s, 0, wants[i].tier))), bad: found.map((s, i) => pmf(of(s, wants[i].tier))), junk: [pmf(free.filter(s => !sideOf(s) && s.source === 'normal').flatMap(s => of(s, 0))), pmf(free.filter(s => sideOf(s) && s.source === 'normal').flatMap(s => of(s, 0)))] }
 }

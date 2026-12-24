@@ -1,0 +1,322 @@
+import type { CraftAdvice, CraftItem, CraftMod, CraftPlan, CraftPlay, CraftRoute, CraftState, CraftStep, CraftWay, Want } from '../shared/types.ts'
+import { priceList, target, type PriceTable, type Target } from './craft.ts'
+import { GOAL, LOST, Space, type Atlas, type Rule, type Solution } from './craftmath.ts'
+import { play, readItem, type Witness } from './craftsim.ts'
+import { FRESH, Workshop, type Way } from './craftways.ts'
+import { BadRequest } from './errors.ts'
+
+export function checkWants(t: Target, input: unknown): Want[] {
+  const wants = (Array.isArray(input) ? input : []).map(w => ({ key: String(w?.key), tier: Number(w?.tier) }))
+  const found = wants.map(w => t.list.find(s => s.key === w.key && s.source !== 'genesis'))
+  if (found.some((s, i) => !s || !(wants[i].tier >= 1 && wants[i].tier <= s.tiers.length))) throw new BadRequest('Uno dei mod scelti non esce su questa base a questo livello.')
+  for (const side of ['Prefix', 'Suffix']) if (found.filter(s => s!.side === side).length > 3) throw new BadRequest(`Al massimo 3 ${side === 'Prefix' ? 'prefissi' : 'suffissi'}.`)
+  if (new Set(found.map(s => `${s!.side}|${s!.group}`)).size < found.length) throw new BadRequest('Due dei mod scelti si escludono a vicenda: non possono stare sullo stesso item.')
+  if (found.filter(s => s!.source === 'veiled').length > 1) throw new BadRequest('Un item può avere un solo mod svelato.')
+  return wants
+}
+/** Whatever the page sends becomes an item the rules can read: modifiers of the base are looked up again. */
+export function checkItem(t: Target, input: any): CraftItem {
+  const rarity = [0, 1, 2].includes(input?.rarity) ? input.rarity as 0 | 1 | 2 : 0, cap = rarity === 2 ? 3 : rarity
+  const mods = (Array.isArray(input?.mods) ? input.mods.slice(0, 6) : []).map((m: any): CraftMod => {
+    const s = t.list.find(x => x.key === m?.key), tier = Number(m?.tier), at = s?.tiers[tier - 1], side = s?.side ?? (m?.side === 'Suffix' ? 'Suffix' : 'Prefix'), flags = { ...(m?.fractured ? { fractured: true } : {}), ...(m?.crafted ? { crafted: true } : {}), ...(m?.special ? { special: true } : {}) }
+    const text = (Array.isArray(m?.text) ? m.text : []).slice(0, 4).map((x: unknown) => String(x).slice(0, 200))
+    return s && at && !m.crafted ? { key: s.key, side, group: s.group, tier, level: at.level, affix: at.affix, text: at.text, ...flags }
+      : { key: String(m?.key ?? '').slice(0, 200), side, group: s?.group ?? String(m?.group ?? m?.key ?? '').slice(0, 200), tier: s && at ? tier : 0, level: 1, affix: String(m?.affix ?? '').slice(0, 80), text, ...flags }
+  })
+  for (const side of ['Prefix', 'Suffix']) if (mods.filter((m: CraftMod) => m.side === side).length > cap) throw new BadRequest(rarity === 2 ? `Un raro ha al massimo 3 ${side === 'Prefix' ? 'prefissi' : 'suffissi'}.` : rarity ? 'Un item magico ha al massimo un prefisso e un suffisso.' : 'Un item normale non ha mod.')
+  if (mods.filter((m: CraftMod) => m.special).length > 1) throw new BadRequest(`Un item può avere un solo mod ${t.g === 'poe2' ? 'dissacrato' : 'svelato'}.`)
+  // a modifier that only the influence can give says that it is there already
+  const influenced = t.later && (input?.influenced || mods.some((m: CraftMod) => m.tier && t.list.find(s => s.key === m.key)!.tiers[m.tier - 1].before === 0))
+  return { rarity, mods, ...(influenced ? { influenced: true } : {}), ...(input?.corrupted ? { corrupted: true } : {}) }
+}
+
+/** A map of everything that can happen to an item on the way to a goal, with the best thing to do in each case. */
+/** How many times the cheapest strategy another one may cost and still be told. */
+const DEAREST = 50
+export interface Known { key: string; atlas: Atlas; at: number; sol: Solution }
+
+/** A set of actions, the states they lead to and the cheapest way through them. */
+class Road {
+  readonly shop: Workshop
+  readonly ways: Way[]
+  readonly space: Space
+  private sol: Solution | null = null
+  private size = 0
+  private whole: { at: number; sol: Solution } | null = null
+  readonly keep: boolean
+  /** what costs more is not worth following */
+  private limit?: number
+  /** `keep`: always the same base, unless it is lost; `known`: the same road, already explored by another worker */
+  constructor(shop: Workshop, ways: Way[], keep = false, known?: Known, limit?: number) {
+    this.shop = shop; this.ways = ways; this.keep = keep; this.limit = limit
+    if (known) this.whole = { at: known.at, sol: known.sol }
+    // a free action would let a strategy go round in circles
+    this.space = new Space(shop.model, ways.map((w): Rule => ({ ops: w.ops, needs: w.needs, cost: Math.max(1e-4, shop.cost(w)!), last: w.last })), ways.findIndex(w => w.id === FRESH), keep, undefined, known?.atlas)
+  }
+  /** The most that another strategy from the same item may cost, once the cheapest is known. */
+  most(s: number) { return this.whole?.at === s && this.space.possible(this.whole.sol, s) ? Math.max(200, DEAREST * this.whole.sol.cost[s]) : undefined }
+  /** Everything found out so far, for the other workers. */
+  share(key: string): Known | null { return this.whole && this.whole.sol.cost.length === this.space.codes.length ? { key, atlas: this.space.share(), ...this.whole } : null }
+  /** The place of an item on this road; an item never met before widens it. */
+  at(code: number) {
+    const s = this.space.reach(code), size = this.space.codes.length
+    if (!this.sol || this.size !== size) { this.sol = this.space.solve({ limit: this.limit, whom: s }); this.size = size }
+    const { sol, space, ways } = this
+    return { s, sol, cost: sol.cost[s], get uses() { return [...new Set([...space.visits(sol, s)].flatMap(([x]) => { const a = space.action(sol, x); return a ? [ways[a.rule]] : [] }))] } }
+  }
+  private spend(start: number, sol: Solution) {
+    const out = new Map<Way, number>()
+    for (const [s, n] of this.space.visits(sol, start)) { const a = this.space.action(sol, s); if (a) out.set(this.ways[a.rule], (out.get(this.ways[a.rule]) ?? 0) + n * this.space.rules[a.rule].cost) }
+    return out
+  }
+  /**
+   * The cheapest way with only some actions, without those that barely help: a little dearer, but shorter to explain and to follow.
+   * It stops at every step, so that whoever is not in a hurry can let the rest of the hub work in between.
+   */
+  *simpler(code: number, allowed: (w: Way) => boolean = () => true, keep = this.keep, tolerance = 0.03): Generator<void, Road | null> {
+    const s = this.space.reach(code), old = this.whole?.at === s && this.whole.sol.cost.length === this.space.codes.length ? this.whole.sol : undefined
+    const sol = this.space.solve({ allowed: a => allowed(this.ways[a]), start: s, from: old, keep, limit: this.limit ?? this.most(s) })
+    // the first question is about everything at once: its answer starts the others
+    this.whole ??= { at: s, sol }
+    if (!this.space.possible(sol, s)) return null
+    yield
+    const spend = this.spend(s, sol), limit = sol.cost[s] * (1 + tolerance), fresh = this.ways.find(w => w.id === FRESH)!
+    const small = new Road(this.shop, [fresh, ...[...spend.keys()].filter(w => w !== fresh)], keep, undefined, sol.limit), at = small.space.reach(code), banned = new Set<Way>()
+    let now = small.space.solve({ start: at, limit: sol.limit })
+    // first whole families, then one action at a time
+    const tries = [...new Set(small.ways.flatMap(w => w.kinds))].map(kind => small.ways.filter(w => w.kinds.includes(kind)))
+    for (const [w, cost] of [...spend].sort((a, b) => a[1] - b[1])) if (w !== fresh && cost < sol.cost[s] * 0.15) tries.push([w])
+    for (const list of tries) {
+      const add = list.filter(w => !banned.has(w))
+      if (!add.length) continue
+      yield
+      add.forEach(w => banned.add(w))
+      const less = small.space.solve({ allowed: a => !banned.has(small.ways[a]), start: at, from: now, enough: limit, limit: sol.limit })
+      if (less.cost[at] > limit) add.forEach(w => banned.delete(w)); else now = less
+    }
+    return banned.size ? new Road(this.shop, small.ways.filter(w => !banned.has(w)), keep, undefined, sol.limit) : small
+  }
+}
+
+/** A goal on a base, with everything already worked out about it: planning and the simulator share it. */
+export class Planner {
+  readonly shop: Workshop
+  readonly ways: Way[]
+  readonly roads = new Map<string, Road>()
+  constructor(shop: Workshop) {
+    this.shop = shop
+    this.ways = shop.ways.filter(w => !w.extra && shop.cost(w) !== null)
+  }
+  /** Everything the plans could use that is not `listed` on the exchange: the user may know what it costs. */
+  manual(listed: (name: string) => boolean): CraftPlan['manual'] {
+    const ways = this.shop.ways.filter(w => !w.extra), parts = [...ways, ...ways.flatMap(w => (w.apart ?? []).flatMap(s => s.shop.ways))].flatMap(w => w.parts.map(p => p[0]))
+    return [...new Set(parts)].filter(n => n !== FRESH && !listed(n)).map(name => ({ name, price: this.shop.price(name) }))
+  }
+  private everything: Road | null = null
+  /** The map of everything: made once, by whoever looks for the cheapest strategy, and read by all. */
+  share(key: string) {
+    const known = this.everything?.share(key) ?? null
+    // from now on this one too reads the shared copy, and what was needed only to make it can go
+    if (known) this.recall(known)
+    return known
+  }
+  recall(known: Known) { this.everything = new Road(this.shop, this.ways.filter(ROUTES.best.allowed), false, known) }
+  get explored() { return !!this.everything }
+  /** Every action that leaves the item free to change again. */
+  private get full() { return this.everything ??= new Road(this.shop, this.ways.filter(ROUTES.best.allowed)) }
+  private keep(id: string, code: number, road: Road | null) {
+    if (!road) return null
+    this.roads.set(id, road)
+    return this.describe(id, code)
+  }
+  best(code: number) {
+    const work = this.full.simpler(code)
+    // two desecrated modifiers come only from the omen that corrupts
+    for (;;) { const r = work.next(); if (r.done) return this.keep('best', code, r.value) ?? (this.ways.some(ROUTES.corrupt.allowed) ? this.route('corrupt', code) : null) }
+  }
+  /**
+   * The ways that differ from the cheapest one, which takes `steps`: without one of its main tools, or built around another.
+   * `worked`: it starts from an item with something on it, and the cheapest one may well throw it away.
+   */
+  others(steps: string[], worked = false): { id: string; name: string }[] {
+    const used = this.ways.filter(w => steps.includes(w.id)), kinds = new Set(used.flatMap(w => w.kinds)), on = new Set(this.ways.flatMap(w => w.kinds))
+    return Object.entries(ROUTES).filter(([id, r]) => id === 'mine' ? worked && steps.includes(FRESH) : (r.g ?? this.shop.t.g) === this.shop.t.g && id !== 'best' && (id.startsWith('-') ? kinds.has(id.slice(1)) : !r.core || on.has(id))
+      // the best one already does without: it would come out again
+      && !used.every(r.allowed)).map(([id, r]) => ({ id, name: r.name }))
+  }
+  /** One of them. It stops at every step: hard goals take seconds, and by then the page may have moved on. */
+  route(id: string, code: number, stop: () => boolean = () => false): CraftRoute | null {
+    const { allowed, core, keep } = ROUTES[id], blank = keep && !(id === 'mine' && this.state(code).fractured !== null), fits = (w: Way) => allowed(w) && !(blank && w.id === 'Orb of Scouring'), mine = this.ways.filter(fits)
+    const work = this.everything && mine.every(ROUTES.best.allowed) ? this.full.simpler(code, fits, keep) : new Road(this.shop, mine, keep, undefined, this.everything?.most(this.everything.space.reach(code))).simpler(code)
+    let step = work.next()
+    while (!step.done) { if (stop()) return null; step = work.next() }
+    // one built around a tool that ends up not using it is another one
+    if (!step.value || (core && !step.value.at(code).uses.some(w => w.kinds.includes(id)))) return null
+    return this.keep(id, code, step.value)
+  }
+
+  private state(code: number): CraftState {
+    const k = this.shop.wants.length
+    if (code === GOAL || code === LOST) return { rarity: 2, good: code === GOAL ? this.shop.wants.map((_, i) => i) : [], bad: [], prefixes: 0, suffixes: 0, fractured: null, special: null, influenced: false, end: code === GOAL ? 'done' : 'lost' }
+    const x = this.shop.model.state(code), of = (n: number) => x.status.flatMap((v, i) => (v === n ? [i] : []))
+    const which = (n: number) => (!n ? null : n <= k ? n - 1 : n === k + 1 ? 'prefix' : 'suffix')
+    return { rarity: x.rarity, good: of(1), bad: of(2), prefixes: x.junk[0], suffixes: x.junk[1], fractured: which(x.fractured), special: which(x.mark), influenced: x.zone === 1 }
+  }
+
+  private describe(id: string, code: number): CraftRoute | null {
+    const road = this.roads.get(id)!, { s: start, sol } = road.at(code), sp = road.space, ways = road.ways, state = (s: number) => this.state(sp.codes[s])
+    if (!start) return null
+    const visits = sp.visits(sol, start), rows = new Map<number, [number, number][]>()
+    for (const [s, n] of visits) { const a = sp.action(sol, s); if (a) (rows.get(a.rule) ?? rows.set(a.rule, []).get(a.rule)!).push([s, n]) }
+    const closer = (s: number, t: number) => sol.cost[t] < sol.cost[s] - 1e-9 * Math.max(1, sol.cost[s])
+    const total = (r: number) => rows.get(r)!.reduce((n, x) => n + x[1], 0)
+    // in the order they come: next is the step that the ones still to place lead to the least; starting over goes last
+    const flow = new Map<number, Map<number, number>>(), first = sp.action(sol, start)!.rule, back = (r: number) => r !== first && !!ways[r].reset
+    for (const [s, n] of visits) {
+      const a = sp.action(sol, s)
+      if (a && !back(a.rule)) a.next.to.forEach((t, i) => { const r = t ? sp.action(sol, t)!.rule : -1; if (r >= 0 && r !== a.rule) { const m = flow.get(r) ?? flow.set(r, new Map()).get(r)!; m.set(a.rule, (m.get(a.rule) ?? 0) + n * a.next.p[i]) } })
+    }
+    const all = [first], wait = new Set([...rows.keys()].filter(r => r !== first && !back(r)))
+    const early = (r: number) => { let all = 0, late = 0; for (const [from, n] of flow.get(r) ?? []) { all += n; if (wait.has(from)) late += n } return all ? late / all : 0 }
+    while (wait.size) { const r = [...wait].sort((a, b) => early(a) - early(b))[0]; wait.delete(r); all.push(r) }
+    all.push(...[...rows.keys()].filter(back).sort((a, b) => total(b) - total(a)))
+    // the usual case first; for the first step, the item in hand
+    const steps = all.map((rule): CraftStep => {
+      const w = ways[rule], list = rows.get(rule)!.sort((a, b) => (rule === first ? Number(b[0] === start) - Number(a[0] === start) : 0) || b[1] - a[1]), uses = total(rule), [common] = list[0], next = sp.action(sol, common)!.next
+      const then = new Map<number, CraftStep['then'][number] & { top: number }>()
+      let chance = 0
+      next.to.forEach((t, j) => {
+        const p = next.p[j], step = t ? all.indexOf(sp.action(sol, t)!.rule) : -1, x = then.get(step)
+        if (closer(common, t)) chance += p
+        if (!x) then.set(step, { step, chance: p, state: state(t), similar: false, top: p })
+        else { x.chance += p; if (p > x.top) { x.top = p; x.state = state(t) } }
+      })
+      return { ...this.show(w), ...(w.apart ? { prepare: w.apart.map(x => ({ name: x.name, cost: x.cost ?? 0, ways: x.uses.map(([y, n]) => ({ name: y.label, uses: n })) })) } : {}), name: w.label, cost: sp.rules[rule].cost, uses, repair: back(rule), chance, when: list.slice(0, 3).map(([s, n]) => ({ state: state(s), share: n / uses })), others: Math.max(0, list.length - 3), then: [...then.values()].map(({ top, ...x }) => ({ ...x, similar: top < x.chance * 0.9 })).sort((a, b) => b.chance - a.chance) }
+    })
+    const buy = new Map<string, number>()
+    const add = (w: Way, times: number) => { for (const [n, q] of w.parts) buy.set(n, (buy.get(n) ?? 0) + q * times); for (const s of w.apart ?? []) for (const [x, n] of s.uses) add(x, n * times) }
+    for (const r of all) add(ways[r], total(r))
+    const actions = all.filter(r => ways[r].id !== FRESH).reduce((n, r) => n + total(r), 0)
+    return { id, name: ROUTES[id]?.name ?? '', cost: sol.cost[start], unlucky: Math.max(sol.cost[start], sp.unlucky(sol, start, all.reduce((n, r) => n + total(r), 0))), actions, steps, buy: this.shop.parts([...buy].sort((a, b) => b[1] - a[1])) }
+  }
+  show(w: Way): CraftWay { return { id: w.id, family: w.family, label: w.label, parts: this.shop.parts(w.parts), note: w.note, ...(w.apart ? { apart: w.apart.reduce((n, s) => n + (s.cost ?? 0), 0) } : {}) } }
+
+  /** Puts back a strategy worked out elsewhere, from the actions it takes. */
+  follow(id: string, steps: string[]) {
+    const ways = this.ways.filter(w => w.id === FRESH || steps.includes(w.id))
+    if (!this.roads.has(id) && ways.length > 1) this.roads.set(id, new Road(this.shop, ways, ROUTES[id]?.keep))
+  }
+
+  /** The next thing to do on a road, whatever the item has become. */
+  advise(id: string, item: CraftItem): CraftAdvice & { rule: Way } | null {
+    const code = readItem(this.shop, item)
+    if (!this.roads.has(id)) { id = 'best'; if (!this.roads.has(id)) this.best(code) }
+    let road = this.roads.get(id), here = road?.at(code)
+    // the actions of the plan may not be enough for an item changed by hand
+    if (!road || !here || !road.space.possible(here.sol, here.s)) { road = this.full; here = road.at(code) }
+    const { s, sol, cost } = here, a = s && road.space.possible(sol, s) ? road.space.action(sol, s) : null
+    if (!a) return null
+    let chance = 0
+    a.next.to.forEach((t, i) => { if (sol.cost[t] < cost - 1e-9 * Math.max(1, cost)) chance += a.next.p[i] })
+    return { way: this.show(road.ways[a.rule]), chance, left: cost, rule: road.ways[a.rule] }
+  }
+  done = (item: CraftItem) => this.shop.wants.length > 0 && this.shop.model.finish(readItem(this.shop, item)) === GOAL
+}
+
+const main = ['chaos', 'alter', 'essence', 'fossil', 'harvest', 'veiled', 'recomb', 'awakener', 'dominance', 'beast']
+/** Everything but the other ways to reroll. */
+const with1 = (kind: string, ...also: string[]) => (w: Way) => !w.kinds.some(k => (k === 'corrupt' || main.includes(k)) && k !== kind && !also.includes(k))
+/** `corrupt` ends the item for good: never without saying so. */
+const no = (...kinds: string[]) => (w: Way) => !w.kinds.some(k => k === 'corrupt' || kinds.includes(k))
+/** `core`: only worth telling when it uses what it is named after. `keep`: on one base from beginning to end, or rolling cheap new ones would take the place of what gives the name. */
+const ROUTES: Record<string, { name: string; g?: 'poe1' | 'poe2'; core?: boolean; keep?: boolean; allowed: (w: Way) => boolean }> = {
+  best: { name: 'La strategia più economica', allowed: no() },
+  mine: { keep: true, name: 'Continuando sul tuo item', allowed: no() },
+  essence: { g: 'poe1', core: true, name: 'Con le essenze', allowed: with1('essence') },
+  fossil: { g: 'poe1', core: true, keep: true, name: 'Con i fossili', allowed: with1('fossil') },
+  harvest: { g: 'poe1', core: true, keep: true, name: 'Con Harvest', allowed: with1('harvest') },
+  alter: { g: 'poe1', core: true, name: 'Con le Alteration', allowed: with1('alter') },
+  chaos: { g: 'poe1', core: true, name: 'Solo Chaos e Alchemy', allowed: with1('chaos') },
+  recomb: { g: 'poe1', core: true, name: 'Con il Recombinator', allowed: with1('recomb') },
+  beast: { g: 'poe1', core: true, name: 'Con le bestie', allowed: with1('beast', 'alter') },
+  veiled: { g: 'poe1', core: true, name: 'Con gli orb Veiled', allowed: with1('veiled') },
+  awakener: { g: 'poe1', core: true, name: "Con l'Awakener's Orb", allowed: with1('awakener') },
+  dominance: { g: 'poe1', core: true, name: "Con l'Orb of Dominance", allowed: with1('dominance') },
+  '-lock': { g: 'poe1', name: 'Senza bloccare un lato al banco', allowed: no('lock') },
+  '-fracture': { name: 'Senza Fracturing Orb', allowed: no('fracture') },
+  '-eldritch': { g: 'poe1', name: 'Senza orb Eldritch', allowed: no('eldritch') },
+  '-recomb': { g: 'poe1', name: 'Senza Recombinator', allowed: no('recomb') },
+  '-beast': { g: 'poe1', name: 'Senza bestie', allowed: no('beast') },
+  '-omen': { g: 'poe2', name: 'Senza omen', allowed: no('omen') },
+  '-essence': { g: 'poe2', name: 'Senza essenze', allowed: no('essence') },
+  '-alloy': { g: 'poe2', name: 'Senza Alloy', allowed: no('alloy') },
+  '-abyss': { g: 'poe2', name: "Senza ossa dell'Abyss", allowed: no('abyss') },
+  '-catalyst': { g: 'poe2', name: 'Senza catalizzatori', allowed: no('catalyst') },
+  '-homogen': { g: 'poe2', name: 'Senza omen Homogenising', allowed: no('homogen') },
+  '-better': { g: 'poe2', name: 'Senza orb Greater e Perfect', allowed: no('better') },
+  simple: { g: 'poe2', name: 'Solo orb, senza omen, essenze, ossa e Fracturing', allowed: no('omen', 'essence', 'fracture', 'abyss', 'alloy') },
+  abyss: { g: 'poe2', core: true, name: "Con orb e ossa dell'Abyss", allowed: no('essence', 'alloy', 'catalyst', 'homogen', 'fracture') },
+  alloy: { g: 'poe2', core: true, name: 'Con orb e Alloy', allowed: no('essence', 'abyss', 'catalyst', 'homogen', 'fracture') },
+  catalyst: { g: 'poe2', core: true, name: 'Con orb e catalizzatori', allowed: no('essence', 'abyss', 'alloy', 'homogen', 'fracture') },
+  homogen: { g: 'poe2', core: true, name: 'Con orb e omen Homogenising', allowed: no('essence', 'abyss', 'alloy', 'catalyst', 'fracture') },
+  corrupt: { g: 'poe2', core: true, name: 'Con Omen of Putrefaction: alla fine è corrotto', allowed: w => w.kinds.includes('corrupt') || [FRESH, 'Orb of Alchemy'].includes(w.id) },
+}
+
+// ---------------------------------------------------------------- what the page asks
+
+const recent = new Map<string, Planner & { key?: string }>()
+export async function planner(b: any, table: PriceTable, known: Known[] = []): Promise<Planner & { key?: string }> {
+  const t = await target(b), wants = checkWants(t, b.wants ?? []), basePrice = Math.min(1e6, Math.max(0, Number(b.basePrice) || 0)), price = priceList(t.g, table, b.prices)
+  const key = JSON.stringify([t.g, t.base.name, t.ilvl, t.influences, t.later, wants, basePrice, t.weights, b.prices ?? {}, table])
+  let p = recent.get(key)
+  if (!p) { p = new Planner(new Workshop(t, wants, price, basePrice)); p.key = key }
+  const map = p.explored ? undefined : known.find(k => k.key === key)
+  if (map) p.recall(map)
+  // the last few goals stay ready, for the simulator
+  recent.delete(key); recent.set(key, p)
+  if (recent.size > 4) recent.delete(recent.keys().next().value!)
+  return p
+}
+
+/** The cheapest strategy and the names of the others or, with `route`, one of the others. `known`: maps made by other workers; `tell` gets the one made here. */
+export async function craftPlan(b: any, table: PriceTable, stop: () => boolean = () => false, known: Known[] = [], tell?: (k: Known) => void): Promise<CraftPlan> {
+  if (!Array.isArray(b.wants) || !b.wants.length) throw new BadRequest('Scegli almeno un mod.')
+  const p = await planner(b, table, known), item = checkItem(p.shop.t, b.item), code = readItem(p.shop, item), done = p.done(item), one = b.route === undefined ? 'best' : String(b.route)
+  if (!Object.hasOwn(ROUTES, one)) throw new BadRequest('Strategia sconosciuta.')
+  const r = done ? null : one === 'best' ? p.best(code) : p.route(one, code, stop), base = p.shop.t.g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
+  if (r && one === 'best' && tell) { const map = p.share(p.key!); if (map) tell(map) }
+  return { routes: r ? [r] : [], more: r && one === 'best' ? p.others(r.steps.map(s => s.id), item.mods.length > 0) : [], divPrice: table['Divine Orb'] ?? null, manual: p.manual(n => n === base || table[n] !== undefined), done }
+}
+
+const MAX_STEPS = 50_000
+export async function craftPlay(b: any, table: PriceTable, rnd: () => number = Math.random): Promise<CraftPlay> {
+  const p = await planner(b, table), { shop } = p, planned = shop.wants.length > 0, route = String(b.route ?? 'best')
+  // the strategies shown by the page may have been worked out by another worker
+  if (planned && Array.isArray(b.steps)) p.follow(route, b.steps.map(String))
+  let item = checkItem(shop.t, b.item)
+  const log: CraftPlay['log'] = [], spent = new Map<string, number>()
+  let used = 0
+  const act = (w: Way) => {
+    const seen: Witness = { offered: [], spent: [] }, next = play(shop, w, item, rnd, seen)
+    if (!next) return false
+    const name = (m: CraftMod) => m.text.join(' / ')
+    log.push({ name: w.label, added: next.mods.filter(m => !item.mods.includes(m) && !item.mods.some(o => o.key === m.key && o.tier === m.tier)).map(name), removed: item.mods.filter(m => !next.mods.includes(m) && !next.mods.some(o => o.key === m.key && o.tier === m.tier)).map(name), ...(seen.offered.length ? { offered: seen.offered } : {}) })
+    if (log.length > 30) log.shift()
+    for (const [n, q] of [...w.parts, ...seen.spent]) spent.set(n, (spent.get(n) ?? 0) + q)
+    item = next; used++
+    return true
+  }
+  if (b.action === 'auto') {
+    const until = Date.now() + 5000
+    while (used < MAX_STEPS && planned && !p.done(item)) { const a = p.advise(route, item); if (!a || !act(a.rule) || (used % 64 === 0 && Date.now() > until)) break }
+  } else if (b.action) {
+    const w = shop.ways.find(x => x.id === b.action)
+    if (!w || !act(w)) throw new BadRequest('Questa orb non si può usare sull\'item com\'è adesso.')
+  }
+  const code = readItem(shop, item), seen = new Set<string>()
+  const done = p.done(item), a = planned && !done ? p.advise(route, item) : null
+  return {
+    item, done, advice: a && { way: a.way, chance: a.chance, left: a.left }, log, used, spent: shop.parts([...spent]),
+    ways: shop.ways.filter(w => shop.model.fits(w.needs, code) && !seen.has(w.id) && seen.add(w.id)).map(w => p.show(w)),
+  }
+}

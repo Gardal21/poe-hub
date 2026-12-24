@@ -2034,6 +2034,30 @@ function commands.catalog(q)
 	return { list = list, worn = worn and worn:BuildRaw() or nil }
 end
 
+-- what is worn, and other items given as text, with what matters to craft on them; uniques are left out
+function commands.gear(q)
+	local function describe(item, slot)
+		if not item or not item.base or item.rarity == "UNIQUE" or item.rarity == "RELIC" then return nil end
+		local mods, influences = {}, {}
+		for _, l in ipairs(item.explicitModLines or {}) do
+			if item:CheckModLineVariant(l) then
+				t_insert(mods, { text = (strip(itemLib.formatModLine(l) or l.line):gsub(" %(Not supported in PoB yet%)", "")), fractured = l.fractured or nil, crafted = l.crafted or nil, desecrated = l.desecrated or nil, side = l.prefix and "Prefix" or l.suffix and "Suffix" or nil })
+			end
+		end
+		for _, k in ipairs({ "shaper", "elder", "crusader", "basilisk", "eyrie", "adjudicator" }) do if item[k] then t_insert(influences, k) end end
+		return { slot = slot, item = describeItem(item), mods = mods, influences = influences, corrupted = item.corrupted and true or nil }
+	end
+	local worn, list = {}, {}
+	for _, slot in ipairs(build.itemsTab.orderedSlots) do
+		if slotShown(slot) and not slot.nodeId and not slot.slotName:find("Socket") then
+			local d = describe(build.itemsTab.items[slot.selItemId], slot.slotName)
+			if d then t_insert(worn, d) end
+		end
+	end
+	for i, raw in ipairs(q.list or {}) do list[i] = describe(newItem(raw)) or false end
+	return { worn = worn, list = list }
+end
+
 -- somebody else's build: what it is and everything it wears, ready to be tried on another one
 function commands.study(q)
 	local s = commands.load(q)
@@ -2066,7 +2090,7 @@ function commands.craftdata()
 		end
 	end
 	local sources = isPoe2 and { Item = data.itemMods.Item, Jewel = data.itemMods.Jewel, Desecrated = data.itemMods.Desecrated }
-		or { Item = data.itemMods.Explicit, Delve = data.itemMods.Delve, Jewel = data.itemMods.Jewel, JewelAbyss = data.itemMods.JewelAbyss }
+		or { Item = data.itemMods.Explicit, Delve = data.itemMods.Delve, Jewel = data.itemMods.Jewel, JewelAbyss = data.itemMods.JewelAbyss, Veiled = data.veiledMods }
 	for source, modList in pairs(sources) do
 		for id, m in pairs(modList) do
 			if m.type == "Prefix" or m.type == "Suffix" then

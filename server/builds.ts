@@ -3,13 +3,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, NodeResult, PobFile, SupportResult, TwoWay, Upgrade } from '../shared/types.ts'
+import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, GearItem, NodeResult, PobFile, SupportResult, TwoWay, Upgrade } from '../shared/types.ts'
 import { USER_AGENT } from './config.ts'
 import { searchable } from './tradeids.ts'
 import { db } from './db.ts'
 import { answered, remember } from './answers.ts'
 import { askBuild, type Loaded, type Turn } from './engine.ts'
-import { BadRequest, asGame } from './farming.ts'
+import { BadRequest, asGame } from './errors.ts'
 import { record } from './diary.ts'
 import { market } from './market.ts'
 import { targetItems } from './targets.ts'
@@ -148,7 +148,7 @@ export async function buildSummary(id: unknown): Promise<BuildSummary> {
   return s
 }
 
-const COMMANDS = ['measure', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare', 'trial', 'gems', 'fits', 'catalog']
+const COMMANDS = ['measure', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare', 'trial', 'gems', 'fits', 'catalog', 'gear']
 /** `quiet` asks ahead of need: it gives way to everything else. */
 export async function run(b: any, signal?: AbortSignal) {
   const row = getBuild(b.id)
@@ -211,6 +211,13 @@ export async function listUpgrades(buildId: unknown): Promise<Upgrade[]> {
   if (!rows.length) return []
   const { list } = await run({ id: row.id, cmd: 'compare', params: { items: rows.map(u => ({ raw: u.raw, slot: u.slot })) } })
   return rows.map((u, i) => ({ id: u.id, slot: u.slot, name: u.name, raw: u.raw, price: u.price, item: list[i].item, change: list[i].slots?.[0] ?? null }))
+}
+
+/** What can be the start of a craft: the gear worn and the items kept to be judged. */
+export async function listGear(buildId: unknown): Promise<GearItem[]> {
+  const row = getBuild(buildId), kept = db.prepare('SELECT slot, raw FROM upgrades WHERE build_id = ? ORDER BY id').all(row.id) as { slot: string; raw: string }[]
+  const { worn, list } = await run({ id: row.id, cmd: 'gear', params: { list: kept.map(u => u.raw) } }) as { worn: GearItem[]; list: (GearItem | false)[] }
+  return [...worn, ...list.flatMap((x, i) => (x ? [{ ...x, slot: kept[i].slot, kept: true }] : []))].map(x => ({ ...x, mods: Array.isArray(x.mods) ? x.mods : [], influences: Array.isArray(x.influences) ? x.influences : [] }))
 }
 
 export function saveUpgrade(b: any) {

@@ -11,7 +11,7 @@ Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca 
 - **Farming:** strategie, sessioni, divine all'ora reali.
 - **Build:** importa una build da Path of Building (file, codice o link pobb.in). Calcola l'equipaggiamento BiS partendo dalla build, a tre livelli di spesa, e il percorso per arrivarci un pezzo alla volta. Nella scheda **Prova** monti equipaggiamento e gemme e vedi subito le differenze, senza toccare la build. Poi albero, gemme, anoint e il diario dei cambi.
 - **Item:** incolla un item copiato con Ctrl+Alt+C per vedere tier, roll, link di ricerca e cosa cambia nella tua build. «Confronta due item» ne mette uno contro l'altro nello stesso slot: incollati, da valutare, indossati o del BiS.
-- **Crafting:** in PoE 1 il costo medio di ogni metodo per arrivare ai mod scelti, da confrontare con il prezzo di acquisto. In PoE 2 il confronto tra le orb da usare adesso.
+- **Crafting:** la tabella dei mod di ogni base con tier, pesi e chance, la strategia più economica passo per passo per arrivare ai mod che vuoi, e un banco di prova per craftare per finta. Puoi partire da una base bianca o da un item che hai già. Vale per PoE 1 e PoE 2.
 - **Lega:** cosa è aggiornato e cosa è cambiato dalla lega precedente.
 
 I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondono dal menu "Pannelli". La disposizione resta salvata nel browser.
@@ -30,16 +30,27 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 - Le build prese dai file di Path of Building restano collegate: l'hub le rilegge ma non le modifica mai.
 - Le risposte dei calcoli restano salvate in `data/hub.db` e valgono finché non cambia la build o il motore: la seconda volta una pagina si apre subito.
 - I prezzi di unici e rari vanno scritti a mano: GGG non pubblica un'API per leggerli.
-- **Le percentuali di PoE 2 sono stime.** I pesi dei mod non sono pubblici, quindi ogni tier conta uguale.
-- In PoE 1 si assume che un raro abbia 4, 5 o 6 mod in rapporto 8:3:1 e che metà delle Alteration dia due mod. La seconda non ha una fonte.
-- Il crafting copre armi, armature e accessori, non jewel e flask. Non considera blocchi dei mod al banco, Recombinator o Eldritch currency.
+- **Tabella dei mod:** apri un mod per vedere i tier con livello, peso e chance, e premi + per volerlo. Le schede separano quello che esce dalle orb da essenze, fossili, banco, Veiled, mod elevati, Alloy, Abyss e Genesis Tree. In PoE 1 scegli una o due influenze, già sulla base o da aggiungere mentre crafti. In PoE 2 puoi vedere come cambiano le chance con le orb Greater e Perfect.
+- **Strategia migliore:** l'hub calcola tutti gli stati in cui l'item può trovarsi e per ognuno l'azione che costa meno fino alla fine. Per ogni passo leggi quando usarlo, cosa può uscire e dove andare dopo. A parità di costo, entro il 3%, sceglie la strategia più corta. Quella migliore arriva in 1-2 secondi, le alternative compaiono man mano subito dopo; con 6 mod servono circa 6 secondi e poi altri 10. Le alternative che costano più di 50 volte la migliore non vengono mostrate.
+- **Partire da un item che hai:** premi «Ho già un item» e sceglilo tra quelli addosso o da valutare, incollalo con Ctrl+Alt+C oppure scrivilo mod per mod. «Tieni» mette un suo mod tra quelli che vuoi. Se conviene ripartire da una base nuova la pagina lo dice, e mostra anche quanto costa continuare sul tuo. Negli item presi dalla build tier e mod sono ricavati dai valori: se uno è sbagliato, correggilo lì.
+- **Prezzi a mano:** bestie, alcuni omen e il Recombinator non si scambiano sul currency exchange. Sotto la strategia puoi scrivere quanto ti costano: senza prezzo non vengono usati. Il Recombinator parte da 0, perché consuma solo polvere e oro. I prezzi restano nel browser.
+- **Banco di prova:** usa le orb su un item finto e tiene il conto della spesa. "Adesso conviene" dice la mossa giusta per quell'item, qualunque cosa sia uscita.
+- **I pesi di PoE 2 sono stime.** GGG non li pubblica: l'hub usa quelle di [poe2db](https://poe2db.tw/us/), scaricate una volta per versione. Dove manca anche la stima c'è un peso tipico, segnato con "?". Se il sito non risponde, ogni tier conta uguale e la pagina lo dice. I pesi di PoE 1 vengono dai dati di gioco.
+- In PoE 1 si assume che un raro abbia 4, 5 o 6 mod in rapporto 8:3:1 e che metà delle Alteration dia due mod. La seconda non ha una fonte. Ogni orb Eldritch conta anche un Lesser Ember o Ichor.
+- **Altre stime del crafting:**
+  - Mod dell'Abyss (PoE 2): i pesi non sono pubblici, contano tutti uguali.
+  - Omen of Catalysing Exaltation (PoE 2): ×5 ai mod del tipo giusto, con 20 catalizzatori per arrivare al 20% di qualità. È una stima dei giocatori.
+  - Recombinator (PoE 1): modalità Unpredictable, con le chance misurate dai giocatori nella 3.30.
+  - Eldritch Chaos (PoE 1): si assume che il lato rifatto segua lo stesso rapporto 8:3:1 dei rari.
+- Omen of Putrefaction corrompe l'item: è sempre una strategia a parte, mai quella consigliata, a meno che tu voglia due mod dell'Abyss insieme.
+- Il crafting copre armi, armature e accessori, non jewel e flask. Restano fuori il Recombinator di PoE 2, di cui manca una formula affidabile, e la modalità Predictable di quello di PoE 1.
 
 ## A ogni nuova lega
 
 1. Apri l'hub qualche ora dopo il lancio: se la lega compare nei dati GGG, premi "Rendila la lega attuale" nella sezione Lega.
 2. Aggiorna il lettore di item: `npm run vendor`, `npm test`, `npm run build`.
 3. Aspetta che Path of Building pubblichi la versione della lega, poi in Lega premi "Cerca aggiornamenti" e lancia `npm test`. In Build crea una copia sull'albero nuovo.
-4. Ricontrolla le regole di crafting scritte a mano in `server/craft.ts`: costi Harvest (`HARVEST`), livelli minimi delle orb di PoE 2 (`POE2_ORBS`), distribuzione dei mod (`SPLIT`).
+4. Ricontrolla le regole di crafting scritte a mano in `server/craftways.ts`: costi Harvest (`HARVEST`), numero di mod dei rari (`RARE`) e dei magici (`MAGIC`), livelli minimi delle orb di PoE 2, omen e ossa (`poe2()`, `bones()`), blocchi al banco ed Eldritch (`poe1()`), influenze, Veiled, bestie e Recombinator. Se poe2db cambia pagine, i nomi sono in `weightPage` (`server/craftdata.ts`).
 5. Rivedi `chase.json`: è la lista degli unici troppo cari per i livelli "Economico" e "Buono".
 6. In Build togli le build di confronto della lega passata e aggiungine di nuove, poi ricalcola il BiS.
 7. Nella sezione Lega guarda gli item spariti e nuovi, poi conferma o archivia le strategie.
@@ -54,7 +65,8 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 ## Dati e licenze
 
 - Prezzi: [currency exchange API](https://www.pathofexile.com/developer/docs/reference) ufficiale GGG.
-- Nomi e immagini degli item: [RePoE](https://repoe-fork.github.io). Dati e immagini appartengono a Grinding Gear Games. Le immagini si scaricano quando servono e restano in `data/art`.
+- Nomi e immagini degli item, fossili e costi del banco: [RePoE](https://repoe-fork.github.io). Dati e immagini appartengono a Grinding Gear Games. Le immagini si scaricano quando servono e restano in `data/art`.
+- Pesi stimati dei mod e Alloy di PoE 2: [poe2db](https://poe2db.tw/us/), contenuti con licenza [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). L'hub scarica una pagina per tipo di base, una volta per versione, e la tiene in `data/`. Non è nel repository.
 - Lettore di item: [Awakened PoE Trade](https://github.com/SnosMe/awakened-poe-trade) e [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), licenza MIT. In `vendor/` ci sono copie non modificate: non vanno cambiate a mano.
 - Calcoli, mod e pesi: [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) e la versione [PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2), licenza MIT. In `engine/` ci sono copie non modificate; `engine-src/` contiene il programma che le fa girare senza finestra. Su Linux `engine/luajit` è [LuaJIT](https://luajit.org), licenza MIT, compilato dai sorgenti ufficiali.
 - Le tue strategie, sessioni, build e upgrade sono in `data/hub.db`: è il file da salvare in un backup.
