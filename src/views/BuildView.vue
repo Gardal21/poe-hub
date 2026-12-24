@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import type { AppState, BuildSummary, Game, GameState, PobFile } from '../../shared/types.ts'
 import DiaryTab from '../build/DiaryTab.vue'
 import GearTab from '../build/GearTab.vue'
@@ -8,6 +8,9 @@ import Hero from '../build/Hero.vue'
 import NumbersTab from '../build/NumbersTab.vue'
 import PathTab from '../build/PathTab.vue'
 import TreeTab from '../build/TreeTab.vue'
+import TrialBar from '../build/TrialBar.vue'
+import TrialTab from '../build/TrialTab.vue'
+import Wait from '../ui/Wait.vue'
 import { createBuild, provideBuild } from '../build/store.ts'
 import { api, when } from '../lib.ts'
 
@@ -15,13 +18,19 @@ const props = defineProps<{ game: Game; state: GameState; app: AppState; sub: st
 const b = createBuild(props.game, () => props.state)
 provideBuild(b)
 const { builds, entry, summary, busy, error, said } = b
-const TABS = [{ id: 'equip', t: 'Equipaggiamento', c: GearTab }, { id: 'upgrade', t: 'Upgrade', c: PathTab }, { id: 'albero', t: 'Albero', c: TreeTab }, { id: 'gemme', t: 'Gemme', c: GemsTab }, { id: 'diario', t: 'Diario', c: DiaryTab }, { id: 'numeri', t: 'Numeri', c: NumbersTab }]
+const TABS = [{ id: 'equip', t: 'Equipaggiamento', c: GearTab }, { id: 'prova', t: 'Prova', c: TrialTab }, { id: 'upgrade', t: 'Upgrade', c: PathTab }, { id: 'albero', t: 'Albero', c: TreeTab }, { id: 'gemme', t: 'Gemme', c: GemsTab }, { id: 'diario', t: 'Diario', c: DiaryTab }, { id: 'numeri', t: 'Numeri', c: NumbersTab }]
 const tab = computed(() => TABS.find(t => t.id === props.sub) ?? TABS[0])
 const files = ref<PobFile[]>([])
 const form = ref<'' | 'new' | 'update'>('')
 const code = ref(''), name = ref('')
+const live = ref(true)
+let first = true
+/** The page stays alive while another one is open: coming back only checks whether the build has changed. */
+onActivated(() => { live.value = true; if (!first) void b.reload().catch(() => {}); first = false })
+onDeactivated(() => { live.value = false })
 onMounted(() => b.run(async () => { files.value = await api<PobFile[]>(`/pob-files?game=${props.game}`); await b.reload() }))
-watch(tab, () => { said.value = '' })
+watch(tab, () => { said.value = ''; void nextTick(() => nav.value?.querySelector('[aria-current]')?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })) })
+const nav = ref<HTMLElement>()
 const add = (body: object) => b.run(async () => { said.value = ''; await api('/builds', { game: props.game, ...body }); form.value = ''; code.value = name.value = ''; await b.reload() })
 const update = () => b.run(async () => { await api('/builds/edit', { id: entry.value!.id, code: code.value }); form.value = ''; code.value = ''; await b.reload(); said.value = 'Build aggiornata. Nel diario trovi cosa è cambiato.' })
 const pick = (id: number) => b.run(async () => { said.value = ''; await api('/builds/edit', { id, active: true }); await b.reload() })
@@ -64,10 +73,10 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
     </section>
 
     <template v-if="entry">
-      <p v-if="busy && !summary" class="muted" role="status">Path of Building sta calcolando la build…</p>
+      <div v-if="busy && !summary" class="card"><Wait card>Path of Building sta calcolando la build…</Wait></div>
       <Hero v-if="summary" />
       <div v-if="summary" class="row spread bar">
-        <nav class="segmented" aria-label="Parti della build"><a v-for="t in TABS" :key="t.id" :href="`#${game}/build/${t.id}`" :aria-current="tab.id === t.id ? 'page' : undefined">{{ t.t }}</a></nav>
+        <nav ref="nav" class="segmented" aria-label="Parti della build"><a v-for="t in TABS" :key="t.id" :href="`#${game}/build/${t.id}`" :aria-current="tab.id === t.id ? 'page' : undefined">{{ t.t }}</a></nav>
         <div class="row">
           <label class="inline small weight" title="Quanto conta il danno rispetto alla sopravvivenza in ogni suggerimento"><span class="muted">Sopravvivenza</span><input type="range" min="0" max="1" step="0.1" :value="entry.weight" :aria-label="`Obiettivo: ${goalText}`" @change="setWeight(Number(val($event)))" /><span class="muted">Danno</span></label>
           <details class="menu"><summary class="button">Build</summary><div class="pop">
@@ -80,14 +89,17 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
         </div>
       </div>
       <p v-if="old && summary" class="notice row spread"><span>L'albero è della {{ version(summary.tree) }}, quello attuale è della {{ version(summary.latestTree) }}.</span><button :disabled="busy" @click="convert">Crea una copia aggiornata</button></p>
-      <component :is="tab.c" v-if="summary" :key="`${entry.id}/${tab.id}`" />
-      <p v-if="summary" class="muted small">Numeri di Path of Building Community {{ state.engine?.version }}, con le condizioni impostate nella build. Dove Path of Building non calcola una riga, l'hub lo scrive.</p>
+      <KeepAlive :max="8"><component :is="tab.c" v-if="summary" :key="`${entry.id}/${tab.id}`" /></KeepAlive>
+      <TrialBar v-if="live && summary" :here="tab.id === 'prova'" />
+      <p v-if="summary" class="muted small" :class="{ room: b.trial.size.value }">Numeri di Path of Building Community {{ state.engine?.version }}, con le condizioni impostate nella build. Dove Path of Building non calcola una riga, l'hub lo scrive.</p>
     </template>
   </div>
 </template>
 
 <style scoped>
 .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem; } .files button { display: grid; text-align: left; white-space: normal; } .name-in { max-width: 24rem; }
-nav a { color: var(--muted); text-decoration: none; padding: .32rem .85rem; border-radius: 6px; white-space: nowrap; } nav a:hover { color: var(--text); } nav a[aria-current] { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
-.weight input { width: 7rem; }
+nav a { color: var(--muted); text-decoration: none; padding: .32rem .85rem; border-radius: 6px; white-space: nowrap; } nav a:hover { color: var(--text); } nav a[aria-current] { color: var(--text); }
+.weight input { width: 7rem; } .room { padding-bottom: 4.5rem; }
+/* more parts than fit on a phone: the edge fades to say there is something further */
+@media (max-width: 760px) { nav.segmented { mask-image: linear-gradient(90deg, #000 88%, transparent); padding-right: 2.2rem; } .bar > .row { width: 100%; justify-content: space-between; } }
 </style>

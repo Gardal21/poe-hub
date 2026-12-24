@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import type { AppState, Game } from '../shared/types.ts'
-import { api, when } from './lib.ts'
+import { api, waiting, when } from './lib.ts'
 import Icon from './ui/Icon.vue'
+import { craftTimes } from './ui/request.ts'
 import BuildView from './views/BuildView.vue'
 import CraftView from './views/CraftView.vue'
 import FarmingView from './views/FarmingView.vue'
@@ -33,6 +34,11 @@ const go = (g: Game, t: string) => { location.hash = `${g}/${t}` }
 const onHash = () => { const was = here.value; here.value = read(); if (was.tab !== here.value.tab) scrollTo(0, 0) }
 watchEffect(() => { document.documentElement.dataset.game = here.value.game; document.title = `${here.value.tab.label}, PoE Hub` })
 
+/** Shown only when an answer takes longer than a blink. */
+const slow = ref(false)
+let blink = 0
+watch(() => waiting.value > 0, on => { clearTimeout(blink); if (on) blink = window.setTimeout(() => { slow.value = true }, 180); else slow.value = false })
+
 const cur = computed(() => state.value?.games[here.value.game])
 const league = computed(() => cur.value?.config.leagues.find(l => l.id === cur.value!.config.current))
 const pending = computed(() => (state.value ? state.value.games.poe1.hoursMissing + state.value.games.poe2.hoursMissing : 0))
@@ -49,6 +55,7 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); clearTimeout(time
 
 <template>
   <div class="shell">
+    <div class="busy" :class="{ on: slow }" aria-hidden="true" />
     <nav class="rail" aria-label="Sezioni">
       <a v-for="t in TABS" :key="t.id" :href="`#${here.game}/${t.id}`" :aria-current="here.tab.id === t.id ? 'page' : undefined"><Icon :name="t.id" /><span>{{ t.label }}</span></a>
     </nav>
@@ -62,7 +69,7 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); clearTimeout(time
       <main>
         <p v-if="error" class="notice" role="alert">{{ error }}</p>
         <p v-if="cur?.unknownLeagues.length" class="notice">Nei dati GGG c'è una lega nuova: {{ cur.unknownLeagues[0].id }}. <a :href="`#${here.game}/lega`">Aggiungila all'hub</a></p>
-        <component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" />
+        <KeepAlive :max="10"><component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}${here.tab.id === 'crafting' ? craftTimes : ''}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" /></KeepAlive>
       </main>
       <footer class="muted small">
         <p>This product isn't affiliated with or endorsed by Grinding Gear Games in any way. Item art © Grinding Gear Games.</p>
@@ -74,6 +81,8 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); clearTimeout(time
 
 <style scoped>
 .shell { display: grid; grid-template-columns: 84px minmax(0, 1fr); min-height: 100vh; background: radial-gradient(70rem 26rem at 60% -8rem, var(--glow), transparent) no-repeat; }
+.busy { position: fixed; z-index: 60; inset: 0 0 auto; height: 2px; opacity: 0; transition: opacity .2s; overflow: hidden; pointer-events: none; } .busy.on { opacity: 1; } .busy::after { content: ''; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: run 1.1s ease-in-out infinite; animation-play-state: paused; } .busy.on::after { animation-play-state: running; }
+@keyframes run { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 .rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 4px; padding: 12px 8px; border-right: 1px solid var(--line); background: var(--sunk); }
 .rail a { position: relative; display: grid; justify-items: center; gap: .15rem; padding: .6rem 0 .5rem; font-size: .76rem; color: var(--muted); text-decoration: none; border-radius: 9px; }
 .rail a:hover { color: var(--text); background: var(--surface); } .rail a[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -82,7 +91,7 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); clearTimeout(time
 main { flex: 1; width: 100%; max-width: 1680px; padding: .3rem 1.5rem 2rem; display: grid; gap: 1rem; align-content: start; } main > * { min-width: 0; }
 footer { padding: 1rem 1.5rem 1.6rem; display: flex; flex-wrap: wrap; gap: .3rem 2rem; justify-content: space-between; border-top: 1px solid var(--line); }
 @media (max-width: 760px) {
-  .shell { grid-template-columns: minmax(0, 1fr); } .top, main, footer { padding-inline: .9rem; } main { padding-bottom: 1.5rem; } footer { padding-bottom: 5.5rem; }
-  .rail { position: fixed; z-index: 40; inset: auto 0 0; height: auto; flex-direction: row; justify-content: space-between; gap: 0; padding: 4px 6px; border: 0; border-top: 1px solid var(--line); } .rail a { flex: 1; font-size: .68rem; padding: .4rem 0; }
+  .shell { grid-template-columns: minmax(0, 1fr); } .top, main, footer { padding-inline: .9rem; } .top { gap: .4rem .7rem; } .games { flex: none; } .where { flex: 1 1 0; min-width: 0; font-size: .85rem; line-height: 1.25; } .where b, .where span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .top > [role='status'] { order: 5; flex-basis: 100%; } main { padding-bottom: 1.5rem; } footer { padding-bottom: 5.5rem; }
+  .rail { position: fixed; z-index: 40; inset: auto 0 0; height: auto; padding-bottom: max(4px, env(safe-area-inset-bottom)); flex-direction: row; justify-content: space-between; gap: 0; padding-inline: 6px; padding-top: 4px; border: 0; border-top: 1px solid var(--line); } .rail a { flex: 1; font-size: .68rem; padding: .4rem 0; }
 }
 </style>

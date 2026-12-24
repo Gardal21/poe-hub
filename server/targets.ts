@@ -6,9 +6,11 @@ import type { BuildPath, Target, TargetState, Tier } from '../shared/types.ts'
 import { type Row, getBuild, loaded, prefsOf } from './builds.ts'
 import { ROOT } from './config.ts'
 import { db } from './db.ts'
+import { answered, remember } from './answers.ts'
 import { askBuild, solve } from './engine.ts'
 import { BadRequest } from './farming.ts'
 import { market } from './market.ts'
+import { metaFor, refsKey } from './refs.ts'
 
 /** How much can be spent: tier of the modifiers, how many useful ones on an item, dearest rune in divine orbs. */
 export const TIERS: Record<Tier, { tier: number; mods: number; rune: number; chase: boolean }> = {
@@ -21,12 +23,14 @@ const asTier = (t: unknown) => { if (typeof t !== 'string' || !(t in TIERS)) thr
 /** Uniques that usually cost a fortune: a list kept by hand, to look at again every league. */
 const chase = (g: 'poe1' | 'poe2'): string[] => JSON.parse(fs.readFileSync(path.join(ROOT, 'chase.json'), 'utf8'))[g]
 
-/** What the target depends on: tree, gems, options and choices, but not the gear worn. */
+/** Grows when the search changes so much that the sets found before are worth looking for again. */
+const SEARCH = 2
+/** What the target depends on: tree, gems, options, choices and the builds to learn from, but not the gear worn. */
 export function core(row: Row, xml: string) {
   const parts = ['Build', 'Tree', 'Skills', 'Config'].map(tag => xml.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '')
   // the first section also holds the results, which change with the gear
   parts[0] = parts[0].match(/\b(?:level|className|ascendClassName|mainSocketGroup)="[^"]*"/g)?.sort().join() ?? ''
-  return createHash('sha1').update(JSON.stringify([parts, row.main_group, row.weight, row.prefs])).digest('hex')
+  return createHash('sha1').update(JSON.stringify([SEARCH, parts, row.main_group, row.weight, row.prefs, refsKey(row.id)])).digest('hex')
 }
 
 interface Job { progress: Record<string, number>; text: string; error: string | null; stop: AbortController }
@@ -43,7 +47,7 @@ export function targetState(id: unknown): TargetState {
 }
 
 /** Starts the search for every spending level; a few at a time, each in its own process. */
-export function findTarget(b: any) {
+export async function findTarget(b: any) {
   const row = getBuild(b.id), old = jobs.get(row.id)
   if (b.stop) { old?.stop.abort(); jobs.delete(row.id); return { ok: true } }
   if (old && !old.error && Object.values(old.progress).some(p => p < 1)) return { ok: true }
@@ -51,11 +55,11 @@ export function findTarget(b: any) {
   const names = (b.tiers ? [b.tiers].flat().map(asTier) : Object.keys(TIERS)) as Tier[]
   const job: Job = { progress: Object.fromEntries(names.map(n => [n, 0])), text: '', error: null, stop: new AbortController() }
   jobs.set(row.id, job)
-  const rows = market(row.game).rows
+  const rows = market(row.game).rows, meta = await metaFor(row)
   const one = async (name: Tier) => {
     const t = TIERS[name]
     const result = await solve(row.game, l, {
-      cmd: 'bis', weight: row.weight, tier: t.tier, mods: t.mods, ilvl: 82, locks: prefs.locks,
+      cmd: 'bis', meta, weight: row.weight, tier: t.tier, mods: t.mods, ilvl: 82, locks: prefs.locks,
       skip: [...prefs.skip, ...(t.chase ? [] : chase(row.game))],
       runes: rows.length ? rows.filter(r => r.priceDiv <= t.rune).map(r => r.name) : undefined,
     } as { cmd: string }, (done, text) => { job.progress[name] = Math.min(done, 0.99); job.text = text }, job.stop.signal)
@@ -82,11 +86,9 @@ export function targetItems(id: number, tier: unknown) {
   return wanted(JSON.parse(s.result))
 }
 
-let last: { key: string; path: BuildPath } | null = null
 /** What to change first, from the gear worn today to the target. */
-export async function targetPath(id: unknown, tier: unknown): Promise<BuildPath> {
+export async function targetPath(id: unknown, tier: unknown, signal?: AbortSignal): Promise<BuildPath> {
   const row = getBuild(id), l = loaded(row), items = targetItems(row.id, tier)
-  const key = createHash('sha1').update(l.key + row.weight + JSON.stringify(items)).digest('hex')
-  if (last?.key !== key) last = { key, path: await askBuild(row.game, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }) }
-  return last.path
+  const key = [l.key, 'path', String(row.weight), JSON.stringify(items)]
+  return (answered(row.game, key) as BuildPath | null) ?? remember(row.game, key, await askBuild(row.game, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }, { signal }))
 }

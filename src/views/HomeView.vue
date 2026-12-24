@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onActivated, ref } from 'vue'
 import type { AppState, DiaryEntry, Game, GameState, Market, Strategy } from '../../shared/types.ts'
 import Hero from '../build/Hero.vue'
 import { createBuild, provideBuild } from '../build/store.ts'
@@ -13,7 +13,8 @@ const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
 const b = createBuild(props.game, () => props.state)
 provideBuild(b)
 const market = ref<Market | null>(null), strategies = ref<Strategy[]>([]), diary = ref<DiaryEntry[]>([])
-onMounted(() => {
+/** Runs when the page opens and every time it is shown again. */
+onActivated(() => {
   void b.run(async () => { await b.reload(); if (b.entry.value) diary.value = await api<DiaryEntry[]>(`/diary?id=${b.entry.value.id}`) })
   api<Market>(`/market?game=${props.game}`).then(m => { market.value = m }, () => {})
   api<Strategy[]>(`/strategies?game=${props.game}`).then(s => { strategies.value = s }, () => {})

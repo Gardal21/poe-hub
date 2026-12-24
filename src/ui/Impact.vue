@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import type { Change } from '../../shared/types.ts'
 import { change, tone } from '../lib.ts'
 import { effects, verdict } from '../why.ts'
+import Roll from './Roll.vue'
 
 /** What a change does to the whole build: the two headline numbers, one sentence, then what improves and what gets worse. */
 const props = defineProps<{ c: Change; quiet?: boolean; limit?: number }>()
@@ -18,7 +19,7 @@ const bar = (n: number) => Math.min(100, Math.abs(n) * 2)
   <div class="impact">
     <div class="heads">
       <div v-for="[t, v] in ([['Danno', c.dps], ['Sopravvivenza', c.ehp]] as [string, number][])" :key="t">
-        <span class="muted small">{{ t }}</span><b :class="tone(v)">{{ change(v) }}</b>
+        <span class="muted small">{{ t }}</span><b :class="tone(v)"><Roll :value="v" :show="change" /></b>
         <span class="track" aria-hidden="true"><i :class="v < 0 ? 'neg' : 'pos'" :style="{ width: `${bar(v) / 2}%` }" /></span>
       </div>
     </div>
@@ -40,7 +41,7 @@ const bar = (n: number) => Math.min(100, Math.abs(n) * 2)
 .heads > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: .1rem .5rem; }
 .heads b { font: 600 1.15rem/1.2 var(--display); font-variant-numeric: tabular-nums; }
 .track { grid-column: 1 / -1; position: relative; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--line) calc(50% - 1px), var(--line-strong) calc(50% - 1px) calc(50% + 1px), var(--line) calc(50% + 1px)); }
-.track i { position: absolute; top: 0; height: 100%; } .pos { left: 50%; background: var(--up); border-radius: 0 3px 3px 0; } .neg { right: 50%; background: var(--down); border-radius: 3px 0 0 3px; }
+.track i { transition: width .35s cubic-bezier(.2, .8, .3, 1); position: absolute; top: 0; height: 100%; } .pos { left: 50%; background: var(--up); border-radius: 0 3px 3px 0; } .neg { right: 50%; background: var(--down); border-radius: 3px 0 0 3px; }
 .why { max-width: 68ch; }
 .sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem 1.4rem; }
 li { display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; gap: .3rem; padding: .22rem 0; font-size: .88rem; border-top: 1px solid var(--line); }

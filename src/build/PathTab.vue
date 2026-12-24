@@ -8,6 +8,9 @@ import Board from '../ui/Board.vue'
 import Impact from '../ui/Impact.vue'
 import ItemCard from '../ui/ItemCard.vue'
 import { afterStep, isGoal, itemName, mend, slotName, verdict } from '../why.ts'
+import { isUnique } from '../../shared/slots.ts'
+import TradeLink from '../ui/TradeLink.vue'
+import Wait from '../ui/Wait.vue'
 import TierBar from './TierBar.vue'
 import { useAsk, useBuild } from './store.ts'
 
@@ -18,6 +21,8 @@ const steps = computed(() => b.path.value?.steps ?? [])
 const points = (k: 'DPS' | 'TotalEHP') => [{ x: 0, y: b.path.value!.start[k] }, ...steps.value.map((s, i) => ({ x: i + 1, y: s.after[k] }))]
 const at = (x: number) => (x === 0 ? 'Oggi' : `Passo ${x}: ${slotName(steps.value[x - 1].slot, steps.value[x - 1].item)}`)
 const xt = computed(() => [{ x: 0, t: 'Oggi' }, ...steps.value.map((_, i) => ({ x: i + 1, t: String(i + 1) }))])
+const wish = (slot: string) => b.goal.value?.items.find(i => i.slot === slot)?.valuable ?? null
+const everything = () => { b.trial.clear(); for (const s of steps.value) b.trial.setItem(s.slot, s.raw, s.item); location.hash = `${b.game}/build/prova` }
 const put = (i: number) => { const s = steps.value[i]; return b.apply({ items: [{ slot: s.slot, raw: s.raw }] }, `${itemName(s.item)} è nella build.`) }
 
 const seen = useAsk(() => [b.revision.value, b.said.value], () => (b.entry.value ? api<Upgrade[]>(`/upgrades?build=${b.entry.value.id}`) : Promise.resolve(null)))
@@ -34,7 +39,7 @@ const openSeen = ref(0)
       <div class="stack">
         <TierBar />
         <p v-if="!b.goal.value" class="empty">Calcola il BiS: qui troverai i pezzi da cambiare in ordine, dal più utile, con il motivo di ognuno.</p>
-        <p v-else-if="!b.path.value" class="muted" role="status">Metto in ordine i pezzi…</p>
+        <Wait v-else-if="!b.path.value" art :rows="7">Metto in ordine i pezzi…</Wait>
         <p v-else-if="!steps.length" class="empty">Hai già tutto quello che serve a questo livello di spesa. Prova quello successivo.</p>
         <ol v-else class="list steps">
           <li v-for="(s, i) in steps" :key="s.slot" :class="{ open: open === i }">
@@ -52,11 +57,12 @@ const openSeen = ref(0)
                 <ItemCard :game="b.game" :item="s.item" :values="s.gives" label="Metti" small />
                 <ItemCard v-if="s.old && !s.onlyRunes" :game="b.game" :item="s.old" :values="s.loses" label="Al posto di" small />
               </div>
-              <div class="row"><button @click="look(s.slot)">Cerca, crafta o vedi alternative</button><button v-if="!b.entry.value?.fromPob" :disabled="b.busy.value" @click="put(i)">Fatto, mettilo nella build</button></div>
+              <div class="row"><TradeLink v-if="!s.onlyRunes" primary :game="b.game" :league="b.state().config.current" :unique="isUnique(s.item) ? s.item : undefined" :wish="wish(s.slot)" /><button @click="b.trial.setItem(s.slot, s.raw, s.item)">Provalo</button><button class="quiet" @click="look(s.slot)">Crafta o vedi alternative</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(i)">Fatto, mettilo nella build</button></div>
               <p v-if="b.entry.value?.fromPob" class="muted small">Quando l'hai preso, aggiornalo in Path of Building e salva: il diario lo registra da solo.</p>
             </div>
           </li>
         </ol>
+        <div v-if="steps.length > 1" class="row"><button @click="everything">Provali tutti insieme</button></div>
         <p v-if="b.path.value?.rest.length" class="muted small">Non conviene cambiare, a questo livello: {{ b.path.value.rest.map(s => slotName(s).toLowerCase()).join(', ') }}.</p>
       </div>
     </template>

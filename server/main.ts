@@ -7,12 +7,13 @@ import { artFile } from './art.ts'
 import { addBuild, buildSummary, convert, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listUpgrades, pobFiles, run, saveUpgrade } from './builds.ts'
 import { craftBases, craftPlan, craftPool } from './craft.ts'
 import { db } from './db.ts'
-import { change, diaryXml, editDiary, listDiary, restore } from './diary.ts'
+import { change, changedCode, diaryXml, editDiary, listDiary, restore } from './diary.ts'
 import { engineInfo, update, updateEngine } from './engine.ts'
 import { forgetHoursSince, missing, runSync, sync } from './exchange.ts'
 import { BadRequest, asGame, listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
 import { gameData, refreshGameData } from './gamedata.ts'
 import { history, lastHour, leagueDiff, market } from './market.ts'
+import { addRefs, deleteRef, refsState } from './refs.ts'
 import { findTarget, targetPath, targetState } from './targets.ts'
 import { treeOf } from './tree.ts'
 
@@ -53,7 +54,7 @@ function addLeague(b: any) {
   return { ok: true }
 }
 
-type Handler = (q: URLSearchParams, body: any) => unknown
+type Handler = (q: URLSearchParams, body: any, signal: AbortSignal) => unknown
 const routes: Record<string, Handler> = {
   'GET /api/state': state,
   'GET /api/market': q => market(asGame(q.get('game'))),
@@ -72,12 +73,16 @@ const routes: Record<string, Handler> = {
   'POST /api/builds/delete': (_, b) => deleteBuild(b.id),
   'POST /api/builds/convert': (_, b) => convert(b.id),
   'GET /api/build': q => buildSummary(q.get('id')),
-  'POST /api/build/run': (_, b) => run(b),
+  'POST /api/build/run': (_, b, signal) => run(b, signal),
+  'POST /api/build/code': (_, b) => changedCode(b),
+  'GET /api/refs': q => refsState(q.get('id')),
+  'POST /api/refs': (_, b) => addRefs(b),
+  'POST /api/refs/delete': (_, b) => deleteRef(b),
   'GET /api/build/tree': q => treeOf(q.get('id')),
   'POST /api/build/change': (_, b) => change(b),
   'GET /api/target': q => targetState(q.get('id')),
   'POST /api/target': (_, b) => findTarget(b),
-  'GET /api/target/path': q => targetPath(q.get('id'), q.get('tier')),
+  'GET /api/target/path': (q, _, signal) => targetPath(q.get('id'), q.get('tier'), signal),
   'GET /api/diary': q => listDiary(q.get('id')),
   'GET /api/diary/code': q => ({ code: encode(diaryXml(q.get('id'))) }),
   'POST /api/diary': (_, b) => editDiary(b),
@@ -126,7 +131,10 @@ const server = http.createServer(async (req, res) => {
       for await (const c of req) chunks.push(c)
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new BadRequest('JSON non valido') }
     }
-    json(200, await route(url.searchParams, body))
+    // a page that has moved on closes its request: work not yet started is dropped
+    const gone = new AbortController()
+    res.on('close', () => { if (!res.writableFinished) gone.abort() })
+    json(200, await route(url.searchParams, body, gone.signal))
   } catch (e) {
     if (!(e instanceof BadRequest)) console.error(e)
     json(e instanceof BadRequest ? 400 : 500, { error: (e as Error).message })

@@ -1,4 +1,5 @@
 import type { Game } from '../../shared/types.ts'
+import { searchUrl } from '../trade.ts'
 
 /** value, min and max are averages when a line rolls two numbers ("Adds 12 to 21"). */
 export interface ItemLine { averaged: boolean; text: string; value: number | null; min: number | null; max: number | null; quality: number | null }
@@ -84,20 +85,12 @@ export function tradeUrl(game: Game, league: string, item: Item, picked: Set<str
     const bound = Math.round((s.lowerIsBetter ? s.value + slack : s.value - slack) * 10) / 10
     return { id: s.id, value: s.lowerIsBetter ? { max: bound } : { min: bound } }
   })
-  const query: Record<string, unknown> = { status: { option: 'online' }, stats: [{ type: 'and', filters }] }
+  const query: Record<string, unknown> = { status: { option: 'available' }, stats: [{ type: 'and', filters }] }
   if (item.rarity === 'Unique' && !item.unidentified) query.name = item.name
   if (category) query.filters = { type_filters: { filters: { category: { option: category }, rarity: { option: 'nonunique' } } } }
   else query.type = item.base
   return searchUrl(game, league, query)
 }
-
-function searchUrl(game: Game, league: string, query: object) {
-  const root = game === 'poe1' ? 'https://www.pathofexile.com/trade/search/' : 'https://www.pathofexile.com/trade2/search/poe2/'
-  return `${root}${encodeURIComponent(league)}?q=${encodeURIComponent(JSON.stringify({ query, sort: { price: 'asc' } }))}`
-}
-
-export const uniqueTradeUrl = (game: Game, league: string, name: string, base: string) =>
-  searchUrl(game, league, { status: { option: 'online' }, name, type: base, stats: [{ type: 'and', filters: [] }] })
 
 export function externalLinks(game: Game, item: Item) {
   const text = encodeURIComponent(item.rawText), poe1 = game === 'poe1'

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
 /** `w` is the width in twelfths of the page, `h` a fixed height in pixels (the content scrolls); without it the panel grows. */
 export interface PanelDef { id: string; title: string; w: number; h?: number }
@@ -31,10 +31,17 @@ function move(id: string, before: string | null) {
   rest.splice(at, 0, id)
   saved.value = rest.map(x => ({ ...saved.value.find(s => s.id === x), id: x }))
 }
+/** Panels glide to their new place where the browser knows how; they have a name only meanwhile, because a name puts menus under the next panel. */
+const gliding = ref(false)
+function glide(change: () => void) {
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return change()
+  gliding.value = true
+  void nextTick(() => document.startViewTransition(async () => { change(); await nextTick() }).finished.finally(() => { gliding.value = false }))
+}
 function step(id: string, by: 1 | -1) {
   const ids = shown.value.map(p => p.id), i = ids.indexOf(id) + by
   if (i < 0 || i >= ids.length) return
-  move(id, by < 0 ? ids[i] : ids[i + 1] ?? null)
+  glide(() => move(id, by < 0 ? ids[i] : ids[i + 1] ?? null))
 }
 const reset = () => { localStorage.removeItem(KEY); saved.value = []; closeMenus() }
 
@@ -64,7 +71,7 @@ function startDrag(e: PointerEvent, id: string) {
     el.removeEventListener('pointermove', onMove)
     const d = drag.value
     drag.value = null
-    if (d?.over) { const ids = order.value.filter(x => x !== id); move(id, d.after ? ids[ids.indexOf(d.over) + 1] ?? null : d.over) }
+    if (d?.over) { const ids = order.value.filter(x => x !== id); glide(() => move(id, d.after ? ids[ids.indexOf(d.over!) + 1] ?? null : d.over)) }
   }
   el.addEventListener('pointermove', onMove)
   el.addEventListener('pointerup', end, { once: true })
@@ -84,6 +91,10 @@ function startSize(e: PointerEvent, id: string) {
   el.addEventListener('pointerup', () => el.removeEventListener('pointermove', onMove), { once: true })
 }
 
+/** The button in the header belongs to the page on screen, not to those kept alive behind it. */
+const live = ref(true)
+onActivated(() => { live.value = true; observe() })
+onDeactivated(() => { live.value = false })
 const root = ref<HTMLElement>()
 function closeMenus(except?: Node) { document.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach(d => { if (!except || !d.contains(except)) d.open = false }) }
 const outside = (e: Event) => closeMenus(e.target as Node)
@@ -95,12 +106,12 @@ const WIDTHS = [[4, '⅓'], [6, '½'], [8, '⅔'], [12, 'Intera']] as const
 
 <template>
   <div ref="root">
-    <Teleport defer to="#board-tools">
+    <Teleport v-if="live" defer to="#board-tools">
       <details class="menu">
         <summary class="button">Pannelli</summary>
         <div class="pop">
           <p class="muted small">Trascina un pannello dal titolo, ridimensionalo dall'angolo. La disposizione resta salvata.</p>
-          <label v-for="p in list" :key="p.id" class="inline"><input type="checkbox" :checked="!p.hidden" @change="set(p.id, { hidden: !p.hidden })" /> {{ p.title }}</label>
+          <label v-for="p in list" :key="p.id" class="inline"><input type="checkbox" :checked="!p.hidden" @change="glide(() => set(p.id, { hidden: !p.hidden }))" /> {{ p.title }}</label>
           <button class="quiet" @click="reset">Ripristina la disposizione</button>
         </div>
       </details>
@@ -109,20 +120,20 @@ const WIDTHS = [[4, '⅓'], [6, '½'], [8, '⅔'], [12, 'Intera']] as const
       <section
         v-for="p in shown" :key="p.id" class="panel" :data-panel="p.id" :aria-label="p.title"
         :class="{ moved: drag?.id === p.id, before: drag?.over === p.id && !drag.after, after: drag?.over === p.id && drag.after, closed: p.closed }"
-        :style="{ '--w': p.w, '--span': spans[p.id] ?? 60 }"
+        :style="{ '--w': p.w, '--span': spans[p.id] ?? 60, '--i': shown.indexOf(p), viewTransitionName: gliding ? `p-${id}-${p.id}` : undefined }"
       >
         <header>
           <h2 title="Trascina per spostare" @pointerdown="startDrag($event, p.id)"><span class="grip" aria-hidden="true" />{{ p.title }}</h2>
           <div class="tools"><slot :name="`${p.id}-tools`" /></div>
-          <button class="fold" :aria-expanded="!p.closed" :aria-label="p.closed ? `Apri ${p.title}` : `Riduci ${p.title}`" @click="set(p.id, { closed: !p.closed })"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" /></svg></button>
+          <button class="fold" :aria-expanded="!p.closed" :aria-label="p.closed ? `Apri ${p.title}` : `Riduci ${p.title}`" @click="glide(() => set(p.id, { closed: !p.closed }))"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" /></svg></button>
           <details class="menu">
             <summary :aria-label="`Opzioni di ${p.title}`"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h.01M8 8h.01M13 8h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" /></svg></summary>
             <div class="pop">
-              <div class="segmented" role="group" aria-label="Larghezza"><button v-for="[w, t] in WIDTHS" :key="w" :aria-pressed="p.w === w" @click="set(p.id, { w })">{{ t }}</button></div>
+              <div class="segmented" role="group" aria-label="Larghezza"><button v-for="[w, t] in WIDTHS" :key="w" :aria-pressed="p.w === w" @click="glide(() => set(p.id, { w }))">{{ t }}</button></div>
               <button class="quiet" @click="step(p.id, -1)">Sposta prima</button>
               <button class="quiet" @click="step(p.id, 1)">Sposta dopo</button>
               <button v-if="p.h" class="quiet" @click="set(p.id, { h: null })">Altezza automatica</button>
-              <button class="quiet" @click="set(p.id, { hidden: true })">Nascondi</button>
+              <button class="quiet" @click="glide(() => set(p.id, { hidden: true }))">Nascondi</button>
             </div>
           </details>
         </header>
@@ -138,6 +149,7 @@ const WIDTHS = [[4, '⅓'], [6, '½'], [8, '⅔'], [12, 'Intera']] as const
 .board { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 4px; grid-auto-flow: row dense; column-gap: 16px; }
 .panel { position: relative; grid-column: span var(--w); grid-row: span var(--span); align-self: start; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .panel > header { display: flex; align-items: center; gap: .35rem; min-height: 46px; padding: .35rem .5rem .35rem .9rem; border-bottom: 1px solid var(--line); }
+.panel { animation: rise .28s cubic-bezier(.2, .8, .3, 1) backwards; animation-delay: calc(min(var(--i), 6) * 22ms); }
 .panel.closed > header { border-bottom-color: transparent; }
 h2 { flex: 1; min-width: 0; font: 600 1rem/1.25 var(--display); font-stretch: 88%; letter-spacing: .01em; cursor: grab; touch-action: none; user-select: none; display: flex; align-items: center; gap: .55rem; padding: .3rem 0; }
 .grip { flex: none; width: 8px; height: 14px; opacity: .35; background: radial-gradient(circle, currentColor 1.1px, transparent 1.4px) 0 0 / 4px 4.6px; }

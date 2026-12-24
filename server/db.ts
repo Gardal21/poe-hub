@@ -32,6 +32,10 @@ export function openDb(file: string) {
     CREATE TABLE IF NOT EXISTS diary (
       id INTEGER PRIMARY KEY, build_id INTEGER NOT NULL REFERENCES builds(id) ON DELETE CASCADE, at TEXT NOT NULL, kind TEXT NOT NULL,
       title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, changes TEXT NOT NULL, xml TEXT NOT NULL, key TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS refs (
+      id INTEGER PRIMARY KEY, build_id INTEGER NOT NULL REFERENCES builds(id) ON DELETE CASCADE, name TEXT NOT NULL, link TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL, added_at TEXT NOT NULL, study TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, used INTEGER NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
   `)
   // added after the first version
   const columns = (db.prepare('PRAGMA table_info(builds)').all() as { name: string }[]).map(c => c.name)

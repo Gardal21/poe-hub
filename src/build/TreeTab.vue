@@ -6,6 +6,7 @@ import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
 import Chips from '../ui/Chips.vue'
 import TreeMap from '../ui/TreeMap.vue'
+import Wait from '../ui/Wait.vue'
 import { mend } from '../why.ts'
 import { useAsk, useBuild } from './store.ts'
 
@@ -13,8 +14,8 @@ const b = useBuild()
 const distance = ref(5), byCost = ref(false), open = ref('')
 const tree = useAsk(() => [b.entry.value?.id, b.summary.value?.tree], () => api<TreeData>(`/build/tree?id=${b.entry.value!.id}`))
 const deps = () => [b.revision.value, b.context.value, b.goal.value?.madeAt]
-const nodes = useAsk(() => [...deps(), distance.value], () => b.ask<{ add: NodeResult[]; drop: NodeResult[] }>('nodes', { distance: distance.value }))
-const anoints = useAsk(deps, () => b.ask<{ list: AnointResult[]; current?: string }>('anoints'))
+const nodes = useAsk(() => [...deps(), distance.value], signal => b.ask<{ add: NodeResult[]; drop: NodeResult[] }>('nodes', { distance: distance.value }, { signal }))
+const anoints = useAsk(deps, signal => b.ask<{ list: AnointResult[]; current?: string }>('anoints', {}, { signal }))
 const taken = computed(() => b.summary.value!.nodes.map(n => n.id))
 const chosen = computed(() => [...nodes.data.value?.add ?? [], ...nodes.data.value?.drop ?? []].find(n => key(n) === open.value) ?? null)
 const key = (n: NodeResult) => `${nodes.data.value?.add.includes(n) ? '+' : '-'}${n.id}`
@@ -43,7 +44,7 @@ const swap = computed(() => {
   return null
 })
 /** the swap as a whole: effects do not simply add up */
-const swapped = useAsk(() => swap.value, async () => (swap.value ? (await b.ask<{ list: TwoWay[] }>('measure', { list: [{ alloc: swap.value.a.id, dealloc: swap.value.give.map(d => d.id) }] })).list[0] : null))
+const swapped = useAsk(() => [swap.value], async () => (swap.value ? (await b.ask<{ list: TwoWay[] }>('measure', { list: [{ alloc: swap.value.a.id, dealloc: swap.value.give.map(d => d.id) }] })).list[0] : null))
 const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 7, h: 560 }, { id: 'add', title: 'Punti da prendere', w: 5 }, { id: 'drop', title: 'Punti che rendono meno', w: 5 }, { id: 'anoint', title: 'Anoint sull\'amuleto', w: 7 }]
 </script>
 
@@ -53,12 +54,12 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 7, h: 560 }, { id: 'add'
     <template #map>
       <p v-if="tree.error.value" class="notice" role="alert">{{ tree.error.value }}</p>
       <TreeMap v-else-if="tree.data.value" :tree="tree.data.value" :taken="taken" :add="chosen && isAdd ? chosen.path : []" :drop="chosen && !isAdd ? chosen.path : []" :focus="chosen?.id ?? null" />
-      <p v-else class="muted" role="status">Disegno l'albero…</p>
+      <Wait v-else :rows="1" card>Disegno l'albero…</Wait>
     </template>
     <template #add-tools><label class="inline small muted">entro <select v-model.number="distance" aria-label="Distanza massima"><option v-for="n in [3, 5, 7, 9]" :key="n" :value="n">{{ n }} punti</option></select></label></template>
     <template #add>
       <p v-if="nodes.error.value" class="notice" role="alert">{{ nodes.error.value }}</p>
-      <p v-else-if="nodes.loading.value" class="muted" role="status">Provo i notable vicini al tuo albero…</p>
+      <Wait v-else-if="nodes.loading.value && !nodes.data.value">Provo i notable vicini al tuo albero…</Wait>
       <p v-else-if="!nodes.data.value?.add.length" class="empty">Nessun notable vicino migliora la build con questo obiettivo.</p>
       <template v-else>
         <p class="muted small">Prima chi rende di più per punto speso, percorso compreso{{ b.context.value ? ', con tutto il BiS addosso' : '' }}.</p>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onActivated, onUnmounted, reactive, ref } from 'vue'
 import type { AppState, Entry, Game, GameState, LeagueDiff, Market, Strategy } from '../../shared/types.ts'
 import { api, farmStats, num, tone, when } from '../lib.ts'
 import Board from '../ui/Board.vue'
@@ -19,7 +19,7 @@ async function run(f: () => Promise<unknown>) {
   try { await f(); error.value = '' } catch (e) { error.value = (e as Error).message }
 }
 const load = async () => { strategies.value = await api<Strategy[]>(`/strategies?game=${props.game}`) }
-onMounted(() => run(async () => { 
+onActivated(() => run(async () => { 
   const [m, d] = await Promise.all([api<Market>(`/market?game=${props.game}`), api<LeagueDiff>(`/diff?game=${props.game}`), load()])
   market.value = m
   gone.value = new Set(d.gone.map(i => i.id))
