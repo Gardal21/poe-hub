@@ -21,7 +21,7 @@ export function totals(entries: Entry[]) {
 export function listStrategies(g: Game): Strategy[] {
   const sessions = db.prepare('SELECT x.* FROM sessions x JOIN strategies s ON s.id = x.strategy_id WHERE s.game = ? ORDER BY played_at DESC, x.id DESC').all(g) as Record<string, any>[]
   return (db.prepare('SELECT * FROM strategies WHERE game = ? ORDER BY id DESC').all(g) as Record<string, any>[]).map(s => ({
-    id: s.id, name: s.name, notes: s.notes, link: s.link, checkedLeague: s.checked_league, archived: !!s.archived,
+    id: s.id, name: s.name, notes: s.notes, link: s.link, checkedLeague: s.checked_league, archived: !!s.archived, atlas: s.atlas_id,
     sessions: sessions.filter(x => x.strategy_id === s.id).map((x): Session => {
       const entries: Entry[] = JSON.parse(x.entries)
       return { id: x.id, strategyId: s.id, league: x.league, playedAt: x.played_at, minutes: x.minutes, maps: x.maps, entries, divPrice: x.div_price, note: x.note, ...totals(entries) }
@@ -32,15 +32,19 @@ export function listStrategies(g: Game): Strategy[] {
 export function saveStrategy(b: any) {
   const name = text(b.name, 'Nome', true), notes = text(b.notes, 'Note'), link = text(b.link, 'Link')
   if (link && !/^https?:\/\//i.test(link)) throw new BadRequest('Link: deve iniziare con http:// o https://')
+  const atlas = b.atlas == null ? null : num(b.atlas, 'Albero')
+  const known = (g: Game) => { if (atlas !== null && !db.prepare('SELECT 1 FROM atlases WHERE id = ? AND game = ?').get(atlas, g)) throw new BadRequest('albero dell\'atlas non trovato') }
   if (b.id) {
     const cur = db.prepare('SELECT * FROM strategies WHERE id = ?').get(num(b.id, 'id')) as Record<string, any> | undefined
     if (!cur) throw new BadRequest('strategia non trovata')
+    known(cur.game)
     const checked = b.confirm ? currentLeague(cur.game).id : cur.checked_league
-    db.prepare('UPDATE strategies SET name = ?, notes = ?, link = ?, checked_league = ?, archived = ? WHERE id = ?').run(name, notes, link, checked, b.archived ? 1 : 0, cur.id)
+    db.prepare('UPDATE strategies SET name = ?, notes = ?, link = ?, checked_league = ?, archived = ?, atlas_id = ? WHERE id = ?').run(name, notes, link, checked, b.archived ? 1 : 0, atlas, cur.id)
     return { id: cur.id }
   }
   const g = asGame(b.game)
-  return { id: Number(db.prepare('INSERT INTO strategies (game, name, notes, link, checked_league) VALUES (?, ?, ?, ?, ?)').run(g, name, notes, link, currentLeague(g).id).lastInsertRowid) }
+  known(g)
+  return { id: Number(db.prepare('INSERT INTO strategies (game, name, notes, link, checked_league, atlas_id) VALUES (?, ?, ?, ?, ?, ?)').run(g, name, notes, link, currentLeague(g).id, atlas).lastInsertRowid) }
 }
 
 /** Prices are frozen into the session, so old results do not move with the market. */
@@ -58,7 +62,7 @@ export function saveSession(b: any, divPrice: number | null) {
   return { id: Number(r.lastInsertRowid) }
 }
 
-export function remove(table: 'strategies' | 'sessions', id: number) {
+export function remove(table: 'strategies' | 'sessions' | 'atlases', id: number) {
   db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(num(id, 'id'))
   return { ok: true }
 }

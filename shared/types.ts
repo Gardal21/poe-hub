@@ -44,6 +44,8 @@ export interface Session {
 }
 export interface Strategy {
   id: number; name: string; notes: string; link: string; checkedLeague: string; archived: boolean
+  /** the saved atlas tree it is played with */
+  atlas: number | null
   sessions: Session[]
 }
 
@@ -68,6 +70,10 @@ export interface PobFile { file: string; name: string; modified: string }
 export interface BuildPrefs { locks: Record<string, boolean>; skip: string[] }
 export interface BuildEntry { id: number; name: string; fromPob: boolean; weight: number; group: number | null; active: boolean; prefs: BuildPrefs }
 
+/** One of the trees, sets of gear or sets of gems a build carries. */
+export interface Version { id: number; name: string; /** points spent on a tree, and the league it was made for */ nodes?: number; tree?: string }
+export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; now: { tree: number; items: number; gems: number; options: number }; /** the gear or the gems in use are not the ones made for this tree */ apart?: ('items' | 'gems')[] }
+
 export interface BuildItem { name: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
 /** Path of Building's results by their own name: DPS, TotalEHP, Life, FireResist... */
 export type Profile = Record<string, number>
@@ -77,6 +83,10 @@ export interface BuildSummary {
   /** points spent on the tree, and those the character has at this level with every quest done */
   passives: number; points: number
   profile: Profile
+  /** changes with the build */
+  key: string
+  /** only when there is something to choose from */
+  versions?: Versions
   nodes: { id: number; name: string; kind: string; ascendancy?: boolean; lines?: string[] }[]
   stats: { label: string; value: number | 'inf'; percent: boolean }[]
   slots: { slot: string; label: string; item?: BuildItem }[]
@@ -136,8 +146,56 @@ export interface BuildPath { steps: PathStep[]; has: string[]; rest: string[]; s
 
 export interface TreeData {
   version: string
-  nodes: { id: number; x: number; y: number; type: string; name: string; lines?: string[]; ascendancy?: string }[]
+  nodes: TreeNode[]
   links: [number, number][]
+}
+export interface TreeNode {
+  id: number; x: number; y: number; type: string; name: string; lines?: string[]; ascendancy?: string
+  /** what the node asks to choose: the effect of a mastery, the attribute of a travel node, the variant of an ascendancy node */
+  options?: { value: number | string; name: string; lines: string[] }[]
+  /** PoE 2: can only be taken for a weapon set */
+  weaponSet?: boolean
+  /** atlas: what the nodes around are about */
+  topic?: string
+  /** atlas: taken without spending a point */
+  free?: boolean
+  /** atlas of PoE 2: asks for a choice that the data does not list, to be looked up when needed */
+  asks?: boolean
+}
+/** One of the trees of the atlas: PoE 2 has one for the atlas and one for each league. */
+export interface AtlasTree {
+  id: string; name: string; start: number; points: number
+  nodes: TreeNode[]; links: [number, number][]
+  /** gateways: far apart, yet one leads to the other */
+  jumps: [number, number][]
+  regions: { x: number; y: number; name: string }[]
+}
+export interface AtlasData { trees: AtlasTree[]; source: string; readAt: string }
+/** What a node of PoE 2 lets one choose, and what it asks for. */
+export interface AtlasChoice { needs: string[]; options: NonNullable<TreeNode['options']>; source: string }
+/** A tree kept by the user: the nodes in the order they were taken, and the choices made. */
+export interface SavedAtlas { id: number; name: string; league: string; taken: number[]; picks: Record<string, number | string>; changedAt: string }
+
+/** One change of the passive tree, as a click would do it. `attribute` is for the travel nodes on the way, `set` a weapon set. */
+export interface TreeEdit { act: 'take' | 'drop' | 'choose' | 'ascend' | 'second' | 'clear' | 'import'; id?: number; value?: number | string; set?: number; attribute?: string }
+/** The tree of a build after some changes that have not been saved. */
+export interface TreeDraft {
+  nodes: number[]
+  /** the weapon set of the nodes taken for one */
+  sets?: Record<string, number>
+  /** nodes that are not what the tree says: a choice made, a tattoo, a timeless jewel */
+  own?: Record<string, { name: string; lines: string[]; pick?: number | string }>
+  /** nodes grown by cluster jewels */
+  grown?: { nodes: TreeNode[]; links: [number, number][] }
+  /** every point spent, ascendancy and both weapon sets included */
+  spent: number; used: number; points: number; ascendancyUsed: number; ascendancyPoints: number; secondUsed?: number; setUsed?: number[]; setPoints?: number
+  class: string; /** the node the class starts from */ start?: number; ascendancy: number; ascendancies: { id: number; name: string }[]; second: number; seconds: { id: number; name: string }[]
+  /** what all the changes do together, and what the last one adds */
+  total?: TwoWay; step?: TwoWay
+  /** nodes of a tree just imported that this one does not have, and how many of them are on cluster jewels */
+  lost?: number; lostGrown?: number
+  /** changes that could not be done, by their place in the list */
+  skipped?: number[]
 }
 
 export interface BuildState {
@@ -145,7 +203,7 @@ export interface BuildState {
   items: Record<string, BuildItem>; gems: { name: string; level: number; quality: number }[][]; nodes: Record<string, string>; big?: string[]
 }
 export interface DiaryChange { kind: 'item' | 'gemme' | 'albero' | 'livello' | 'abilità'; slot?: string; from?: string; to?: string; rarity?: string; base?: string; lost?: string[]; got?: string[]; /** the notables among the nodes taken */ main?: string[] }
-export interface DiaryEntry { id: number; at: string; kind: 'inizio' | 'modifica' | 'item' | 'gemme' | 'albero' | 'ripristino'; title: string; note: string; changes: DiaryChange[]; profile: Profile; level: number }
+export interface DiaryEntry { id: number; at: string; kind: 'inizio' | 'modifica' | 'item' | 'gemme' | 'albero' | 'versione' | 'ripristino'; title: string; note: string; changes: DiaryChange[]; profile: Profile; level: number }
 /** Somebody else's build, kept to learn what it wears. */
 export interface RefItem { slot: string; item: BuildItem; raw: string }
 export interface RefBuild {

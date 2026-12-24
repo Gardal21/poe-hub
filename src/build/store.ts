@@ -1,6 +1,7 @@
 import { computed, inject, onActivated, onDeactivated, onScopeDispose, onUnmounted, provide, ref, shallowRef, watch, type InjectionKey } from 'vue'
 import type { BuildEntry, BuildPath, BuildSummary, Compared, Game, GameState, RefsState, TargetState, Tier } from '../../shared/types.ts'
 import { api, type ApiOptions } from '../lib.ts'
+import { createDraft } from './draft.ts'
 import { createTrial } from './trial.ts'
 
 export const TIERS: { id: Tier; t: string; about: string }[] = [
@@ -13,7 +14,7 @@ export const TIERS: { id: Tier; t: string; about: string }[] = [
 export function createBuild(game: Game, state: () => GameState) {
   const builds = ref<BuildEntry[] | null>(null)
   const summary = shallowRef<BuildSummary | null>(null)
-  const target = shallowRef<TargetState | null>(null)
+  const read = shallowRef<{ id: number; state: TargetState } | null>(null)
   const path = shallowRef<BuildPath | null>(null)
   /** what other players of the same build wear */
   const refs = shallowRef<RefsState | null>(null)
@@ -24,9 +25,11 @@ export function createBuild(game: Game, state: () => GameState) {
   const slot = ref('')
   const error = ref(''), busy = ref(false), said = ref('')
   const entry = computed(() => builds.value?.find(b => b.active) ?? null)
+  /** going to another build, the target of the one left behind says nothing */
+  const target = computed(() => (read.value && read.value.id === entry.value?.id ? read.value.state : null))
   const goal = computed(() => target.value?.tiers[tier.value] ?? null)
   /** changes whenever a suggestion would */
-  const revision = computed(() => `${entry.value?.id}/${entry.value?.weight}/${summary.value?.profile.DPS}/${summary.value?.profile.TotalEHP}/${summary.value?.mainGroup}/${summary.value?.nodes.length}`)
+  const revision = computed(() => `${entry.value?.id}/${entry.value?.weight}/${summary.value?.key}`)
   const context = computed(() => (against.value === 'bis' && goal.value ? tier.value : undefined))
   watch(tier, t => localStorage.setItem('tier', t))
   watch(against, t => localStorage.setItem('against', t))
@@ -49,7 +52,7 @@ export function createBuild(game: Game, state: () => GameState) {
     if (!entry.value) return
     const id = entry.value.id, t = await api<TargetState>(`/target?id=${id}`)
     if (gone || entry.value?.id !== id) return
-    target.value = t
+    read.value = { id, state: t }
     if (!t.tiers[tier.value]) { const first = TIERS.find(x => t.tiers[x.id]); if (first) tier.value = first.id }
     if (t.job?.running) timer = window.setTimeout(() => readTarget().catch(() => {}), 1500)
   }
@@ -89,13 +92,14 @@ export function createBuild(game: Game, state: () => GameState) {
   const prefs = (change: Partial<BuildEntry['prefs']>) => edit({ prefs: { ...entry.value!.prefs, ...change } })
 
   const trial = createTrial({ entry, summary, revision, ask })
+  const draft = createDraft({ entry, summary, revision, context, madeAt: () => goal.value?.madeAt })
   /** Asks ahead for what a slot will show. */
   const peek = (s: string) => { const i = goal.value?.items.find(x => x.slot === s); if (i && !i.own) void compareGoal(i.raw, s, { quiet: true }).catch(() => {}) }
   const compareGoal = (raw: string, s: string, o: ApiOptions = {}) => ask<{ list: Compared[] }>('compare', { slot: s, items: [{ raw, slot: s }], explain: true }, o)
   const addRefs = (text: string) => run(async () => { const r = await api<{ added: number; failed: string[] }>('/refs', { id: entry.value!.id, text }); await Promise.all([readRefs(), readTarget()]); return r })
   const dropRef = (id: number) => run(async () => { await api('/refs/delete', { id: entry.value!.id, ref: id }); await Promise.all([readRefs(), readTarget()]) })
 
-  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, trial, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
+  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, trial, draft, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
 }
 export type BuildStore = ReturnType<typeof createBuild>
 const KEY: InjectionKey<BuildStore> = Symbol('build')

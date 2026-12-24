@@ -35,11 +35,16 @@ export function openDb(file: string) {
     CREATE TABLE IF NOT EXISTS refs (
       id INTEGER PRIMARY KEY, build_id INTEGER NOT NULL REFERENCES builds(id) ON DELETE CASCADE, name TEXT NOT NULL, link TEXT NOT NULL DEFAULT '',
       source TEXT NOT NULL, added_at TEXT NOT NULL, study TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS atlases (
+      id INTEGER PRIMARY KEY, game TEXT NOT NULL, name TEXT NOT NULL, league TEXT NOT NULL, taken TEXT NOT NULL, picks TEXT NOT NULL, changed_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, used INTEGER NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
   `)
   // added after the first version
-  const columns = (db.prepare('PRAGMA table_info(builds)').all() as { name: string }[]).map(c => c.name)
-  if (!columns.includes('prefs')) db.exec("ALTER TABLE builds ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'")
+  const has = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(c => c.name === column)
+  if (!has('builds', 'prefs')) db.exec("ALTER TABLE builds ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'")
+  // which tree, gear and gems to look at in a build that stays in a file of Path of Building
+  if (!has('builds', 'versions')) db.exec('ALTER TABLE builds ADD COLUMN versions TEXT')
+  if (!has('strategies', 'atlas_id')) db.exec('ALTER TABLE strategies ADD COLUMN atlas_id INTEGER REFERENCES atlases(id) ON DELETE SET NULL')
   return db
 }
 

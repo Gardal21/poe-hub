@@ -534,8 +534,9 @@ local function summary()
 	}
 end
 
+local draft -- the tree being tried, see below
 function commands.load(q)
-	current, original = nil, nil
+	current, original, draft = nil, nil, nil
 	loadBuildFromXML(q.xml, "hub")
 	if main.modes and __mainObject__.promptMsg then
 		local m = strip(__mainObject__.promptMsg)
@@ -547,6 +548,23 @@ function commands.load(q)
 	if not (build.calcsTab and build.calcsTab.mainOutput and build.spec) then error("build non valida") end
 	current = true
 	return summary()
+end
+
+-- The group of gems that hits hardest, for a set where nobody has said which is the main one.
+function commands.strongest()
+	local best, most = nil, -1
+	for i, g in ipairs(build.skillsTab.socketGroupList) do
+		local active = false
+		for _, gem in ipairs(g.gemList) do local e = gem.enabled and gem.gemData and gem.gemData.grantedEffect; if e and not e.support then active = true end end
+		if g.enabled and active then
+			build.mainSocketGroup = i
+			build.buildFlag = true
+			runCallback("OnFrame")
+			local _, p = calculator()
+			if num(p.DPS) > most then best, most = i, num(p.DPS) end
+		end
+	end
+	return { group = best or 1 }
 end
 
 function commands.convert()
@@ -589,10 +607,13 @@ local function setGems(group, list)
 	build.skillsTab:ProcessSocketGroup(group)
 end
 
+-- PoE 2: travel nodes give an attribute of choice. Take the one the build lacks, otherwise Strength like Path of Building.
+local function attributeFor(p) return p.LackDex > 0 and "Dexterity" or p.LackInt > 0 and "Intelligence" or "Strength" end
+local performOnBuild -- see the draft of the tree below
 -- Makes changes for good and returns the build as Path of Building saves it.
 function commands.apply(q)
 	local _, today = calculator()
-	local wanted = today.LackDex > 0 and "Dexterity" or today.LackInt > 0 and "Intelligence" or "Strength"
+	local wanted = attributeFor(today)
 	for _, e in ipairs(q.items or {}) do
 		local item, slot = e.raw and newItem(e.raw), build.itemsTab.slots[e.slot]
 		if not slot or e.raw and not item then error("item o slot non valido") end
@@ -626,6 +647,7 @@ function commands.apply(q)
 		if not group then error("gruppo di gemme sconosciuto") end
 		setGems(group, rebuiltGems(group, e.gems))
 	end
+	for _, e in ipairs(q.edits or {}) do if not performOnBuild(e, wanted) then error("una modifica dell'albero non è più possibile: riaprilo e riprova") end end
 	for _, id in ipairs(type(q.dealloc) == "table" and q.dealloc or { q.dealloc }) do
 		local node = build.spec.nodes[id]
 		if not node or not node.alloc then error("nodo non preso") end
@@ -644,23 +666,330 @@ function commands.apply(q)
 	return after
 end
 
+---------------------------------------------------------------- the tree, and a draft of it
+
+local function drawn(n) return n.x and n.y and n.type and n.group and not n.isProxy and not n.isBlighted end
+local function linesOf(sd) local out = {}; for _, l in ipairs(sd or {}) do t_insert(out, strip(l)) end; return out end
+-- links between the main tree and an ascendancy or a class start are not drawn
+local function linksOf(n, id, seen, links)
+	for _, o in ipairs(n.linked or {}) do
+		local a, b = m_min(id, o.id), m_max(id, o.id)
+		if not seen[a .. "-" .. b] and o.x and n.ascendancyName == o.ascendancyName and n.type ~= "ClassStart" and o.type ~= "ClassStart" then
+			seen[a .. "-" .. b] = true
+			t_insert(links, { a, b })
+		end
+	end
+end
+local function place2d(id, n, t) return { id = id, x = m_floor(n.x + 0.5), y = m_floor(n.y + 0.5), type = n.type, name = t.dn or n.dn, lines = linesOf(t.sd), ascendancy = n.ascendancyName } end
+
+-- nodes grown by cluster jewels are numbered from here on: they belong to a build, not to the tree
+local GROWN = 65536
 -- positions and links of the passive tree the build uses, to draw it
 function commands.tree()
 	local nodes, links, seen = {}, {}, {}
 	for id, n in pairs(build.spec.nodes) do
-		if n.x and n.y and n.type and n.group and not n.isProxy and not n.isBlighted then
-			t_insert(nodes, { id = id, x = m_floor(n.x + 0.5), y = m_floor(n.y + 0.5), type = n.type, name = n.dn, lines = n.sd, ascendancy = n.ascendancyName })
-			for _, o in ipairs(n.linked or {}) do
-				local a, b = m_min(id, o.id), m_max(id, o.id)
-				-- links between the main tree and an ascendancy or a class start are not drawn
-				if not seen[a .. "-" .. b] and o.x and n.ascendancyName == o.ascendancyName and n.type ~= "ClassStart" and o.type ~= "ClassStart" then
-					seen[a .. "-" .. b] = true
-					t_insert(links, { a, b })
-				end
+		local t = build.spec.tree.nodes[id]
+		if id < GROWN and t and drawn(n) then
+			local d, options = place2d(id, n, t), {}
+			if n.type == "Mastery" then
+				d.lines = nil
+				for _, e in ipairs(t.masteryEffects or {}) do t_insert(options, { value = e.effect, name = "", lines = linesOf(e.stats) }) end
+			elseif t.isAttribute or t.isMultipleChoiceVariant then
+				-- an option that another node has to unlock is offered by nobody but that build
+				for _, o in ipairs(t.options) do if not o.unlockedBy then t_insert(options, { value = o.effectId or o.name or o.dn, name = o.name or o.dn, lines = linesOf(o.stats or o.sd) }) end end
 			end
+			if #options > 0 then d.options = options end
+			d.weaponSet = t.isOnlyWeaponSet and true or nil
+			t_insert(nodes, d)
+			local near = {}
+			for _, o in ipairs(n.linked or {}) do if o.id and o.id < GROWN then t_insert(near, o) end end
+			linksOf({ linked = near, ascendancyName = n.ascendancyName, type = n.type }, id, seen, links)
 		end
 	end
 	return { version = treeVersion(), nodes = nodes, links = links }
+end
+
+local function stateOf(spec)
+	local s = spec:CreateUndoState()
+	s.secondaryAscendClassId = spec.curSecondaryAscendClassId or 0
+	return s
+end
+-- the state is copied, because the tree goes on changing the tables it is given
+local function restore(spec, state)
+	local s = {}
+	for k, v in pairs(state) do s[k] = type(v) == "table" and copyTable(v, true) or v end
+	spec:RestoreUndoState(s)
+	if not isPoe2 then spec:BuildClusterJewelGraphs() end
+end
+local function refresh(spec) spec:BuildAllDependsAndPaths() end
+
+local ATTRIBUTE_NODES = { Strength = true, Dexterity = true, Intelligence = true }
+-- gives a node the choice it asks for: the effect of a mastery, the attribute of a travel node, the variant of an ascendancy node
+local function choose(spec, node, value)
+	if node.type == "Mastery" and node.masteryEffects then
+		local effect
+		for _, e in ipairs(node.masteryEffects) do if e.effect == value then effect = spec.tree.masteryEffects[value] end end
+		if not effect then return false end
+		for id, taken in pairs(spec.masterySelections) do if taken == value and id ~= node.id then return false end end
+		node.sd, node.allMasteryOptions, node.reminderText = effect.sd, false, nil
+		spec.tree:ProcessStats(node)
+		spec.masterySelections[node.id] = value
+		return true
+	elseif node.isAttribute then
+		local at = spec:GetAttributeIndexForNodeId(node.id, value)
+		if at < 1 then return false end
+		spec:SwitchAttributeNode(node.id, at)
+		if spec.hashOverrides[node.id] then spec:ReplaceNode(node, spec.hashOverrides[node.id]) end
+		return true
+	elseif node.isMultipleChoiceVariant then return spec:SwitchVariantNode(node.id, value) end
+	return false
+end
+-- Whose tree it is. Numbers alone can lie: Path of Building for PoE 2 has changed those of the classes, and which Bloodline it is
+-- often gets lost. The nodes tell: those of an ascendancy, or else the first ones after the start.
+local function whose(spec, wanted, class, ascendancy, second)
+	local names, taken, sure = {}, {}, false
+	for _, id in ipairs(wanted) do
+		taken[id] = true
+		local n = spec.nodes[id]
+		if n and n.ascendancyName then names[n.ascendancyName] = true end
+	end
+	local function named(a) return a.id and names[a.id] or a.name and names[a.name] end
+	for c, x in pairs(spec.tree.classes) do
+		for i, a in pairs(x.classes) do if i ~= 0 and named(a) then class, ascendancy, sure = c, i, true end end
+	end
+	for i, a in pairs(spec.tree.alternate_ascendancies or {}) do if named(a) then second = i end end
+	local function starts(c)
+		local x = spec.tree.classes[c]
+		for _, n in ipairs(x and spec.nodes[x.startNodeId].linked or {}) do if taken[n.id] then return true end end
+	end
+	if not sure and not starts(class) then
+		if starts(spec.curClassId) then class = spec.curClassId
+		else for c in pairs(spec.tree.classes) do if starts(c) then class, ascendancy = c, 0; break end end end
+	end
+	return class, ascendancy, second
+end
+-- A whole tree from elsewhere: the code in a link of the official site, or the <Spec> of another build. What this tree does not
+-- have is left out: gives how many nodes, and how many of them grow on cluster jewels. False when it is a tree of something else.
+local function import(spec, value, attribute)
+	local wanted, state = {}, nil
+	if value:find("^<Spec") then
+		local xml = common.xml.ParseXML(value)
+		if not xml or not xml[1] or not xml[1].attrib.nodes then return false end
+		local has = xml[1].attrib
+		for id in has.nodes:gmatch("%d+") do t_insert(wanted, tonumber(id)) end
+		if isPoe2 and not has.classInternalId and has.treeVersion ~= spec.treeVersion then
+			local class, ascendancy = whose(spec, wanted, tonumber(has.classId), tonumber(has.ascendClassId))
+			if not spec.tree.classes[class] then return false end
+			has.classInternalId, has.ascendClassId = tostring(spec.tree.classes[class].integerId), tostring(ascendancy)
+		end
+		-- read on the version of this tree, where it will be
+		local other = new("PassiveSpec"):PassiveSpec(build, spec.treeVersion)
+		if other:Load(xml[1], "hub") then return false end
+		state = stateOf(other)
+		state.classId, state.ascendClassId, state.secondaryAscendClassId = whose(spec, wanted, state.classId, state.ascendClassId, state.secondaryAscendClassId)
+	else
+		local b, at = common.base64.decode((value:gsub("-", "+"):gsub("_", "/"))), 4
+		local function byte() at = at + 1; return b:byte(at) or error("link incompleto") end
+		local function two() return byte() * 256 + byte() end
+		local class, ascendancy = byte(), byte()
+		state = { masteryEffects = {}, hashOverrides = {}, weaponSets = {}, treeVersion = spec.treeVersion }
+		if b:byte(4) < 5 then -- before cluster jewels there was only the list
+			byte()
+			while at < #b do t_insert(wanted, two()) end
+		else
+			for _ = 1, byte() do t_insert(wanted, two()) end
+			for _ = 1, byte() do t_insert(wanted, two() + GROWN) end
+		end
+		if at < #b then for _ = 1, byte() do local effect = two(); state.masteryEffects[two()] = effect end end
+		state.classId, state.ascendClassId, state.secondaryAscendClassId = whose(spec, wanted, class, bit.band(ascendancy, 3), bit.rshift(bit.band(ascendancy, 12), 2))
+		if not spec.tree.classes[state.classId] then return false end
+		-- a link says nothing of tattoos, attributes and weapon sets: the nodes taken before keep theirs
+		for _, id in ipairs(wanted) do
+			local now = spec.allocNodes[id]
+			if now then
+				state.hashOverrides[id] = spec.hashOverrides[id]
+				state.weaponSets[id] = now.allocMode and now.allocMode ~= 0 and now.allocMode or nil
+			end
+		end
+	end
+	state.hashList = wanted
+	for id in pairs(state.hashOverrides) do if not spec.nodes[id] then state.hashOverrides[id] = nil end end
+	restore(spec, state)
+	local lost, grown = 0, 0
+	for _, id in ipairs(wanted) do
+		local node = spec.allocNodes[id]
+		if not node then
+			lost = lost + 1
+			if id >= GROWN then grown = grown + 1 end
+		elseif node.isAttribute and not spec.hashOverrides[id] then choose(spec, node, attribute) end
+	end
+	refresh(spec)
+	return #wanted > 0 and (lost - grown) * 2 < #wanted, lost, grown
+end
+-- One change of the tree, done the way a click in Path of Building does it; false when it cannot be done.
+-- { act = "take" | "drop" | "choose" | "ascend" | "second" | "clear" | "import", id, value, set, attribute }; `attribute` is for the travel nodes on the way
+local function perform(spec, e, attribute)
+	local node = e.id and spec.nodes[e.id]
+	if e.act == "clear" then spec:ResetNodes(); refresh(spec); return true end
+	if e.act == "import" then return import(spec, e.value, e.attribute or attribute) end
+	if e.act == "ascend" then
+		if not spec.curClass.classes[e.value] then return false end
+		for _, n in pairs(spec.allocNodes) do
+			if n.ascendancyName and n.type ~= "AscendClassStart" and n.ascendancyName ~= spec.curSecondaryAscendClassName then spec:DeallocSingleNode(n) end
+		end
+		spec:SelectAscendClass(e.value)
+		return true
+	end
+	if e.act == "second" then
+		if e.value ~= 0 and not (spec.tree.alternate_ascendancies or {})[e.value] then return false end
+		for _, n in pairs(spec.allocNodes) do if n.ascendancyName and n.type ~= "AscendClassStart" and n.ascendancyName == spec.curSecondaryAscendClassName then spec:DeallocSingleNode(n) end end
+		spec:SelectSecondaryAscendClass(e.value)
+		return true
+	end
+	if not node or node.type == "ClassStart" or node.type == "AscendClassStart" then return false end
+	if e.act == "choose" then
+		if not node.alloc or not choose(spec, node, e.value) then return false end
+		refresh(spec)
+		return true
+	elseif e.act == "drop" then
+		if not node.alloc then return false end
+		spec:DeallocNode(node)
+		return not node.alloc
+	elseif e.act == "take" then
+		if node.alloc or not node.path or #node.path == 0 and #node.intuitiveLeapLikesAffecting == 0 then return false end
+		if isPoe2 then
+			spec.allocMode = e.set or 0
+			if node.isOnlyWeaponSet and spec.allocMode == 0 then spec.allocMode = 1 end
+			spec.attributeIndex = ({ Strength = 1, Dexterity = 2, Intelligence = 3 })[e.attribute or attribute]
+		end
+		if node.type == "Mastery" and node.masteryEffects and not choose(spec, node, e.value) then return false end
+		spec:AllocNode(node)
+		if node.alloc and e.value and node.type ~= "Mastery" and choose(spec, node, e.value) then refresh(spec) end
+		return node.alloc and true or false
+	end
+	return false
+end
+function performOnBuild(e, attribute) return perform(build.spec, e, attribute) end
+local function same(a, b) return a and b and a.act == b.act and a.id == b.id and a.value == b.value and a.attribute == b.attribute and (a.set or 0) == (b.set or 0) end
+
+-- Brings the draft to where these changes lead. What the tree was before each one is kept: undoing, or trying something else, starts from there.
+local function draftTo(edits, count, attribute)
+	if not draft then
+		local spec = new("PassiveSpec"):PassiveSpec(build, build.spec.treeVersion)
+		spec.jewels = copyTable(build.spec.jewels, true)
+		for name, id in pairs(original and original.slots or {}) do
+			local slot = build.itemsTab.slots[name]
+			if slot.nodeId then spec.jewels[slot.nodeId] = id end
+		end
+		draft = { spec = spec, jewels = spec.jewels, edits = {}, done = {}, lost = {}, states = { [0] = stateOf(build.spec) }, seen = {} }
+	end
+	local d, shared = draft, 0
+	d.spec.jewels = d.jewels
+	while shared < count and same(d.edits[shared + 1], edits[shared + 1]) and d.states[shared + 1] do shared = shared + 1 end
+	if d.at ~= shared then restore(d.spec, d.states[shared]); d.at = shared end
+	for i = shared + 1, count do
+		if not same(d.edits[i], edits[i]) then for k = i, m_max(#d.edits, i) do d.edits[k], d.states[k], d.seen[k] = nil, nil, nil end end
+		d.at = nil
+		local ok, done, lost, grown = pcall(perform, d.spec, edits[i], attribute)
+		if not ok or not done then
+			if not ok then io.stderr:write(tostring(done), "\n") end
+			restore(d.spec, d.states[i - 1])
+		end
+		d.edits[i], d.done[i], d.states[i], d.seen[i], d.at = edits[i], ok and done or false, stateOf(d.spec), {}, i
+		d.lost[i] = ok and done and num(lost) > 0 and { lost, grown } or nil
+	end
+	return d
+end
+
+-- Points that passives and gear add: Path of Building only counts them for the build it shows, so nodes taken or given back are counted here.
+local function granted(spec, name)
+	local function of(tree) local n = 0; for _, x in pairs(tree.allocNodes) do if x.modList then n = n + x.modList:Sum("BASE", nil, name) end end; return n end
+	return num(build.calcsTab.mainOutput[name]) - of(build.spec) + of(spec)
+end
+-- For the questions that can also be asked on the draft: the tree to look at, how to calculate on it, and what it gives as it is.
+local function onDraft(q, calc, before)
+	if not q.edits or #q.edits == 0 then return build.spec, calc, before end
+	local spec = draftTo(q.edits, #q.edits, attributeFor(before)).spec
+	spec.jewels = build.spec.jewels
+	local function run(how) how = how or {}; how.spec = spec; return calc(how) end
+	return spec, run, profile(run())
+end
+local function draftView(spec)
+	local nodes, own, grown, links, seen = {}, {}, {}, {}, {}
+	for id, n in pairs(spec.nodes) do
+		local t = spec.tree.nodes[id]
+		if id >= GROWN then
+			if drawn(n) then t_insert(grown, place2d(id, n, n)); linksOf(n, id, seen, links) end
+		elseif t and drawn(n) and (n.type ~= "Mastery" or n.alloc) then
+			local differs = n.dn ~= t.dn or #(n.sd or {}) ~= #(t.sd or {})
+			for i, l in ipairs(n.sd or {}) do if l ~= (t.sd or {})[i] then differs = true end end
+			-- an attribute chosen for a node given back means nothing
+			if differs and (n.alloc or not t.isAttribute) then
+				own[tostring(id)] = { name = n.dn, lines = linesOf(n.sd), pick = spec.masterySelections[id] or t.isAttribute and ATTRIBUTE_NODES[n.dn] and n.dn or spec.hashOverrides[id] and spec.hashOverrides[id].variantEffectId or nil }
+			end
+		end
+	end
+	local sets
+	for id, n in pairs(spec.allocNodes) do
+		if n.type ~= "ClassStart" and n.type ~= "AscendClassStart" then t_insert(nodes, id) end
+		if n.allocMode and n.allocMode > 0 then sets = sets or {}; sets[tostring(id)] = n.allocMode end
+	end
+	local function named(list, skip) local out = {}; for id, c in pairs(list or {}) do if type(id) == "number" and c.name and id ~= skip then t_insert(out, { id = id, name = c.name }) end end; t_sort(out, function(a, b) return a.id < b.id end); return out end
+	local used, ascendancy, second, _, w1, w2, w3 = spec:CountAllocNodes()
+	local spent = used + ascendancy + (w1 and second or 0)
+	if w1 then used = used - (w1 + w2 + w3 - m_max(w1, w2, w3)) else ascendancy = ascendancy - second end
+	local grownLinks = {}
+	for _, l in ipairs(links) do t_insert(grownLinks, l) end
+	return {
+		nodes = nodes, sets = sets, own = next(own) and own or nil, grown = #grown > 0 and { nodes = grown, links = grownLinks } or nil,
+		spent = spent, used = used, points = build.characterLevel - 1 + (isPoe2 and 24 or 23) + granted(spec, "ExtraPoints"), ascendancyUsed = ascendancy, ascendancyPoints = 8, secondUsed = second,
+		setUsed = w1 and { w1, w2 } or nil, setPoints = isPoe2 and (build.maxWeaponSets or 24) + granted(spec, "PassivePointsToWeaponSetPoints") or nil,
+		class = spec.curClassName, start = spec.curClass.startNodeId, ascendancy = spec.curAscendClassId or 0, ascendancies = named(spec.curClass.classes, 0),
+		second = spec.curSecondaryAscendClassId or 0, seconds = named(spec.tree.alternate_ascendancies, 0),
+	}
+end
+
+-- The tree of the build after some changes: what it becomes, what all of them do together (total) and what the last one adds (step).
+-- With `options`, only what the last change does with each of those values.
+function commands.draft(q)
+	local calc, before = calculator()
+	local edits, count, attribute, context = q.edits or {}, #(q.edits or {}), attributeFor(before), ""
+	for _, e in ipairs(q.wear or {}) do context = context .. e.slot .. e.raw end
+	local function measure(n)
+		local d = draftTo(edits, n, attribute)
+		local r = d.seen[n] and d.seen[n][context]
+		if not r then
+			-- jewels follow what is worn for this question
+			d.spec.jewels = build.spec.jewels
+			r = profile(calc({ spec = d.spec }))
+			d.seen[n] = d.seen[n] or {}
+			d.seen[n][context] = r
+		end
+		return r, d
+	end
+	local start = count > 0 and measure(count - 1) or nil
+	if q.options then
+		local last, list = edits[count], {}
+		for i, v in ipairs(q.options) do
+			local e = {}
+			for k, x in pairs(last) do e[k] = x end
+			e.value = v
+			edits[count] = e
+			local r, d = measure(count)
+			list[i] = d.done[count] and finish(start, change(start, r, q.weight)) or false
+		end
+		return { list = list }
+	end
+	local r, d = measure(count)
+	local out, skipped = draftView(d.spec), {}
+	for i = 1, count do if not d.done[i] then t_insert(skipped, i - 1) end end
+	out.skipped = #skipped > 0 and skipped or nil
+	if d.lost[count] then out.lost, out.lostGrown = unpack(d.lost[count]) end
+	if count > 0 then
+		out.total = finish(before, change(before, r, q.weight))
+		out.step = finish(start, change(start, r, q.weight))
+	end
+	return out
 end
 
 -- a pasted item against everything it could replace
@@ -1217,22 +1546,34 @@ local function recipeAllowed(recipe, allowed)
 	end
 	return true
 end
+-- Goes through a long list a bit at a time: a question with a `budget` in seconds stops there and says where to go on from,
+-- so that whoever asks something quick in the meantime does not wait for the end.
+local function inParts(q, list, each)
+	local began = os.clock()
+	for i = q.from or 1, #list do
+		each(list[i])
+		if q.budget and i < #list and os.clock() - began > q.budget then return i + 1 end
+	end
+end
 -- the best anoint for an amulet; `allowed` holds the oils that can be paid for
-local function rankAnoints(calc, before, amulet, weight, allowed)
+local function rankAnoints(calc, before, amulet, weight, allowed, q)
 	local bare = newItem(amulet:BuildRaw())
 	bare.enchantModLines = {}
 	bare:BuildAndParseRaw()
 	bare:BuildModList()
-	local seen, out = {}, {}
-	for _, node in pairs(build.spec.tree.nodes) do
+	local seen, out, list = {}, {}, {}
+	for _, node in ordered(build.spec.tree.nodes) do
 		if node.recipe and #node.recipe > 0 and node.modKey ~= "" and not seen[node.dn] and not build.spec.allocNodes[node.id] and recipeAllowed(node.recipe, allowed) then
 			seen[node.dn] = true
-			local d = delta(before, calc({ repSlotName = "Amulet", repItem = bare, addNodes = { [node] = true } }), weight)
-			d.name, d.id, d.lines, d.recipe = node.dn, node.id, node.sd, node.recipe
-			t_insert(out, d)
+			t_insert(list, node)
 		end
 	end
-	return out
+	local next = inParts(q or {}, list, function(node)
+		local d = delta(before, calc({ repSlotName = "Amulet", repItem = bare, addNodes = { [node] = true } }), weight)
+		d.name, d.id, d.lines, d.recipe = node.dn, node.id, node.sd, node.recipe
+		t_insert(out, d)
+	end)
+	return out, next
 end
 
 -- the version of a unique that suits the build, when it exists in several
@@ -1769,21 +2110,19 @@ end
 
 ---------------------------------------------------------------- tree and gems
 
--- PoE 2: travel nodes give an attribute of choice. Take the one the build lacks, otherwise Strength like Path of Building.
-local function attributeFor(p) return p.LackDex > 0 and "Dexterity" or p.LackInt > 0 and "Intelligence" or "Strength" end
 -- the nodes to take for a node, with attributes chosen on copies so that the build is not touched
-local function pathOf(node, attribute)
+local function pathOf(spec, node, attribute)
 	local path, ids, choices = {}, {}, 0
 	for _, n in pairs(node.path or {}) do
 		t_insert(ids, n.id)
-		local source = n.isAttribute and build.spec.tree.nodes[n.id]
+		local source = n.isAttribute and spec.tree.nodes[n.id]
 		if source then
 			choices = choices + 1
 			for _, option in ipairs(source.options) do
 				if option.dn == attribute or option.name == attribute then
 					n = copyTableSafe(source, true, true)
-					build.spec:ReplaceNode(n, option)
-					build.spec.tree:ProcessStats(n)
+					spec:ReplaceNode(n, option)
+					spec.tree:ProcessStats(n)
 					break
 				end
 			end
@@ -1794,13 +2133,16 @@ local function pathOf(node, attribute)
 end
 
 function commands.nodes(q)
-	local calc, before = calculator()
+	local calc, start = calculator()
+	local spec, calc, before = onDraft(q, calc, start)
 	local attribute = attributeFor(before)
-	local add, drop = {}, {}
-	for _, node in pairs(build.spec.nodes) do
-		if (node.type == "Notable" or node.type == "Keystone") and node.modKey ~= "" and not node.ascendancyName then
-			if not node.alloc and node.path and node.pathDist and node.pathDist <= q.distance then
-				local path, ids, choices = pathOf(node, attribute)
+	local add, drop, list = {}, {}, {}
+	for _, node in ordered(spec.nodes) do
+		if (node.type == "Notable" or node.type == "Keystone") and node.modKey ~= "" and not node.ascendancyName and (node.alloc or node.path and node.pathDist and node.pathDist <= q.distance) then t_insert(list, node) end
+	end
+	local next = inParts(q, list, function(node)
+			if not node.alloc then
+				local path, ids, choices = pathOf(spec, node, attribute)
 				local d = delta(before, calc({ addNodes = path }), q.weight)
 				d.name, d.id, d.path, d.kind, d.points, d.lines = node.dn, node.id, ids, node.type, node.pathDist, node.sd
 				if choices > 0 then d.choices, d.attribute = choices, attribute end
@@ -1814,8 +2156,7 @@ function commands.nodes(q)
 					if #d.problems == 0 then t_insert(drop, d) end
 				end
 			end
-		end
-	end
+	end)
 	local function perPoint(a, b) return a.score / a.points > b.score / b.points end
 	t_sort(add, perPoint)
 	t_sort(drop, perPoint)
@@ -1823,23 +2164,24 @@ function commands.nodes(q)
 	while #drop > 15 do table.remove(drop) end
 	for _, d in ipairs(add) do finish(before, d) end
 	for _, d in ipairs(drop) do finish(before, d) end
-	return { add = add, drop = drop }
+	return { add = add, drop = drop, next = next }
 end
 
 function commands.anoints(q)
 	local calc, before = calculator()
 	local amulet = itemIn("Amulet")
 	if not amulet then error("nella build non c'è un amuleto") end
-	local out = rankAnoints(calc, before, amulet, q.weight)
+	local out, next = rankAnoints(calc, before, amulet, q.weight, nil, q)
 	t_sort(out, function(a, b) return a.score > b.score end)
 	while #out > 40 do table.remove(out) end
 	for _, d in ipairs(out) do finish(before, d) end
-	return { list = out, current = amulet.enchantModLines and amulet.enchantModLines[1] and strip(amulet.enchantModLines[1].line):gsub("^Allocates ", "") or nil }
+	return { list = out, next = next, current = amulet.enchantModLines and amulet.enchantModLines[1] and strip(amulet.enchantModLines[1].line):gsub("^Allocates ", "") or nil }
 end
 
 -- changes of tree, gems or anoint, each seen as a whole: { alloc = id, dealloc = { id, ... } }, { gem = { name, replaces } } or { anoint = name }
 function commands.measure(q)
-	local calc, before = calculator()
+	local calc, start = calculator()
+	local spec, calc, before = onDraft(q, calc, start)
 	local out = {}
 	for i, t in ipairs(q.list) do
 		local o
@@ -1857,12 +2199,12 @@ function commands.measure(q)
 		else
 			local how = {}
 			if t.alloc then
-				local node = build.spec.nodes[t.alloc]
-				how.addNodes = node and pathOf(node, attributeFor(before)) or {}
+				local node = spec.nodes[t.alloc]
+				how.addNodes = node and pathOf(spec, node, attributeFor(before)) or {}
 			end
 			if t.dealloc then
 				how.removeNodes = {}
-				for _, id in ipairs(t.dealloc) do for _, n in pairs((build.spec.nodes[id] or {}).depends or {}) do how.removeNodes[n] = true end end
+				for _, id in ipairs(t.dealloc) do for _, n in pairs((spec.nodes[id] or {}).depends or {}) do how.removeNodes[n] = true end end
 			end
 			if t.anoint and itemIn("Amulet") then
 				local bare = newItem(itemIn("Amulet"):BuildRaw())

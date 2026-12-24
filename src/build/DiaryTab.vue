@@ -22,7 +22,7 @@ const moved = (i: number) => {
   const l = effects(diff)
   return { dps: was.DPS ? (now.DPS / was.DPS - 1) * 100 : 0, ehp: was.TotalEHP ? (now.TotalEHP / was.TotalEHP - 1) * 100 : 0, good: l.filter(e => e.good).slice(0, 4), bad: l.filter(e => !e.good).slice(0, 4) }
 }
-const KIND: Record<DiaryEntry['kind'], string> = { inizio: 'inizio', modifica: 'modifica', item: 'item', gemme: 'gemme', albero: 'albero', ripristino: 'ritorno' }
+const KIND: Record<DiaryEntry['kind'], string> = { inizio: 'inizio', modifica: 'modifica', item: 'item', gemme: 'gemme', albero: 'albero', versione: 'versione', ripristino: 'ritorno' }
 const what = (c: DiaryChange) => (c.kind === 'item' ? slotName(c.slot!, c.base ? { base: c.base } : null) : c.kind === 'gemme' ? `Gemme di ${c.slot}` : c.kind === 'albero' ? 'Albero' : c.kind === 'livello' ? 'Livello' : 'Abilità principale')
 const reload = async () => { diary.data.value = await api<DiaryEntry[]>(`/diary?id=${b.entry.value!.id}`) }
 const note = (d: DiaryEntry, v: string) => b.run(async () => { await api('/diary', { id: d.id, note: v }); await reload() })

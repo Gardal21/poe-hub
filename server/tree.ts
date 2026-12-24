@@ -5,7 +5,7 @@ import { getBuild, loaded } from './builds.ts'
 import { DATA } from './config.ts'
 import { askBuild, engineInfo } from './engine.ts'
 
-const FORMAT = 1
+const FORMAT = 2
 /** Shape of the passive tree used by a build; the same for every build on that version. */
 export async function treeOf(id: unknown): Promise<TreeData> {
   const row = getBuild(id), l = loaded(row)

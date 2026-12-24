@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { computed, onActivated, onUnmounted, reactive, ref } from 'vue'
-import type { AppState, Entry, Game, GameState, LeagueDiff, Market, Strategy } from '../../shared/types.ts'
+import type { AppState, Entry, Game, GameState, LeagueDiff, Market, SavedAtlas, Strategy } from '../../shared/types.ts'
+import AtlasTab from '../farming/AtlasTab.vue'
 import { api, farmStats, num, tone, when } from '../lib.ts'
 import Board from '../ui/Board.vue'
 
-const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
+const props = defineProps<{ game: Game; state: GameState; app: AppState; sub: string }>()
 const cfg = props.state.config
 const leagueName = (id: string) => cfg.leagues.find(l => l.id === id)?.name ?? id
 
 const strategies = ref<Strategy[]>([])
+const trees = ref<SavedAtlas[]>([])
+/** "atlas", or "atlas-3" to open one of the saved trees */
+const atlas = computed(() => props.sub.startsWith('atlas'))
+const treeOf = (s: Strategy) => trees.value.find(t => t.id === s.atlas)
 const market = ref<Market | null>(null)
 const gone = ref(new Set<string>())
 const error = ref('')
@@ -18,7 +23,7 @@ const showArchived = ref(false)
 async function run(f: () => Promise<unknown>) {
   try { await f(); error.value = '' } catch (e) { error.value = (e as Error).message }
 }
-const load = async () => { strategies.value = await api<Strategy[]>(`/strategies?game=${props.game}`) }
+const load = async () => { [strategies.value, trees.value] = await Promise.all([api<Strategy[]>(`/strategies?game=${props.game}`), api<SavedAtlas[]>(`/atlas/saved?game=${props.game}`)]) }
 onActivated(() => run(async () => { 
   const [m, d] = await Promise.all([api<Market>(`/market?game=${props.game}`), api<LeagueDiff>(`/diff?game=${props.game}`), load()])
   market.value = m
@@ -34,10 +39,10 @@ const open = computed(() => ranked.value.find(r => r.s.id === openId.value) ?? n
 const archivedCount = computed(() => strategies.value.filter(s => s.archived).length)
 
 // --- strategy form
-const form = reactive({ on: false, id: 0, name: '', notes: '', link: '' })
-const edit = (s?: Strategy) => Object.assign(form, { on: true, id: s?.id ?? 0, name: s?.name ?? '', notes: s?.notes ?? '', link: s?.link ?? '' })
+const form = reactive({ on: false, id: 0, name: '', notes: '', link: '', atlas: null as number | null })
+const edit = (s?: Strategy) => Object.assign(form, { on: true, id: s?.id ?? 0, name: s?.name ?? '', notes: s?.notes ?? '', link: s?.link ?? '', atlas: s?.atlas ?? null })
 const saveStrategy = () => run(async () => {
-  const { id } = await api<{ id: number }>('/strategies', { game: props.game, id: form.id || undefined, name: form.name, notes: form.notes, link: form.link, archived: strategies.value.find(s => s.id === form.id)?.archived })
+  const { id } = await api<{ id: number }>('/strategies', { game: props.game, id: form.id || undefined, name: form.name, notes: form.notes, link: form.link, atlas: form.atlas, archived: strategies.value.find(s => s.id === form.id)?.archived })
   form.on = false
   openId.value = id
   await load()
@@ -93,13 +98,17 @@ const PANELS = computed(() => [{ id: 'list', title: 'Le tue strategie', w: 5 }, 
 
 <template>
   <p v-if="error" class="notice" role="alert">{{ error }}</p>
-  <Board id="farming" :panels="PANELS">
+  <div class="parts"><nav class="segmented" aria-label="Parti del farming"><a :href="`#${game}/farming`" :aria-current="atlas ? undefined : 'page'">Strategie</a><a :href="`#${game}/farming/atlas`" :aria-current="atlas ? 'page' : undefined">Albero dell'atlas</a></nav></div>
+  <AtlasTab v-if="atlas" :game="game" :league="cfg.current" :league-name="leagueName" :strategies="strategies" :wanted="Number(sub.split('-')[1]) || null" @changed="run(load)" />
+  <Board v-else id="farming" :panels="PANELS">
     <template #list-tools><button class="primary" @click="edit()">Nuova strategia</button></template>
     <template #list><div class="stack">
       <form v-if="form.on" class="stack form" @submit.prevent="saveStrategy">
         <label>Nome <input v-model="form.name" required maxlength="80" placeholder="Es. Essenze con Crystal Resonance" /></label>
         <label>Atlante, mappe, appunti <textarea v-model="form.notes" rows="4" /></label>
-        <label>Link a guida o albero dell'atlas <input v-model="form.link" type="url" placeholder="https://" /></label>
+        <label>Albero dell'atlas <select v-model="form.atlas"><option :value="null">Nessuno</option><option v-for="t in trees" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
+        <p v-if="!trees.length" class="muted small">Per sceglierne uno, prima salvalo in <a :href="`#${game}/farming/atlas`">Albero dell'atlas</a>.</p>
+        <label>Link a una guida <input v-model="form.link" type="url" placeholder="https://" /></label>
         <div class="row"><button class="primary">Salva strategia</button><button type="button" class="quiet" @click="form.on = false">Annulla</button></div>
       </form>
       <p v-if="!ranked.length && !form.on" class="empty">{{ showArchived ? 'Nessuna strategia archiviata.' : 'Crea la prima strategia, poi registra le sessioni: l\'hub calcola quanti divine all\'ora ti rende davvero.' }}</p>
@@ -134,6 +143,7 @@ const PANELS = computed(() => [{ id: 'list', title: 'Le tue strategie', w: 5 }, 
         </dl>
         <p v-if="open.stats && open.stats.hours < 5" class="muted small">Con meno di 5 ore registrate un singolo drop fortunato può falsare la media.</p>
         <p v-if="open.s.notes" class="notes">{{ open.s.notes }}</p>
+        <p v-if="treeOf(open.s)"><a :href="`#${game}/farming/atlas-${open.s.atlas}`">Albero dell'atlas: {{ treeOf(open.s)!.name }}</a></p>
         <a v-if="open.s.link" :href="open.s.link" target="_blank" rel="noopener noreferrer">Apri la guida</a>
       </div>
     </template>
@@ -190,6 +200,7 @@ const PANELS = computed(() => [{ id: 'list', title: 'Le tue strategie', w: 5 }, 
 </template>
 
 <style scoped>
+.parts { margin-bottom: 1rem; }
 .form { border-top: 1px solid var(--line); padding-top: 1rem; }
 .list .meter { margin-top: .35rem; } .list button > span:first-child { flex: 1; }
 .list button { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 1rem; text-align: left; white-space: normal; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: .7rem .5rem; }

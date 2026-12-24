@@ -4,7 +4,8 @@ import path from 'node:path'
 import type { AppState, Game, GameState } from '../shared/types.ts'
 import { GAMES, HOUR, ROOT, currentLeague, dayOf, registry, saveRegistry, startOf } from './config.ts'
 import { artFile } from './art.ts'
-import { addBuild, buildSummary, convert, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade } from './builds.ts'
+import { atlasChoice, atlasData, listAtlases, saveAtlas } from './atlas.ts'
+import { addBuild, buildSummary, chooseVersion, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade, treeFrom } from './builds.ts'
 import { craftBases } from './craft.ts'
 import { planFor, playFor, poolFor } from './craftjobs.ts'
 import { db } from './db.ts'
@@ -67,6 +68,11 @@ const routes: Record<string, Handler> = {
   'POST /api/strategies/delete': (_, b) => remove('strategies', b.id),
   'POST /api/sessions': (_, b) => saveSession(b, market(asGame(b.game)).divPrice),
   'POST /api/sessions/delete': (_, b) => remove('sessions', b.id),
+  'GET /api/atlas': q => atlasData(asGame(q.get('game'))),
+  'GET /api/atlas/choice': q => atlasChoice(asGame(q.get('game')), Number(q.get('node'))),
+  'GET /api/atlas/saved': q => listAtlases(asGame(q.get('game'))),
+  'POST /api/atlas/saved': (_, b) => saveAtlas(b),
+  'POST /api/atlas/delete': (_, b) => remove('atlases', b.id),
   'POST /api/leagues': (_, b) => addLeague(b),
   'GET /api/pob-files': q => pobFiles(asGame(q.get('game'))),
   'GET /api/builds': q => listBuilds(asGame(q.get('game'))),
@@ -74,9 +80,12 @@ const routes: Record<string, Handler> = {
   'POST /api/builds/edit': (_, b) => editBuild(b),
   'POST /api/builds/delete': (_, b) => deleteBuild(b.id),
   'POST /api/builds/convert': (_, b) => convert(b.id),
+  'POST /api/builds/version': (_, b) => chooseVersion(b),
+  'POST /api/build/tree-from': (_, b) => treeFrom(b),
   'GET /api/build': q => buildSummary(q.get('id')),
   'POST /api/build/run': (_, b, signal) => run(b, signal),
   'POST /api/build/code': (_, b) => changedCode(b),
+  'POST /api/build/copy': (_, b) => copyWith(b),
   'GET /api/refs': q => refsState(q.get('id')),
   'POST /api/refs': (_, b) => addRefs(b),
   'POST /api/refs/delete': (_, b) => deleteRef(b),

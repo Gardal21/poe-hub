@@ -3,6 +3,7 @@ import { type Row, encode, getBuild, loaded } from './builds.ts'
 import { db } from './db.ts'
 import { askBuild, type Loaded } from './engine.ts'
 import { BadRequest } from './errors.ts'
+import { versionsOf, withGroup } from './versions.ts'
 
 interface Saved { id: number; build_id: number; at: string; kind: DiaryEntry['kind']; title: string; note: string; state: string; changes: string; xml: string; key: string }
 
@@ -58,9 +59,11 @@ export function titleOf(changes: DiaryChange[]) {
 const lastOf = (id: number, n = 0) => db.prepare('SELECT * FROM diary WHERE build_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?').get(id, n) as Saved | undefined
 function insert(row: Row, l: Loaded, state: BuildState, kind: DiaryEntry['kind'], title: string, changes: DiaryChange[]) {
   db.prepare('INSERT INTO diary (build_id, at, kind, title, state, changes, xml, key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(row.id, new Date().toISOString(), kind, title, JSON.stringify(state), JSON.stringify(changes), l.xml, l.key)
+    .run(row.id, new Date().toISOString(), kind, title, JSON.stringify(state), JSON.stringify(changes), withMain(l), l.key)
 }
 
+/** The main skill is kept apart from the build: written into the text, going back to it finds the same numbers. */
+const withMain = (l: Loaded) => (l.group ? withGroup(l.xml, l.group) : l.xml)
 const SESSION = 30 * 60_000
 /** Writes a line in the diary when the build is no longer the one of the last line. */
 export function record(row: Row, l: Loaded, s: BuildSummary, kind: DiaryEntry['kind'] = 'modifica', title?: string) {
@@ -69,15 +72,21 @@ export function record(row: Row, l: Loaded, s: BuildSummary, kind: DiaryEntry['k
   const state = stateOf(s)
   if (!last) return insert(row, l, state, 'inizio', 'Inizio del diario', [])
   const changes = compareStates(JSON.parse(last.state), state)
-  if (!changes.length && kind === 'modifica') { // an option or a note changed: not worth a line, but remember it was seen
-    db.prepare('UPDATE diary SET key = ?, xml = ?, state = ? WHERE id = ?').run(l.key, l.xml, JSON.stringify(state), last.id)
+  if (!changes.length && (kind === 'modifica' || kind === 'versione')) { // an option or a note changed: not worth a line, but remember it was seen
+    db.prepare('UPDATE diary SET key = ?, xml = ?, state = ? WHERE id = ?').run(l.key, withMain(l), JSON.stringify(state), last.id)
     return
   }
   // several saves in Path of Building in a row are one change
   const before = lastOf(row.id, 1)
-  if (kind === 'modifica' && last.kind === 'modifica' && !last.note && before && Date.now() - Date.parse(last.at) < SESSION) {
+  if ((kind === 'modifica' || kind === 'versione') && last.kind === kind && !last.note && before && Date.now() - Date.parse(last.at) < SESSION) {
     const all = compareStates(JSON.parse(before.state), state)
-    db.prepare('UPDATE diary SET at = ?, title = ?, state = ?, changes = ?, xml = ?, key = ? WHERE id = ?').run(new Date().toISOString(), titleOf(all), JSON.stringify(state), JSON.stringify(all), l.xml, l.key, last.id)
+    // gone to another tree and come back: nothing to tell
+    if (!all.length && kind === 'versione') {
+      db.prepare('DELETE FROM diary WHERE id = ?').run(last.id)
+      db.prepare('UPDATE diary SET key = ?, xml = ?, state = ? WHERE id = ?').run(l.key, withMain(l), JSON.stringify(state), before.id)
+      return
+    }
+    db.prepare('UPDATE diary SET at = ?, title = ?, state = ?, changes = ?, xml = ?, key = ? WHERE id = ?').run(new Date().toISOString(), title ?? titleOf(all), JSON.stringify(state), JSON.stringify(all), withMain(l), l.key, last.id)
     return
   }
   insert(row, l, state, kind, title ?? titleOf(changes), changes)
@@ -105,15 +114,15 @@ export async function change(b: any) {
   const row = getBuild(b.id)
   if (row.file) throw new BadRequest('Questa build è un file di Path of Building: fai lì il cambio e salva, il diario lo registra da solo.')
   await askBuild(row.game, loaded(row), null).then(s => record(row, loaded(row), s))
-  const { items, gem, groups, alloc, dealloc, anoint } = b
-  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, gem, groups, alloc, dealloc, anoint } as { cmd: string })
+  const { items, gem, groups, alloc, dealloc, anoint, edits } = b
+  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, gem, groups, alloc, dealloc, anoint, edits } as { cmd: string })
   return replace(row, after.xml, items?.length ? 'item' : gem || groups?.length ? 'gemme' : 'albero')
 }
 
 /** The build with some changes made, as a code for Path of Building; the one in the hub stays as it is. */
 export async function changedCode(b: any) {
-  const row = getBuild(b.id), { items, groups } = b
-  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, groups } as { cmd: string })
+  const row = getBuild(b.id), { items, groups, edits } = b
+  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, groups, edits } as { cmd: string })
   return { code: encode(after.xml) }
 }
 
@@ -121,6 +130,8 @@ export async function changedCode(b: any) {
 export async function restore(b: any) {
   const old = entry(b.id), row = getBuild(old.build_id)
   if (row.file) throw new BadRequest('Questa build è un file di Path of Building: puoi copiarne la versione, non ripristinarla da qui.')
+  // the main skill is a place in a list of gems: in another list it means something else
+  if (versionsOf(old.xml).now.gems !== versionsOf(row.xml!).now.gems) db.prepare('UPDATE builds SET main_group = NULL WHERE id = ?').run(row.id)
   return replace(row, old.xml, 'ripristino', `Ritorno a «${old.title.replace(/^Ritorno a «(.*)»$/, '$1')}»`)
 }
 

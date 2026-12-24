@@ -1,17 +1,29 @@
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import zlib from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { forget } from '../server/answers.ts'
-import { addBuild, buildSummary as summaryOf, getBuild, loaded, convert, deleteBuild, deleteUpgrade, editBuild, listBuilds, listGear, listUpgrades, run, saveUpgrade } from '../server/builds.ts'
+import { addBuild, buildSummary as summaryOf, chooseVersion, getBuild, loaded, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, listBuilds, listGear, listUpgrades, run, saveUpgrade, treeFrom } from '../server/builds.ts'
+import { db } from '../server/db.ts'
 import { change, changedCode, editDiary, listDiary, restore } from '../server/diary.ts'
 import { askBuild, engineInfo, stopEngine, study } from '../server/engine.ts'
 import { type Study, metaFor, refsState, saveStudies } from '../server/refs.ts'
 import { treeOf } from '../server/tree.ts'
-import type { Game, Target } from '../shared/types.ts'
+import { writeTreeLink } from '../shared/treelink.ts'
+import type { Change, Game, NodeResult, Target, TreeDraft, TreeEdit, TreeNode } from '../shared/types.ts'
 import { RING_POE1, RING_POE2 } from './items.ts'
 
 export const xml = (g: Game) => fs.readFileSync(new URL(`fixtures/${g}.xml`, import.meta.url), 'utf8')
 export const code = (s: string) => zlib.deflateSync(s).toString('base64').replaceAll('+', '-').replaceAll('/', '_')
+
+/** The same build with a second tree still to be started, no gear for it, and its gems one place further down. */
+export const severalTrees = (g: Game) => {
+  const x = xml(g), [spec] = x.match(/<Spec [^>]*>[\s\S]*?<\/Spec>/)!, [gems] = x.match(/<Skill [\s\S]*?<\/Skill>/)!
+  return x.replace(spec, `${spec.replace('<Spec ', '<Spec title="Finale" ')}<Spec title="^2Primi passi {a}" ${spec.match(/ascend\S+ (?:ascend\S+ )?classId\S+(?: classInternalId\S+)?/)![0]} masteryEffects="" nodes="" treeVersion="${spec.match(/treeVersion="([^"]+)/)![1]}"></Spec>`)
+    .replace('</ItemSet>', '</ItemSet><ItemSet id="2" title="Niente {a}"></ItemSet>')
+    .replace('</SkillSet>', `</SkillSet><SkillSet id="2" title="Prime gemme {a}"><Skill enabled="true" label="" mainActiveSkill="1"></Skill>${gems}</SkillSet>`)
+}
 
 /** Always worked out again: a kept answer would hide a build that something has changed. */
 const buildSummary = (id: number) => { forget(); return summaryOf(id) }
@@ -200,7 +212,117 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     const t = await treeOf(id), known = new Set(t.nodes.map(n => n.id))
     expect(t.nodes.length).toBeGreaterThan(1500)
     expect(t.links.every(([a, b]) => known.has(a) && known.has(b))).toBe(true)
-    expect((await buildSummary(id)).nodes.filter(n => !known.has(n.id))).toEqual([])
-    deleteBuild(id)
+    // what grows from a cluster jewel is not part of the tree
+    expect((await buildSummary(id)).nodes.filter(n => !known.has(n.id) && n.id < 65536)).toEqual([])
   }, 60_000)
+  it.skipIf(!has)('tries changes of the tree on a draft, then makes them', async () => {
+    const s = await buildSummary(id), tree = await treeOf(id)
+    const draft = async (...edits: TreeEdit[]) => await run({ id, cmd: 'draft', params: { edits } }) as TreeDraft
+    const ids = (d: { nodes: { id: number }[] | number[] }) => d.nodes.map(n => (typeof n === 'number' ? n : n.id)).sort((a, b) => a - b)
+    const start = await draft()
+    expect(ids(start)).toEqual(ids(s))
+    expect([start.used, start.points]).toEqual([s.passives, s.points])
+    // what a node does is what the suggestions said, and costs the points they said
+    const { add, drop } = await run({ id, cmd: 'nodes', params: { distance: 5 } }) as { add: NodeResult[]; drop: NodeResult[] }
+    const take: TreeEdit = { act: 'take', id: add[0].id }, leave: TreeEdit = { act: 'drop', id: drop.find(d => !d.path.some(n => add[0].path.includes(n)))!.id }
+    const one = await draft(take)
+    expect(one.used).toBe(start.used + add[0].points)
+    expect(one.total!.dps).toBeCloseTo(add[0].dps, 1)
+    expect(one.total!.ehp).toBeCloseTo(add[0].ehp, 1)
+    // going back leaves nothing behind, and what cannot be done is said
+    expect(ids(await draft(leave))).not.toContain(leave.id)
+    const again = await draft()
+    expect(ids(again)).toEqual(ids(start))
+    expect(again.own).toEqual(start.own)
+    expect((await draft(take, { act: 'take', id: add[0].id })).skipped).toEqual([1])
+    // a node with a choice: a mastery next to a notable taken in PoE 1, an attribute already taken in PoE 2
+    const has = new Set(start.nodes), beside = (n: TreeNode) => tree.links.some(([a, b]) => (a === n.id && has.has(b)) || (b === n.id && has.has(a)))
+    const node = tree.nodes.find(n => n.options && (g === 'poe1' ? n.type === 'Mastery' && !has.has(n.id) && beside(n) : has.has(n.id) && start.own?.[n.id]?.pick))!
+    const option = node.options!.find(o => o.value !== start.own?.[node.id]?.pick)!, pick: TreeEdit = { act: g === 'poe1' ? 'take' : 'choose', id: node.id, value: option.value }
+    const picked = await draft(take, pick)
+    expect(picked.skipped).toBeUndefined()
+    expect(picked.own![node.id]).toMatchObject({ pick: option.value, lines: option.lines })
+    const values = (await run({ id, cmd: 'draft', params: { edits: [take, pick], options: node.options!.map(o => o.value) } })).list as (Change | false)[]
+    expect((values[node.options!.indexOf(option)] as Change).score).toBeCloseTo(picked.step!.score, 3)
+    // the ascendancy can change, and an empty tree can be filled again
+    const other = start.ascendancies.find(a => a.id !== start.ascendancy)!
+    expect(await draft({ act: 'ascend', value: other.id })).toMatchObject({ ascendancy: other.id, ascendancyUsed: 0, used: start.used })
+    const near = tree.nodes.find(n => n.id === add[0].id)!
+    const empty = await draft({ act: 'clear' }), refilled = await draft({ act: 'clear' }, { act: 'take', id: near.id })
+    expect(empty.nodes).toEqual([])
+    expect(refilled.nodes).toContain(near.id)
+    // the build saved is the one that was promised, in a copy and in place
+    const edits = [take, leave, pick], end = await draft(...edits)
+    const copy = (await copyWith({ id, edits })).id
+    for (const at of [copy, id]) {
+      if (at === id) { editBuild({ id, active: true }); expect((await buildSummary(id)).profile).toEqual(s.profile); await change({ id, edits }) }
+      const now = await buildSummary(at)
+      expect(ids(now)).toEqual(ids(end))
+      expect((now.profile.DPS / s.profile.DPS - 1) * 100).toBeCloseTo(end.total!.dps, 1)
+      expect((now.profile.TotalEHP / s.profile.TotalEHP - 1) * 100).toBeCloseTo(end.total!.ehp, 1)
+    }
+    deleteBuild(copy)
+    deleteBuild(id)
+  }, 90_000)
+  it.skipIf(!has)('looks at another tree of the same code, with its gear and gems', async () => {
+    const several = severalTrees(g), at = (await addBuild({ game: g, code: code(several), name: 'Guida' })).id, start = await buildSummary(at)
+    expect(start.versions).toMatchObject({ tree: [{ name: 'Finale' }, { name: 'Primi passi', nodes: 0 }], now: { tree: 1, items: 1, gems: 1 } })
+    expect(await chooseVersion({ id: at, tree: 2 })).toEqual({ followed: ['items', 'gems'] })
+    const first = await buildSummary(at)
+    expect(first.versions!.now).toMatchObject({ tree: 2, items: 2, gems: 2 })
+    expect([first.passives, first.slots.filter(x => x.item).length, first.skill, first.mainGroup]).toEqual([0, 0, start.skill, 2])
+    expect(first.profile.TotalEHP).toBeLessThan(start.profile.TotalEHP)
+    expect(listDiary(at).map(d => d.kind)).toEqual(['versione', 'inizio'])
+    // only the gear: the page can say that it is not the one of this tree
+    await chooseVersion({ id: at, items: 1 })
+    expect((await buildSummary(at)).versions!.apart).toEqual(['items'])
+    // back where it was, and nothing to tell
+    await chooseVersion({ id: at, tree: 1, gems: 1 })
+    const back = await buildSummary(at)
+    expect([back.profile, back.mainGroup, back.versions]).toEqual([start.profile, start.mainGroup, start.versions])
+    expect(listDiary(at).map(d => d.kind)).toEqual(['inizio'])
+    await expect(chooseVersion({ id: at, tree: 5 })).rejects.toThrow('non è più nella build')
+    // a build in a file of Path of Building: the file stays as it is
+    const file = path.join(os.tmpdir(), `poe-hub-${process.pid}-${g}.xml`)
+    fs.writeFileSync(file, several)
+    try {
+      db.prepare('UPDATE builds SET file = ?, xml = NULL WHERE id = ?').run(file, at)
+      await chooseVersion({ id: at, tree: 2 })
+      const linked = await buildSummary(at)
+      expect([linked.profile, linked.versions!.now]).toEqual([first.profile, first.versions!.now])
+      await chooseVersion({ id: at, tree: 1, items: 1, gems: 1 })
+      expect(getBuild(at).versions).toBeNull()
+      expect((await buildSummary(at)).profile).toEqual(start.profile)
+      expect(fs.readFileSync(file, 'utf8')).toBe(several)
+    } finally { fs.rmSync(file); deleteBuild(at) }
+  }, 90_000)
+  it.skipIf(!has)('takes only the tree out of a link or of another code', async () => {
+    const at = (await addBuild({ game: g, code: code(severalTrees(g)), name: 'Solo albero' })).id, whole = await buildSummary(at)
+    await chooseVersion({ id: at, tree: 2, items: 1, gems: 1 })
+    const draft = async (...edits: TreeEdit[]) => await run({ id: at, cmd: 'draft', params: { edits } }) as TreeDraft
+    const sorted = (l: number[]) => [...l].sort((a, b) => a - b), want = sorted(whole.nodes.map(n => n.id)), before = await buildSummary(at)
+    expect(before.passives).toBe(0)
+    const own = await treeFrom({ id: at, text: code(xml(g)) }), edit: TreeEdit = { act: 'import', value: own.value }, got = await draft(edit)
+    expect(got.skipped ?? got.lost).toBeUndefined()
+    expect([sorted(got.nodes), got.used]).toEqual([want, whole.passives])
+    // the official format, as other planners write it
+    const spec = xml(g).match(/<Spec [^>]*>/)![0], number = (name: string) => Number(spec.match(new RegExp(` ${name}="(\\d+)`))![1])
+    const picks = Object.fromEntries([...spec.matchAll(/\{(\d+),(\d+)\}/g)].map(m => [m[1], Number(m[2])]))
+    const link = writeTreeLink('passive-skill-tree', { class: number('classId'), ascendancy: number('ascendClassId'), nodes: want.filter(n => n < 65536), picks })
+    const { value } = await treeFrom({ id: at, text: link }), linked = await draft({ act: 'import', value, attribute: 'Dexterity' })
+    expect([sorted(linked.nodes), linked.class, linked.ascendancy]).toEqual([want, got.class, got.ascendancy])
+    if (g === 'poe2') expect(Object.values(linked.own!).some(o => o.pick === 'Dexterity')).toBe(true)
+    // nodes this tree does not have are left out and counted, and a tree of something else is refused
+    const wrong = [1, 2, 3]
+    expect((await draft({ act: 'import', value: (await treeFrom({ id: at, text: writeTreeLink('passive-skill-tree', { class: 0, nodes: [...want.filter(n => n < 65536), ...wrong], picks }) })).value })).lost).toBe(3)
+    const strange = await draft({ act: 'import', value: (await treeFrom({ id: at, text: writeTreeLink('passive-skill-tree', { class: 0, nodes: wrong }) })).value })
+    expect([strange.skipped, strange.used]).toEqual([[0], 0])
+    // saved, it is the same build
+    await change({ id: at, edits: [edit] })
+    const now = await buildSummary(at)
+    expect([sorted(now.nodes.map(n => n.id)), now.profile]).toEqual([want, whole.profile])
+    for (const [text, says] of [['', 'Incolla'], ['ciao', 'non valido'], ['https://poeplanner.com/abc', 'Non riconosco'], ['https://www.pathofexile.com/fullscreen-atlas-skill-tree/AAAABgAAAA==', 'atlas'], [link.slice(0, -40), 'incompleto'], [writeTreeLink('passive-skill-tree', { class: 1, nodes: [] }), 'vuoto'], [code(xml(g === 'poe1' ? 'poe2' : 'poe1')), 'build di PoE']])
+      await expect(treeFrom({ id: at, text })).rejects.toThrow(says)
+    deleteBuild(at)
+  }, 90_000)
 })

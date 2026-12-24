@@ -13,8 +13,10 @@ import { BadRequest, asGame } from './errors.ts'
 import { record } from './diary.ts'
 import { market } from './market.ts'
 import { targetItems } from './targets.ts'
+import { readTreeLink } from '../shared/treelink.ts'
+import { goesWith, keep, KINDS, treeText, using, versionsOf, withGroup, withKept, type Choice } from './versions.ts'
 
-export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; weight: number; active: number; prefs: string }
+export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; weight: number; active: number; prefs: string; versions: string | null }
 
 /** Folders where Path of Building keeps its builds, including a custom one set in its options. */
 function folders(g: Game) {
@@ -135,8 +137,10 @@ export function loaded(row: Row): Loaded {
     // read again every time: changes saved in Path of Building show up here
     try { xml = fs.readFileSync(row.file, 'utf8') } catch { throw new BadRequest(`Il file di "${row.name}" non c'è più. Elimina la build e importala di nuovo.`) }
   }
-  return { key: createHash('sha1').update(`${row.main_group}\n${xml}`).digest('hex'), xml: xml!, group: row.main_group }
+  if (row.file && row.versions) xml = withKept(xml!, JSON.parse(row.versions))
+  return asLoaded(xml!, row.main_group)
 }
+const asLoaded = (xml: string, group: number | null): Loaded => ({ key: createHash('sha1').update(`${group}\n${xml}`).digest('hex'), xml, group })
 
 export async function buildSummary(id: unknown): Promise<BuildSummary> {
   const row = getBuild(id), l = loaded(row)
@@ -145,23 +149,83 @@ export async function buildSummary(id: unknown): Promise<BuildSummary> {
   record(row, l, s)
   // the next question will need the build loaded: do it now, while the page is being looked at
   if (known) void askBuild(row.game, l, null, { quiet: true }).catch(() => {})
-  return s
+  const versions = versionsOf(l.xml)
+  return { ...s, key: l.key, ...([versions.tree, versions.items, versions.gems].some(v => v.length > 1) ? { versions } : {}) }
 }
 
-const COMMANDS = ['measure', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare', 'trial', 'gems', 'fits', 'catalog', 'gear']
+/** Looks at another tree of the same build, with the gear and gems that go with it, or at another set of either. */
+export async function chooseVersion(b: any) {
+  const row = getBuild(b.id), was = loaded(row), before = await buildSummary(row.id), { now, apart: _, ...lists } = versionsOf(was.xml)
+  const asked = Object.fromEntries(KINDS.filter(k => Number.isInteger(b[k])).map(k => [k, b[k]])) as Partial<Choice>
+  const want: Choice = { ...now, ...(asked.tree ? goesWith(was.xml, asked.tree) : {}), ...asked }, moved = KINDS.filter(k => want[k] !== now[k])
+  if (!moved.length) return { followed: [] }
+  const xml = using(was.xml, want)
+  let group = row.main_group
+  if (moved.includes('gems')) {
+    // the main skill was a place in the list of the other gems: the same skill here, or the one that hits hardest
+    const s = await askBuild(row.game, asLoaded(xml, null), null) as BuildSummary
+    group = s.groups.find(g => g.on && g.gems.some(x => !x.support && x.on && x.name === before.skill))?.index
+      ?? (await askBuild(row.game, asLoaded(xml, null), { cmd: 'strongest' }) as { group: number }).group
+  }
+  if (row.file) {
+    const kept = keep(fs.readFileSync(row.file, 'utf8'), want)
+    db.prepare('UPDATE builds SET versions = ?, main_group = ? WHERE id = ?').run(kept && JSON.stringify(kept), group, row.id)
+  } else if (moved.includes('gems')) db.prepare('UPDATE builds SET xml = ?, main_group = NULL WHERE id = ?').run(withGroup(xml, group!), row.id)
+  else db.prepare('UPDATE builds SET xml = ? WHERE id = ?').run(xml, row.id)
+  const after = getBuild(row.id), l = loaded(after), what = asked.tree ? 'tree' : moved.includes('items') ? 'items' : 'gems'
+  const name = lists[what].find(x => x.id === want[what])!.name
+  record(after, l, await askBuild(after.game, l, null) as BuildSummary, 'versione', { tree: moved.includes('tree') ? `Passaggio all'albero «${name}»` : `Equipaggiamento e gemme dell'albero «${name}»`, items: `Passaggio all'equipaggiamento «${name}»`, gems: `Passaggio alle gemme «${name}»` }[what])
+  return { followed: moved.filter(k => k !== what) }
+}
+
+/** Only the tree out of a link or of another build, ready to be tried on this one. */
+export async function treeFrom(b: any) {
+  const row = getBuild(b.id), text = String(b.text ?? '').trim()
+  if (!text) throw new BadRequest('Incolla un link o un codice.')
+  if (/atlas-skill-tree/.test(text)) throw new BadRequest('Questo è un albero dell\'atlas: importalo in Farming, nella scheda Albero dell\'atlas.')
+  let link: ReturnType<typeof readTreeLink>
+  try { link = readTreeLink(text) } catch (e) { throw new BadRequest((e as Error).message) }
+  const empty = () => new BadRequest('Questo albero è vuoto: non c\'è nemmeno un punto da importare.')
+  if (link) { if (!link.nodes.length) throw empty(); return { value: link.code, name: '', of: 1 } }
+  if (/^https?:/.test(text) && !/^https:\/\/pobb\.in\//.test(text)) throw new BadRequest('Non riconosco questo link. Vanno bene quelli dell\'albero del sito ufficiale e di pobb.in, oppure un codice di Path of Building.')
+  const tree = treeText(checkXml(row.game, await fromText(text)))
+  if (!/^<Spec[^>]*\snodes="\d/.test(tree.value)) throw empty()
+  return tree
+}
+
+const COMMANDS = ['measure', 'draft', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare', 'trial', 'gems', 'fits', 'catalog', 'gear']
+/** Questions that take long are asked a bit at a time, in seconds: whoever asks something quick meanwhile gets a turn in between. */
+const SLICE = .25
+async function inParts(row: Row, l: Loaded, q: { cmd: string }, turn: Turn) {
+  const parts: any[] = []
+  for (let from: number | undefined = 1; from; from = parts.at(-1).next) parts.push(await askBuild(row.game, l, { ...q, from, budget: SLICE } as { cmd: string }, turn))
+  return parts
+}
+const best = <T,>(lists: T[][], worth: (x: T) => number, n: number) => lists.flat().sort((a, b) => worth(b) - worth(a)).slice(0, n)
+const LONG: Record<string, (parts: any[]) => any> = {
+  nodes: parts => ({ add: best<NodeResult>(parts.map(p => p.add), n => n.score / n.points, 25), drop: best<NodeResult>(parts.map(p => p.drop), n => n.score / n.points, 15) }),
+  anoints: parts => ({ list: best<AnointResult>(parts.map(p => p.list), a => a.score, 40), current: parts[0].current }),
+}
+
 /** `quiet` asks ahead of need: it gives way to everything else. */
 export async function run(b: any, signal?: AbortSignal) {
   const row = getBuild(b.id)
   if (!COMMANDS.includes(b.cmd)) throw new BadRequest('comando sconosciuto')
   // the rest of the gear is the target set, unless asked to look at what is worn today
   const wear = b.params?.with ? targetItems(row.id, b.params.with) : undefined
-  const l = loaded(row), q = { weight: row.weight, ...b.params, wear, cmd: b.cmd }, key = [l.key, JSON.stringify(q)], turn = { quiet: !!b.quiet, signal }
+  const l = loaded(row), q = { weight: row.weight, ...b.params, wear, cmd: b.cmd }, key = [l.key, JSON.stringify(q)], turn = { quiet: !!b.quiet, long: !!LONG[b.cmd], signal }
   const known = answered(row.game, key) as any
   if (known) { if (b.cmd === 'anoints') priceAnoints(row.game, known.list); if (b.cmd === 'rare') searchable(row.game, known.valuable); return known }
-  const r = await askBuild(row.game, l, q, turn)
+  const r = LONG[b.cmd] ? LONG[b.cmd](await inParts(row, l, q, turn)) : await askBuild(row.game, l, q, turn)
   if (b.cmd === 'anoints') priceAnoints(row.game, r.list)
   if (b.cmd === 'rare') searchable(row.game, r.valuable)
-  if (wear) await seenToday(row, r, b, turn)
+  if (wear && b.cmd === 'draft') {
+    const plain = await askBuild(row.game, l, { ...q, wear: undefined }, turn)
+    if (r.list) r.list.forEach((c: TwoWay | false, i: number) => { if (c) c.now = plain.list[i] || null })
+    else if (r.total) { r.total.now = plain.total; r.step.now = plain.step }
+  } else if (wear) await seenToday(row, r, b, turn)
+  // one for every node the mouse goes over: quick to work out again, and they would push out the answers that took long
+  if (b.cmd === 'draft' && q.edits?.length) return r
   return remember(row.game, key, r)
 }
 
@@ -173,8 +237,12 @@ async function seenToday(row: Row, r: any, b: any, turn: Turn) {
         : b.cmd === 'anoints' ? r.list.slice(0, 20).map((a: AnointResult) => [a, { anoint: a.name }])
           : b.cmd === 'measure' ? r.list.map((c: Change, i: number) => [c, b.params.list[i]]) : []
   if (!todo.length) return
-  const { list } = await askBuild(row.game, loaded(row), { cmd: 'measure', weight: row.weight, list: todo.map(t => t[1]) } as { cmd: string }, turn) as unknown as { list: (Change | false)[] }
-  todo.forEach(([c], i) => { if (c) c.now = list[i] || null })
+  const EACH = 12, l = loaded(row)
+  for (let at = 0; at < todo.length; at += EACH) {
+    const some = todo.slice(at, at + EACH)
+    const { list } = await askBuild(row.game, l, { cmd: 'measure', weight: row.weight, edits: b.params.edits, list: some.map(t => t[1]) } as { cmd: string }, turn) as unknown as { list: (Change | false)[] }
+    some.forEach(([c], i) => { if (c) c.now = list[i] || null })
+  }
 }
 
 export function pricesByName(g: Game) {
@@ -203,6 +271,15 @@ export async function convert(id: unknown) {
   const made = insert(row.game, `${row.name} (${r.tree.replace('_', '.')})`, null, r.xml)
   db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
   return { ...made, lost: r.lost as number }
+}
+
+/** Saves a copy with some changes of the tree; the original build is left alone. */
+export async function copyWith(b: any) {
+  const row = getBuild(b.id)
+  const r = await askBuild(row.game, loaded(row), { cmd: 'apply', edits: b.edits } as { cmd: string })
+  const made = insert(row.game, String(b.name ?? '').trim() || `${row.name.replace(/( \(albero modificato\))+$/, '')} (albero modificato)`, null, r.xml)
+  db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
+  return made
 }
 
 export async function listUpgrades(buildId: unknown): Promise<Upgrade[]> {

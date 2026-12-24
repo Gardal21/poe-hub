@@ -46,6 +46,7 @@ input[type='range'] { padding: 0; accent-color: var(--accent); background: none;
 .segmented { display: inline-flex; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .segmented button { border: 0; background: none; color: var(--muted); padding: .28rem .75rem; border-radius: 6px; }
 .segmented button:hover { color: var(--text); }
+nav.segmented a { color: var(--muted); text-decoration: none; padding: .32rem .85rem; border-radius: 6px; white-space: nowrap; } nav.segmented a:hover, nav.segmented a[aria-current] { color: var(--text); }
 .segmented > * { flex: none; transition: color .15s; }
 .segmented > [aria-pressed='true'], .segmented > [aria-current] { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
 /* the marker slides from one choice to the next; browsers without anchors keep the plain one above */
@@ -82,6 +83,8 @@ dl { margin: 0; } summary { cursor: pointer; }
 
 /* motion: things arrive from where they belong, quickly, and never make anyone wait */
 :root { interpolate-size: allow-keywords; }
+/* panels fill up at different times: the page must not scroll by itself under the mouse */
+:root { overflow-anchor: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes pop { from { opacity: 0; transform: scale(.86); } }
 .pop-in { animation: pop .22s cubic-bezier(.2, .9, .3, 1.2); }
