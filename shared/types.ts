@@ -95,9 +95,12 @@ export interface UniqueResult extends Change { item: BuildItem; raw: string; own
 export interface BaseChoice { name: string; type: string; subType?: string; level: number; score?: number }
 /** A modifier or, when type is Rune, a rune. `key` is the one the crafting page uses. */
 export interface RareMod { type: string; affix: string; lines: string[]; tier?: number; tiers?: number; level?: number; gain: number; key?: string }
+/** A modifier worth having: `hash` is its number on the trade site and `roll` the middle value of the tier counted. */
+export interface ModWorth { type: string; text: string; gain: number; tier: number; tiers: number; hash?: number; roll?: number }
 export interface RareResult {
   base: string; ilvl: number; itemType: string; mods: RareMod[]
-  valuable: { type: string; text: string; gain: number; tier: number; tiers: number }[]
+  /** what the modifiers do one by one; `chosen` is the sum for those picked */
+  valuable: ModWorth[]; chosen: number
   result: Change; raw: string
 }
 /** `now`: the same change on the build as it is today, when the rest was measured with the target gear on */
@@ -112,6 +115,8 @@ export type Tier = 'economico' | 'buono' | 'massimo'
 /** The gear the build wants for a slot; `mine` and `empty` say how many points the worn item and an empty slot are behind it. */
 export interface TargetItem {
   slot: string; item: BuildItem; raw: string; mods: RareMod[]; itemType: string; subType?: string; own?: boolean; runes?: boolean
+  /** what to look for in a rare for this slot */
+  valuable?: { type: string; chosen: number; mods: ModWorth[] }
   mine?: number; empty?: number; others: { item: BuildItem; raw: string; behind: number }[]
 }
 export interface Target { items: TargetItem[]; kept: { slot: string; reason: string; item?: BuildItem }[]; profile: Profile; diff: Diff[]; score: number }
@@ -141,6 +146,26 @@ export interface BuildState {
 }
 export interface DiaryChange { kind: 'item' | 'gemme' | 'albero' | 'livello' | 'abilità'; slot?: string; from?: string; to?: string; rarity?: string; base?: string; lost?: string[]; got?: string[]; /** the notables among the nodes taken */ main?: string[] }
 export interface DiaryEntry { id: number; at: string; kind: 'inizio' | 'modifica' | 'item' | 'gemme' | 'albero' | 'ripristino'; title: string; note: string; changes: DiaryChange[]; profile: Profile; level: number }
+/** Somebody else's build, kept to learn what it wears. */
+export interface RefItem { slot: string; item: BuildItem; raw: string }
+export interface RefBuild {
+  id: number; name: string; link: string; source: string; addedAt: string
+  /** plays the same skill: only these count */
+  alike: boolean
+  ascendancy: string; level: number; skill?: string; dps: number; ehp: number; items: RefItem[]; gems: { name: string; support?: boolean; main?: boolean }[]
+}
+/** How often things are worn in a slot; `n` counts builds, `rare` is the share of rares. */
+export interface SlotHabits {
+  rare: number; uniques: { name: string; n: number; raw?: string; item?: BuildItem }[]; mods: { name: string; n: number }[]; types: { name: string; n: number }[]
+}
+export interface RefsState { refs: RefBuild[]; n: number; slots: Record<string, SlotHabits> }
+
+/** Gems of a group as the user wants to try them. */
+export interface GemPick { name: string; level: number; quality: number; on: boolean }
+export interface TrialPart extends Change { slot?: string; group?: number; item?: BuildItem }
+export interface TrialResult { total: Change; before: Profile; after: Profile; parts: TrialPart[] }
+export interface GemInfo { name: string; support: boolean; color?: number; about?: string; level: number; tags?: string }
+
 export interface Compared { error?: string; item?: BuildItem; slots?: SlotChange[] }
 export interface Upgrade { id: number; slot: string; name: string; price: number | null; change: SlotChange | null }
 

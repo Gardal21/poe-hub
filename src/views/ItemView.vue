@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onUnmounted, ref } from 'vue'
 import type { AppState, BuildEntry, Compared, Game, GameState, Market, Target } from '../../shared/types.ts'
 import TradeSearch from '../TradeSearch.vue'
 import { api, num, roll } from '../lib.ts'
@@ -20,7 +20,7 @@ const compared = ref<Compared | null>(null)
 const buildError = ref('')
 const price = ref('')
 const saved = ref('')
-onMounted(async () => {
+onActivated(async () => {
   market.value = await api<Market>(`/market?game=${props.game}`).catch(() => null)
   build.value = (await api<BuildEntry[]>(`/builds?game=${props.game}`).catch(() => [])).find(b => b.active) ?? null
   if (item.value) void compare(item.value)
@@ -87,7 +87,8 @@ function onPaste(e: ClipboardEvent) {
   const t = e.clipboardData?.getData('text') ?? ''
   if (/^Item Class:|^Rarity:/m.test(t)) { e.preventDefault(); void read(t) }
 }
-onMounted(() => addEventListener('paste', onPaste))
+onActivated(() => addEventListener('paste', onPaste))
+onDeactivated(() => removeEventListener('paste', onPaste))
 onUnmounted(() => removeEventListener('paste', onPaste))
 
 const TYPE: Record<string, string> = { implicit: 'Implicito', enchant: 'Enchant', rune: 'Rune', 'added-rune': 'Rune', crafted: 'Craftato', fractured: 'Fratturato', desecrated: 'Desecrato', veiled: 'Velato', skill: 'Skill' }

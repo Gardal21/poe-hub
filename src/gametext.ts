@@ -12,7 +12,7 @@ const TYPES: Record<string, [string, string]> = {
   'One Handed Sword': ['One Hand Swords', 'weapon.onesword'], 'Two Handed Sword': ['Two Hand Swords', 'weapon.twosword'],
 }
 const typeOf = (t: string) => TYPES[t] ?? TYPES[t.replace(/^(One|Two) Hand /, '$1 Handed ')]
-export const tradeCategory = (type: string) => typeOf(type)?.[1]
+export const tradeCategory = (type: string, game?: Game) => (type === 'Jewel' ? (game === 'poe1' ? 'jewel.base' : 'jewel') : typeOf(type)?.[1])
 
 /** "(38-43)" becomes "40(38-43)", the way the game writes a roll; share 0 is the lowest roll. */
 export function withRolls(line: string, share: number) {

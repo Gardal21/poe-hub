@@ -5,8 +5,10 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, NodeResult, PobFile, SupportResult, TwoWay, Upgrade } from '../shared/types.ts'
 import { USER_AGENT } from './config.ts'
+import { searchable } from './tradeids.ts'
 import { db } from './db.ts'
-import { askBuild, type Loaded } from './engine.ts'
+import { answered, remember } from './answers.ts'
+import { askBuild, type Loaded, type Turn } from './engine.ts'
 import { BadRequest, asGame } from './farming.ts'
 import { record } from './diary.ts'
 import { market } from './market.ts'
@@ -50,7 +52,7 @@ export function decode(code: string) {
 
 export const encode = (xml: string) => zlib.deflateSync(xml).toString('base64').replaceAll('+', '-').replaceAll('/', '_')
 
-async function fromText(text: string) {
+export async function fromText(text: string) {
   // the same address Path of Building uses for pobb.in links
   const id = text.trim().match(/^https:\/\/pobb\.in\/(?:pob\/)?([\w-]+)\/?$/)?.[1]
   if (!id) return decode(text)
@@ -138,32 +140,40 @@ export function loaded(row: Row): Loaded {
 
 export async function buildSummary(id: unknown): Promise<BuildSummary> {
   const row = getBuild(id), l = loaded(row)
-  const s = await askBuild(row.game, l, null) as BuildSummary
+  const known = answered(row.game, [l.key]) as BuildSummary | null
+  const s = known ?? remember(row.game, [l.key], await askBuild(row.game, l, null) as BuildSummary)
   record(row, l, s)
+  // the next question will need the build loaded: do it now, while the page is being looked at
+  if (known) void askBuild(row.game, l, null, { quiet: true }).catch(() => {})
   return s
 }
 
-const COMMANDS = ['measure', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare']
-export async function run(b: any) {
+const COMMANDS = ['measure', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare', 'trial', 'gems', 'fits', 'catalog']
+/** `quiet` asks ahead of need: it gives way to everything else. */
+export async function run(b: any, signal?: AbortSignal) {
   const row = getBuild(b.id)
   if (!COMMANDS.includes(b.cmd)) throw new BadRequest('comando sconosciuto')
   // the rest of the gear is the target set, unless asked to look at what is worn today
   const wear = b.params?.with ? targetItems(row.id, b.params.with) : undefined
-  const r = await askBuild(row.game, loaded(row), { weight: row.weight, ...b.params, wear, cmd: b.cmd })
+  const l = loaded(row), q = { weight: row.weight, ...b.params, wear, cmd: b.cmd }, key = [l.key, JSON.stringify(q)], turn = { quiet: !!b.quiet, signal }
+  const known = answered(row.game, key) as any
+  if (known) { if (b.cmd === 'anoints') priceAnoints(row.game, known.list); if (b.cmd === 'rare') searchable(row.game, known.valuable); return known }
+  const r = await askBuild(row.game, l, q, turn)
   if (b.cmd === 'anoints') priceAnoints(row.game, r.list)
-  if (wear) await seenToday(row, r, b)
-  return r
+  if (b.cmd === 'rare') searchable(row.game, r.valuable)
+  if (wear) await seenToday(row, r, b, turn)
+  return remember(row.game, key, r)
 }
 
 /** Tree, gems and anoints are ranked with the target gear on; this adds what the same change does on the build as it is today. */
-async function seenToday(row: Row, r: any, b: any) {
+async function seenToday(row: Row, r: any, b: any, turn: Turn) {
   const todo: [TwoWay, object][] =
     b.cmd === 'nodes' ? [...r.add.map((n: NodeResult) => [n, { alloc: n.id }]), ...r.drop.map((n: NodeResult) => [n, { dealloc: [n.id] }])]
       : b.cmd === 'supports' ? [...[...r.add, ...r.swap].map((s: SupportResult) => [s, { gem: { name: s.name, replaces: s.replaces } }]), ...r.present.map((s: SupportResult) => [s, { gem: { replaces: s.name } }])]
         : b.cmd === 'anoints' ? r.list.slice(0, 20).map((a: AnointResult) => [a, { anoint: a.name }])
           : b.cmd === 'measure' ? r.list.map((c: Change, i: number) => [c, b.params.list[i]]) : []
   if (!todo.length) return
-  const { list } = await askBuild(row.game, loaded(row), { cmd: 'measure', weight: row.weight, list: todo.map(t => t[1]) } as { cmd: string }) as unknown as { list: (Change | false)[] }
+  const { list } = await askBuild(row.game, loaded(row), { cmd: 'measure', weight: row.weight, list: todo.map(t => t[1]) } as { cmd: string }, turn) as unknown as { list: (Change | false)[] }
   todo.forEach(([c], i) => { if (c) c.now = list[i] || null })
 }
 
@@ -199,7 +209,7 @@ export async function listUpgrades(buildId: unknown): Promise<Upgrade[]> {
   const row = getBuild(buildId)
   const rows = db.prepare('SELECT * FROM upgrades WHERE build_id = ? ORDER BY id').all(row.id) as { id: number; slot: string; name: string; raw: string; price: number | null }[]
   if (!rows.length) return []
-  const { list } = await askBuild(row.game, loaded(row), { cmd: 'compare', items: rows.map(u => ({ raw: u.raw, slot: u.slot })) } as { cmd: string })
+  const { list } = await run({ id: row.id, cmd: 'compare', params: { items: rows.map(u => ({ raw: u.raw, slot: u.slot })) } })
   return rows.map((u, i) => ({ id: u.id, slot: u.slot, name: u.name, price: u.price, change: list[i].slots?.[0] ?? null }))
 }
 

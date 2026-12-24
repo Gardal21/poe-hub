@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import type { AppState, BuildEntry, CraftBase, CraftPlan, CraftSeries, Game, GameState } from '../../shared/types.ts'
 import TradeSearch from '../TradeSearch.vue'
 import { gameText, tradeCategory } from '../gametext.ts'
@@ -38,7 +38,7 @@ const choices = computed(() => (bases.value ?? []).filter(b => b.type === type.v
 let pending: NonNullable<typeof craftRequest.value> | null = null
 const from = ref('')
 const build = ref<BuildEntry | null>(null)
-onMounted(async () => { build.value = (await api<BuildEntry[]>(`/builds?game=${props.game}`).catch(() => [])).find(b => b.active) ?? null })
+onActivated(async () => { build.value = (await api<BuildEntry[]>(`/builds?game=${props.game}`).catch(() => [])).find(b => b.active) ?? null })
 onMounted(async () => {
   if (!props.state.engine) return
   try { bases.value = await api<CraftBase[]>(`/craft/bases?game=${props.game}`); 

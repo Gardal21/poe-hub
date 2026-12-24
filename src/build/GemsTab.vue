@@ -7,11 +7,17 @@ import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
 import Chips from '../ui/Chips.vue'
 import { mend } from '../why.ts'
+import TradeLink from '../ui/TradeLink.vue'
+import Wait from '../ui/Wait.vue'
 import { useAsk, useBuild } from './store.ts'
 
 const b = useBuild()
 const open = ref('')
-const s = useAsk(() => [b.revision.value, b.context.value, b.goal.value?.madeAt], () => b.ask<{ add: SupportResult[]; swap: SupportResult[]; present: SupportResult[]; links: number }>('supports'))
+const s = useAsk(() => [b.revision.value, b.context.value, b.goal.value?.madeAt], signal => b.ask<{ add: SupportResult[]; swap: SupportResult[]; present: SupportResult[]; links: number }>('supports', {}, { signal }))
+const main = computed(() => b.summary.value!.mainGroup)
+const pick = (name: string) => ({ name, level: 20, quality: b.game === 'poe1' ? 20 : 0, on: true })
+const tryGem = (x: SupportResult) => (x.replaces ? b.trial.swapGem(main.value, x.replaces, pick(x.name)) : b.trial.setGems(main.value, [...b.trial.gemsOf(main.value), pick(x.name)]))
+const trying = (x: SupportResult) => b.trial.gemsOf(main.value).some(g => g.name === x.name)
 const groups = computed(() => (b.summary.value?.groups ?? []).filter(g => g.gems.length))
 const most = computed(() => Math.max(1, ...(s.data.value?.present ?? []).map(p => Math.abs(p.dps) + Math.abs(p.ehp))))
 const PANELS = [{ id: 'swap', title: 'Support da cambiare', w: 7 }, { id: 'worth', title: 'Quanto vale ogni support', w: 5 }, { id: 'groups', title: 'Le tue abilità', w: 12 }]
@@ -21,21 +27,22 @@ const PANELS = [{ id: 'swap', title: 'Support da cambiare', w: 7 }, { id: 'worth
   <Board id="build-gems" :panels="PANELS">
     <template #swap>
       <p v-if="s.error.value" class="notice" role="alert">{{ s.error.value }}</p>
-      <p v-else-if="s.loading.value" class="muted" role="status">Provo tutte le support compatibili con {{ b.summary.value?.skill }}…</p>
+      <Wait v-else-if="s.loading.value && !s.data.value" art :rows="6">Provo tutte le support compatibili con {{ b.summary.value?.skill }}…</Wait>
       <template v-else-if="s.data.value">
         <p class="muted small">Su {{ b.summary.value?.skill }}. Path of Building dà per vere le condizioni impostate nella build: leggi cosa chiede la support e controlla che succeda davvero mentre giochi.</p>
         <p v-if="!s.data.value.swap.length" class="empty">Nessuna sostituzione migliora il gruppo.</p>
         <ul class="list"><li v-for="x in s.data.value.swap.slice(0, 10)" :key="x.name">
           <button class="line" :aria-expanded="open === x.name" @click="open = open === x.name ? '' : x.name"><Art :game="b.game" :name="x.name" :size="36" /><span><b>{{ x.name }}</b><span class="muted small block">al posto di {{ x.replaces }}</span></span><Chips :c="x" /></button>
-          <div v-if="open === x.name" class="stack more"><p v-if="x.about" class="small mods">{{ x.about }}</p><Both :c="x" /><p v-if="x.problems.length" class="notice">{{ mend(x.problems, b.goal.value, '') }}.</p><div v-if="!b.entry.value?.fromPob" class="row"><button :disabled="b.busy.value" @click="b.apply({ gem: { name: x.name, replaces: x.replaces } }, `${x.name} è al posto di ${x.replaces}.`)">Cambiala nella build</button></div></div>
+          <div v-if="open === x.name" class="stack more"><p v-if="x.about" class="small mods">{{ x.about }}</p><Both :c="x" /><p v-if="x.problems.length" class="notice">{{ mend(x.problems, b.goal.value, '') }}.</p><div class="row"><button :disabled="trying(x)" @click="tryGem(x)">{{ trying(x) ? 'In prova' : 'Provala' }}</button><TradeLink :game="b.game" :league="b.state().config.current" :gem="{ name: x.name, support: true }" /><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="b.apply({ gem: { name: x.name, replaces: x.replaces } }, `${x.name} è al posto di ${x.replaces}.`)">Cambiala nella build</button></div></div>
         </li></ul>
-        <details v-if="s.data.value.links < 6 && s.data.value.add.length" class="extra"><summary>Con un collegamento in più</summary><ul class="list"><li v-for="x in s.data.value.add.slice(0, 6)" :key="x.name" class="line"><Art :game="b.game" :name="x.name" :size="32" /><span>{{ x.name }}</span><Chips :c="x" /></li></ul></details>
+        <details v-if="s.data.value.links < 6 && s.data.value.add.length" class="extra"><summary>Con un collegamento in più</summary><ul class="list"><li v-for="x in s.data.value.add.slice(0, 6)" :key="x.name" class="line"><Art :game="b.game" :name="x.name" :size="32" /><span>{{ x.name }}</span><span class="row"><Chips :c="x" /><button class="small" :disabled="trying(x)" @click="tryGem(x)">Provala</button></span></li></ul></details>
       </template>
     </template>
     <template #worth>
       <p class="muted small">Cosa perdi togliendola.</p>
       <ul class="list"><li v-for="x in s.data.value?.present" :key="x.name" class="worth"><Art :game="b.game" :name="x.name" :size="32" /><span>{{ x.name }}<span class="meter"><i :style="{ width: `${((Math.abs(x.dps) + Math.abs(x.ehp)) / most) * 100}%` }" /></span></span><span class="num small"><span :class="tone(x.dps)">{{ change(x.dps) }}</span> danno<br /><span :class="tone(x.ehp)">{{ change(x.ehp) }}</span> soprav.</span></li></ul>
     </template>
+    <template #groups-tools><a class="small" :href="`#${b.game}/build/prova`">Cambiale nella pagina Prova</a></template>
     <template #groups>
       <div class="groups"><section v-for="g in groups" :key="g.index" :class="{ off: !g.on, main: g.index === b.summary.value?.mainGroup }">
         <div v-for="(x, i) in g.gems" :key="i" class="gem" :class="{ support: x.support, off: !x.on }" :title="x.about"><Art :game="b.game" :name="x.name" :size="x.support ? 28 : 42" /><span><span :class="{ strong: !x.support }">{{ x.name }}</span><span v-if="!x.support" class="muted small block">livello {{ x.level }}<template v-if="x.quality">, qualità {{ x.quality }}%</template></span></span></div>

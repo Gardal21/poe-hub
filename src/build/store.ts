@@ -1,6 +1,7 @@
-import { computed, inject, onUnmounted, provide, ref, shallowRef, watch, type InjectionKey } from 'vue'
-import type { BuildEntry, BuildPath, BuildSummary, Game, GameState, TargetState, Tier } from '../../shared/types.ts'
-import { api } from '../lib.ts'
+import { computed, inject, onActivated, onDeactivated, onScopeDispose, onUnmounted, provide, ref, shallowRef, watch, type InjectionKey } from 'vue'
+import type { BuildEntry, BuildPath, BuildSummary, Compared, Game, GameState, RefsState, TargetState, Tier } from '../../shared/types.ts'
+import { api, type ApiOptions } from '../lib.ts'
+import { createTrial } from './trial.ts'
 
 export const TIERS: { id: Tier; t: string; about: string }[] = [
   { id: 'economico', t: 'Economico', about: 'rari con 4 mod utili di tier 3, rune fino a 0,1 divine, niente unici da collezione' },
@@ -14,6 +15,8 @@ export function createBuild(game: Game, state: () => GameState) {
   const summary = shallowRef<BuildSummary | null>(null)
   const target = shallowRef<TargetState | null>(null)
   const path = shallowRef<BuildPath | null>(null)
+  /** what other players of the same build wear */
+  const refs = shallowRef<RefsState | null>(null)
   const tier = ref<Tier>((localStorage.getItem('tier') as Tier) || 'buono')
   /** what the rest of the gear is while a suggestion is tried */
   const against = ref<'bis' | 'worn'>((localStorage.getItem('against') as 'bis') || 'bis')
@@ -37,8 +40,9 @@ export function createBuild(game: Game, state: () => GameState) {
     if (!entry.value || !state().engine) { summary.value = null; return }
     const s = await api<BuildSummary>(`/build?id=${entry.value.id}`)
     summary.value = s
-    await readTarget()
+    await Promise.all([readTarget(), readRefs()])
   }
+  async function readRefs() { const id = entry.value?.id; if (!id) return; const r = await api<RefsState>(`/refs?id=${id}`); if (entry.value?.id === id) refs.value = r }
   let timer = 0, gone = false
   async function readTarget() {
     clearTimeout(timer)
@@ -52,36 +56,79 @@ export function createBuild(game: Game, state: () => GameState) {
   onUnmounted(() => { gone = true; clearTimeout(timer) })
   const search = (stop = false) => run(async () => { await api('/target', { id: entry.value!.id, stop }); await readTarget() })
 
-  let ticket = 0
-  watch([() => goal.value?.madeAt, revision, tier], async () => {
-    const mine = ++ticket
-    if (!goal.value || !entry.value) { path.value = null; return }
-    try { const p = await api<BuildPath>(`/target/path?id=${entry.value.id}&tier=${tier.value}`); if (mine === ticket) path.value = p } catch (e) { if (mine === ticket) { path.value = null; error.value = (e as Error).message } }
-  })
+  // ---- answers already seen are kept, so going back to something shows it at once
+  const kept = new Map<string, Promise<unknown>>()
+  function once<T>(key: string, get: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const known = kept.get(key) as Promise<T> | undefined
+    if (known) return known
+    const drop = () => { if (kept.get(key) === p) kept.delete(key) }
+    const p: Promise<T> = get()
+    p.catch(drop)
+    signal?.addEventListener('abort', () => { if (!done) drop() })
+    let done = false
+    p.then(() => { done = true }, () => {})
+    kept.set(key, p)
+    if (kept.size > 300) kept.delete(kept.keys().next().value!)
+    return p
+  }
+
+  const pathOf = (t: Tier, o: ApiOptions = {}) => once(`path/${revision.value}/${target.value?.tiers[t]?.madeAt}/${t}`, () => api<BuildPath>(`/target/path?id=${entry.value!.id}&tier=${t}`, undefined, o), o.signal)
+  const route = useAsk(() => [goal.value?.madeAt, revision.value, tier.value], async signal => (goal.value && entry.value ? pathOf(tier.value, { signal }) : null))
+  watch(route.data, p => { path.value = p })
+  watch(route.error, e => { if (e) error.value = e })
 
   /** Asks the engine to try something on the build, with the rest of the gear chosen by the user. */
-  const ask = <T,>(cmd: string, params: object = {}) => api<T>('/build/run', { id: entry.value!.id, cmd, params: { with: context.value, ...params } })
+  const ask = <T,>(cmd: string, params: object = {}, o: ApiOptions = {}) => {
+    const all = { with: context.value, ...params }
+    return once(`${cmd}/${revision.value}/${all.with ? goal.value?.madeAt : ''}/${JSON.stringify(all)}`, () => api<T>('/build/run', { id: entry.value!.id, cmd, params: all, quiet: o.quiet }, o), o.signal)
+  }
   const edit = (body: object) => run(async () => { await api('/builds/edit', { id: entry.value!.id, ...body }); await reload() })
   /** Changes the build kept in the hub; the diary writes it down. */
   const apply = (body: object, done: string) => run(async () => { await api('/build/change', { id: entry.value!.id, ...body }); await reload(); said.value = `${done} Il cambio è nel diario.` })
   const save = (slot: string, name: string, raw: string) => run(async () => { await api('/upgrades', { buildId: entry.value!.id, slot, name, raw }); said.value = `${name} è tra gli item da valutare, nella pagina Upgrade.` })
   const prefs = (change: Partial<BuildEntry['prefs']>) => edit({ prefs: { ...entry.value!.prefs, ...change } })
 
-  return { game, state, builds, entry, summary, target, goal, path, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
+  const trial = createTrial({ entry, summary, revision, ask })
+  /** Asks ahead for what a slot will show. */
+  const peek = (s: string) => { const i = goal.value?.items.find(x => x.slot === s); if (i && !i.own) void compareGoal(i.raw, s, { quiet: true }).catch(() => {}) }
+  const compareGoal = (raw: string, s: string, o: ApiOptions = {}) => ask<{ list: Compared[] }>('compare', { slot: s, items: [{ raw, slot: s }], explain: true }, o)
+  const addRefs = (text: string) => run(async () => { const r = await api<{ added: number; failed: string[] }>('/refs', { id: entry.value!.id, text }); await Promise.all([readRefs(), readTarget()]); return r })
+  const dropRef = (id: number) => run(async () => { await api('/refs/delete', { id: entry.value!.id, ref: id }); await Promise.all([readRefs(), readTarget()]) })
+
+  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, trial, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
 }
 export type BuildStore = ReturnType<typeof createBuild>
 const KEY: InjectionKey<BuildStore> = Symbol('build')
 export const provideBuild = (s: BuildStore) => provide(KEY, s)
 export const useBuild = () => inject(KEY)!
 
-/** Loads something that depends on the build again whenever it changes, dropping answers that arrive late. */
-export function useAsk<T>(deps: () => unknown, f: () => Promise<T | null>) {
+/**
+ * Loads something that depends on the build again whenever it changes. The question left behind is cancelled.
+ * What is on screen stays there, marked as `loading`, while `same` does not change; otherwise it goes away, but not before
+ * the new answer has had the time to arrive on its own: nothing blinks for something already known.
+ */
+export function useAsk<T>(deps: () => unknown[], f: (signal: AbortSignal) => Promise<T | null>, same: () => unknown = () => '') {
   const data = shallowRef<T | null>(null), error = ref(''), loading = ref(false)
-  let ticket = 0
-  watch(deps, async () => {
-    const mine = ++ticket
-    data.value = null; error.value = ''; loading.value = true
-    try { const r = await f(); if (mine === ticket) data.value = r } catch (e) { if (mine === ticket) error.value = (e as Error).message } finally { if (mine === ticket) loading.value = false }
+  let stop: AbortController | null = null, shown: unknown, asked: unknown[] | null = null
+  // a page kept alive behind another one asks nothing until it is on screen again
+  const live = ref(true)
+  onActivated(() => { live.value = true })
+  onDeactivated(() => { live.value = false })
+  watch(() => [live.value, ...deps()], async ([on, ...now]) => {
+    if (!on || (asked?.length === now.length && asked.every((x, i) => Object.is(x, now[i])))) return
+    asked = now
+    stop?.abort()
+    const mine = stop = new AbortController(), what = same()
+    loading.value = true
+    const blank = setTimeout(() => { if (what !== shown) data.value = null }, 60)
+    try {
+      const r = await f(mine.signal)
+      if (mine === stop) { data.value = r; error.value = ''; shown = what }
+    } catch (e) { if (mine === stop) { error.value = (e as Error).message; data.value = null } } finally {
+      clearTimeout(blank)
+      if (mine === stop) loading.value = false
+    }
   }, { immediate: true })
+  onScopeDispose(() => stop?.abort())
   return { data, error, loading }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { short } from '../lib.ts'
+import Roll from '../ui/Roll.vue'
 import Art from '../ui/Art.vue'
 import { show } from '../why.ts'
 import { useBuild } from './store.ts'
@@ -10,10 +11,10 @@ const s = computed(() => b.summary.value!), p = computed(() => s.value.profile),
 const face = computed(() => s.value.slots.find(x => x.slot === 'Weapon 1')?.item ?? s.value.slots.find(x => x.item)?.item)
 const RES = [['FireResist', 'Fuoco', '#e2694a'], ['ColdResist', 'Freddo', '#5aa7e0'], ['LightningResist', 'Fulmine', '#e0c04a'], ['ChaosResist', 'Caos', '#b56ad0']] as const
 const heads = computed(() => [
-  { t: s.value.fullDps ? 'Full DPS' : 'DPS', v: short(p.value.DPS), z: g.value && short(g.value.DPS) },
-  { t: 'EHP', v: short(p.value.TotalEHP), z: g.value && short(g.value.TotalEHP) },
-  { t: 'Vita', v: show('Life', p.value.Life), z: null },
-  ...(p.value.EnergyShield ? [{ t: 'Energy Shield', v: show('EnergyShield', p.value.EnergyShield), z: null }] : []),
+  { t: s.value.fullDps ? 'Full DPS' : 'DPS', v: p.value.DPS, f: short, z: g.value && short(g.value.DPS) },
+  { t: 'EHP', v: p.value.TotalEHP, f: short, z: g.value && short(g.value.TotalEHP) },
+  { t: 'Vita', v: p.value.Life, f: (n: number) => show('Life', n), z: null },
+  ...(p.value.EnergyShield ? [{ t: 'Energy Shield', v: p.value.EnergyShield, f: (n: number) => show('EnergyShield', n), z: null }] : []),
 ])
 </script>
 
@@ -21,7 +22,7 @@ const heads = computed(() => [
   <div class="hero" :class="{ compact }">
     <div class="back" aria-hidden="true"><Art v-if="face" :game="b.game" :name="face.name" :base="face.base" :size="compact ? 180 : 260" /></div>
     <div class="who"><p class="muted small">{{ s.ascendancy !== 'None' ? s.ascendancy : s.class }}, livello {{ s.level }}</p><h1>{{ b.entry.value!.name }}</h1><p>{{ s.skill }}</p></div>
-    <dl class="stats"><div v-for="h in heads" :key="h.t"><dt>{{ h.t }}</dt><dd>{{ h.v }}<small v-if="h.z && h.z !== h.v" class="muted">BiS {{ h.z }}</small></dd></div></dl>
+    <dl class="stats"><div v-for="h in heads" :key="h.t"><dt>{{ h.t }}</dt><dd><Roll :value="h.v" :show="h.f" /><small v-if="h.z && h.z !== h.f(h.v)" class="muted">BiS {{ h.z }}</small></dd></div></dl>
     <ul class="list res"><li v-for="[k, t, c] in RES" :key="k" :title="`Resistenza ${t.toLowerCase()} ${p[k]}%`"><span class="small muted">{{ t }}</span><b :class="{ down: k !== 'ChaosResist' && p[k] < 75 }">{{ p[k] }}%</b><span class="meter"><i :style="{ width: `${Math.max(0, Math.min(100, (p[k] / 75) * 100))}%`, background: c }" /></span></li></ul>
     <slot />
   </div>

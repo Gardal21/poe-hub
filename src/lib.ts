@@ -1,11 +1,18 @@
+import { ref } from 'vue'
 import type { Session } from '../shared/types.ts'
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch('/api' + path, body === undefined ? undefined : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-    .catch(() => { throw new Error('Il server dell\'hub non risponde. Riavvialo con start.cmd.') })
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error)
-  return data
+/** Requests somebody is looking at the screen for: the bar at the top of the page follows this. */
+export const waiting = ref(0)
+export interface ApiOptions { signal?: AbortSignal; /** asked ahead of need */ quiet?: boolean }
+export async function api<T>(path: string, body?: unknown, o: ApiOptions = {}): Promise<T> {
+  if (!o.quiet) waiting.value++
+  try {
+    const res = await fetch('/api' + path, { signal: o.signal, ...(body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+      .catch(e => { throw o.signal?.aborted ? e : new Error('Il server dell\'hub non risponde. Riavvialo con start.cmd.') })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error)
+    return data
+  } finally { if (!o.quiet) waiting.value-- }
 }
 
 const nf = (min: number, max: number) => new Intl.NumberFormat('it-IT', { minimumFractionDigits: min, maximumFractionDigits: max, useGrouping: 'always' as never })
@@ -23,6 +30,8 @@ export const roll = (n: number) => nf(0, 2).format(n)
 export function pct(n: number | null) {
   if (n === null) return '–'
   const r = Math.round(n * 100)
+  // from next to nothing to something: the exact figure says nothing and does not fit
+  if (r > 999) return '>999%'
   return `${r > 0 ? '+' : r < 0 ? '−' : ''}${whole.format(Math.abs(r))}%`
 }
 /** A change already in percent, with one decimal while it is small. */

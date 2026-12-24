@@ -4,6 +4,7 @@ import Board from '../ui/Board.vue'
 import { change } from '../lib.ts'
 import { STATS, progress, show, slotName, weaknesses } from '../why.ts'
 import Doll from './Doll.vue'
+import RefsPanel from './RefsPanel.vue'
 import SlotPanel from './SlotPanel.vue'
 import TierBar from './TierBar.vue'
 import { useBuild } from './store.ts'
@@ -28,7 +29,7 @@ const weak = computed(() => weaknesses(profile.value))
 /** what the target does for each weak point */
 const left = computed(() => (b.goal.value ? weaknesses(b.goal.value.profile).map(w => w.title.replace(/[\d.,]+[KM%]?|−/g, '')) : null))
 const share = computed(() => { const l = (b.goal.value?.items ?? []).flatMap(i => { const p = progress(i); return p === null || !i.empty ? [] : [{ p, w: -i.empty }] }), t = l.reduce((n, x) => n + x.w, 0); return t ? l.reduce((n, x) => n + x.p * x.w, 0) / t : null })
-const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', title: 'Pezzo scelto', w: 5 }, { id: 'totals', title: 'Oggi e con il BiS', w: 7 }, { id: 'weak', title: 'Punti deboli', w: 5 }]
+const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', title: 'Pezzo scelto', w: 5 }, { id: 'refs', title: 'Le build degli altri', w: 5 }, { id: 'totals', title: 'Oggi e con il BiS', w: 7 }, { id: 'weak', title: 'Punti deboli', w: 5 }]
 </script>
 
 <template>
@@ -42,6 +43,7 @@ const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', ti
       </div>
     </template>
     <template #slot><SlotPanel v-if="slot" :key="b.entry.value?.id" :slot="slot" /></template>
+    <template #refs><RefsPanel /></template>
     <template #totals>
       <ul class="list totals">
         <li v-for="r in totals" :key="r.k">
@@ -64,7 +66,7 @@ const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', ti
 
 <style scoped>
 .totals { display: grid; grid-template-columns: minmax(0, auto) minmax(5rem, 1fr) auto auto; column-gap: .9rem; } .totals li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; row-gap: .3rem; padding: .38rem 0; border-top: 1px solid var(--line); } .totals li:first-child { border: 0; }
-.bars { display: grid; gap: 2px; } .bars i { height: 5px; border-radius: 0 3px 3px 0; min-width: 2px; } .now { background: var(--context); } .goal { background: var(--series-1); }
+.bars { display: grid; gap: 2px; } .bars i { transition: width .45s cubic-bezier(.2, .8, .3, 1); height: 5px; border-radius: 0 3px 3px 0; min-width: 2px; } .now { background: var(--context); } .goal { background: var(--series-1); }
 .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; margin-top: .7rem; } .legend i { display: inline-block; width: 14px; height: 5px; border-radius: 2px; margin-right: .4rem; vertical-align: middle; }
 .weak li { padding: .6rem 0 .6rem .9rem; border-left: 3px solid var(--line-strong); } .weak li + li { margin-top: .6rem; } .weak .down { border-color: var(--down); color: inherit; } .weak .warn { border-color: var(--warn); color: inherit; }
 @media (max-width: 560px) { .totals { grid-template-columns: minmax(0, 1fr) auto; } .bars { grid-column: 1 / -1; order: 3; } .totals li > :last-child { display: none; } }

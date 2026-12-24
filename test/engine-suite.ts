@@ -1,16 +1,20 @@
 import fs from 'node:fs'
 import zlib from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
-import { addBuild, buildSummary, convert, deleteBuild, editBuild, listBuilds, listUpgrades, run, saveUpgrade } from '../server/builds.ts'
-import { change, editDiary, listDiary, restore } from '../server/diary.ts'
-import { engineInfo, stopEngine } from '../server/engine.ts'
+import { forget } from '../server/answers.ts'
+import { addBuild, buildSummary as summaryOf, getBuild, loaded, convert, deleteBuild, editBuild, listBuilds, listUpgrades, run, saveUpgrade } from '../server/builds.ts'
+import { change, changedCode, editDiary, listDiary, restore } from '../server/diary.ts'
+import { askBuild, engineInfo, stopEngine, study } from '../server/engine.ts'
+import { type Study, metaFor, refsState, saveStudies } from '../server/refs.ts'
 import { treeOf } from '../server/tree.ts'
-import type { Game } from '../shared/types.ts'
+import type { Game, Target } from '../shared/types.ts'
 import { RING_POE1, RING_POE2 } from './items.ts'
 
 export const xml = (g: Game) => fs.readFileSync(new URL(`fixtures/${g}.xml`, import.meta.url), 'utf8')
 export const code = (s: string) => zlib.deflateSync(s).toString('base64').replaceAll('+', '-').replaceAll('/', '_')
 
+/** Always worked out again: a kept answer would hide a build that something has changed. */
+const buildSummary = (id: number) => { forget(); return summaryOf(id) }
 const stat = (s: string, name: string) => Number(s.match(new RegExp(`stat="${name}" value="([^"]+)"`))![1])
 
 /** One file per game calls this, so the two engines start and run side by side. */
@@ -105,6 +109,65 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
       expect((await buildSummary(id)).profile).toEqual(start)
     }
   }, 60_000)
+  it.skipIf(!has)('tries gear and gems together without touching the build', async () => {
+    const s = await buildSummary(id), group = s.groups.find(x => x.index === s.mainGroup)!
+    const gems = group.gems.map(x => ({ name: x.name, level: x.level, quality: x.quality, on: x.on }))
+    const { list, worn } = await run({ id, cmd: 'catalog', params: { slot: 'Belt' } })
+    expect(list.length).toBeGreaterThan(5)
+    // what is already there makes no difference
+    const same = await run({ id, cmd: 'trial', params: { items: worn ? [{ slot: 'Belt', raw: worn }] : [], groups: [{ index: group.index, gems }] } })
+    expect(same.total).toMatchObject({ dps: 0, ehp: 0, problems: [] })
+    const edits = { items: [{ slot: 'Belt', raw: list[0].raw }, { slot: 'Amulet', raw: null }], groups: [{ index: group.index, gems: [{ ...gems[0], level: 1 }, ...gems.slice(1, -1)] }] }
+    const t = await run({ id, cmd: 'trial', params: edits })
+    expect(t.parts.map((p: { slot?: string; group?: number }) => p.slot ?? p.group)).toEqual(['Belt', 'Amulet', group.index])
+    expect(t.total.dps).toBeLessThan(-10)
+    expect(t.parts[2].dps).toBeLessThan(-10)
+    expect((await buildSummary(id)).profile).toEqual(s.profile)
+    // the code to take away, and the build itself once the trial is kept, are what was promised
+    const away = (await addBuild({ game: g, code: (await changedCode({ id, ...edits })).code, name: 'Portata via' })).id
+    editBuild({ id: away, group: s.mainGroup })
+    expect((await buildSummary(away)).profile.DPS).toBeCloseTo(t.after.DPS, 0)
+    deleteBuild(away)
+    editBuild({ id, active: true })
+    await change({ id, ...edits })
+    const now = (await buildSummary(id)).profile
+    expect((now.DPS / s.profile.DPS - 1) * 100).toBeCloseTo(t.total.dps, 0)
+    expect((now.TotalEHP / s.profile.TotalEHP - 1) * 100).toBeCloseTo(t.total.ehp, 0)
+    await restore({ id: listDiary(id).at(-1)!.id })
+    // supports that work with the skill, among all the gems there are
+    const all = (await run({ id, cmd: 'gems' })).list, fits = (await run({ id, cmd: 'fits', params: { group: group.index } })).list
+    expect(all.length).toBeGreaterThan(300)
+    expect(fits.length).toBeGreaterThan(10)
+    expect(fits.length).toBeLessThan(all.filter((x: { support: boolean }) => x.support).length)
+  }, 60_000)
+  it.skipIf(!has)('looks for the best gear from the build and from what others wear, not from what is worn', async () => {
+    const s = await buildSummary(id), row = getBuild(id), free = ['Belt', 'Gloves']
+    const locks = Object.fromEntries(s.slots.filter(x => !free.includes(x.slot)).map(x => [x.slot, true]))
+    const bis = async (text: string, meta?: object) => askBuild(g, { ...loaded(row), key: String(Math.random()), xml: text }, { cmd: 'bis', weight: .5, tier: 2, mods: 5, ilvl: 82, locks, skip: [], meta } as { cmd: string }) as Promise<Target>
+    const own = loaded(row).xml, bare = own.replace(/<Slot [^>]*>/g, m => (free.some(f => m.includes(`name="${f}"`)) ? m.replace(/itemId="\d+"/, 'itemId="0"') : m))
+    const names = (t: Target) => t.items.map(i => `${i.slot}: ${i.item.name}, ${i.item.base}`)
+    const [dressed, naked] = [await bis(own), await bis(bare)]
+    expect(names(dressed).length).toBe(2)
+    expect(names(dressed)).toEqual(names(naked))
+    // down to the last modifier: the search neither looks at what is worn nor changes its mind from one run to the next
+    expect(dressed.items.map(i => i.raw)).toEqual(naked.items.map(i => i.raw))
+    const rare = dressed.items.find(i => i.valuable)!
+    expect(rare.valuable!.mods.filter(m => m.hash && m.roll).length).toBeGreaterThan(5)
+    // the same build, worn by somebody else with a unique nobody would calculate their way to
+    const { list } = await run({ id, cmd: 'uniques', params: { slot: 'Gloves', limit: 12 } })
+    const odd = list.find((u: { item: { name: string } }) => !names(dressed).some(n => n.includes(u.item.name)))
+    const { done, errors } = await study<Study>(g, [own, 'niente'])
+    expect(errors[1]).toBeTruthy()
+    const other = { ...done[0]!, items: [...done[0]!.items.filter(i => i.slot !== 'Gloves'), { slot: 'Gloves', item: odd.item, type: 'Gloves', raw: odd.raw }] }
+    saveStudies(row, [{ name: 'a', link: '', source: 'mano', study: other }, { name: 'b', link: '', source: 'mano', study: other }, { name: 'c', link: '', source: 'mano', study: { ...other, skill: 'Altro', gems: [] } }])
+    const state = await refsState(id)
+    expect(state.n).toBe(2)
+    expect(state.slots.Gloves.uniques).toMatchObject([{ name: odd.item.name, n: 2 }])
+    const told = await bis(own, await metaFor(row))
+    expect((await bis(bare, await metaFor(row))).items.map(i => i.raw)).toEqual(told.items.map(i => i.raw))
+    const gloves = told.items.find(i => i.slot === 'Gloves')!
+    expect([gloves.item, ...gloves.others.map(o => o.item)].map(i => i.name)).toContain(odd.item.name)
+  }, 120_000)
   it.skipIf(!has)('draws the tree of the build', async () => {
     const t = await treeOf(id), known = new Set(t.nodes.map(n => n.id))
     expect(t.nodes.length).toBeGreaterThan(1500)
