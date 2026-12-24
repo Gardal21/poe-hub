@@ -13,8 +13,10 @@ import { BadRequest, asGame } from './errors.ts'
 import { record } from './diary.ts'
 import { market } from './market.ts'
 import { targetItems } from './targets.ts'
+import { readTreeLink } from '../shared/treelink.ts'
+import { goesWith, keep, KINDS, treeText, using, versionsOf, withGroup, withKept, type Choice } from './versions.ts'
 
-export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; weight: number; active: number; prefs: string }
+export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; weight: number; active: number; prefs: string; versions: string | null }
 
 /** Folders where Path of Building keeps its builds, including a custom one set in its options. */
 function folders(g: Game) {
@@ -135,8 +137,10 @@ export function loaded(row: Row): Loaded {
     // read again every time: changes saved in Path of Building show up here
     try { xml = fs.readFileSync(row.file, 'utf8') } catch { throw new BadRequest(`Il file di "${row.name}" non c'è più. Elimina la build e importala di nuovo.`) }
   }
-  return { key: createHash('sha1').update(`${row.main_group}\n${xml}`).digest('hex'), xml: xml!, group: row.main_group }
+  if (row.file && row.versions) xml = withKept(xml!, JSON.parse(row.versions))
+  return asLoaded(xml!, row.main_group)
 }
+const asLoaded = (xml: string, group: number | null): Loaded => ({ key: createHash('sha1').update(`${group}\n${xml}`).digest('hex'), xml, group })
 
 export async function buildSummary(id: unknown): Promise<BuildSummary> {
   const row = getBuild(id), l = loaded(row)
@@ -145,7 +149,48 @@ export async function buildSummary(id: unknown): Promise<BuildSummary> {
   record(row, l, s)
   // the next question will need the build loaded: do it now, while the page is being looked at
   if (known) void askBuild(row.game, l, null, { quiet: true }).catch(() => {})
-  return { ...s, key: l.key }
+  const versions = versionsOf(l.xml)
+  return { ...s, key: l.key, ...([versions.tree, versions.items, versions.gems].some(v => v.length > 1) ? { versions } : {}) }
+}
+
+/** Looks at another tree of the same build, with the gear and gems that go with it, or at another set of either. */
+export async function chooseVersion(b: any) {
+  const row = getBuild(b.id), was = loaded(row), before = await buildSummary(row.id), { now, apart: _, ...lists } = versionsOf(was.xml)
+  const asked = Object.fromEntries(KINDS.filter(k => Number.isInteger(b[k])).map(k => [k, b[k]])) as Partial<Choice>
+  const want: Choice = { ...now, ...(asked.tree ? goesWith(was.xml, asked.tree) : {}), ...asked }, moved = KINDS.filter(k => want[k] !== now[k])
+  if (!moved.length) return { followed: [] }
+  const xml = using(was.xml, want)
+  let group = row.main_group
+  if (moved.includes('gems')) {
+    // the main skill was a place in the list of the other gems: the same skill here, or the one that hits hardest
+    const s = await askBuild(row.game, asLoaded(xml, null), null) as BuildSummary
+    group = s.groups.find(g => g.on && g.gems.some(x => !x.support && x.on && x.name === before.skill))?.index
+      ?? (await askBuild(row.game, asLoaded(xml, null), { cmd: 'strongest' }) as { group: number }).group
+  }
+  if (row.file) {
+    const kept = keep(fs.readFileSync(row.file, 'utf8'), want)
+    db.prepare('UPDATE builds SET versions = ?, main_group = ? WHERE id = ?').run(kept && JSON.stringify(kept), group, row.id)
+  } else if (moved.includes('gems')) db.prepare('UPDATE builds SET xml = ?, main_group = NULL WHERE id = ?').run(withGroup(xml, group!), row.id)
+  else db.prepare('UPDATE builds SET xml = ? WHERE id = ?').run(xml, row.id)
+  const after = getBuild(row.id), l = loaded(after), what = asked.tree ? 'tree' : moved.includes('items') ? 'items' : 'gems'
+  const name = lists[what].find(x => x.id === want[what])!.name
+  record(after, l, await askBuild(after.game, l, null) as BuildSummary, 'versione', { tree: moved.includes('tree') ? `Passaggio all'albero «${name}»` : `Equipaggiamento e gemme dell'albero «${name}»`, items: `Passaggio all'equipaggiamento «${name}»`, gems: `Passaggio alle gemme «${name}»` }[what])
+  return { followed: moved.filter(k => k !== what) }
+}
+
+/** Only the tree out of a link or of another build, ready to be tried on this one. */
+export async function treeFrom(b: any) {
+  const row = getBuild(b.id), text = String(b.text ?? '').trim()
+  if (!text) throw new BadRequest('Incolla un link o un codice.')
+  if (/atlas-skill-tree/.test(text)) throw new BadRequest('Questo è un albero dell\'atlas: importalo in Farming, nella scheda Albero dell\'atlas.')
+  let link: ReturnType<typeof readTreeLink>
+  try { link = readTreeLink(text) } catch (e) { throw new BadRequest((e as Error).message) }
+  const empty = () => new BadRequest('Questo albero è vuoto: non c\'è nemmeno un punto da importare.')
+  if (link) { if (!link.nodes.length) throw empty(); return { value: link.code, name: '', of: 1 } }
+  if (/^https?:/.test(text) && !/^https:\/\/pobb\.in\//.test(text)) throw new BadRequest('Non riconosco questo link. Vanno bene quelli dell\'albero del sito ufficiale e di pobb.in, oppure un codice di Path of Building.')
+  const tree = treeText(checkXml(row.game, await fromText(text)))
+  if (!/^<Spec[^>]*\snodes="\d/.test(tree.value)) throw empty()
+  return tree
 }
 
 const COMMANDS = ['measure', 'draft', 'uniques', 'bases', 'rare', 'nodes', 'anoints', 'supports', 'compare', 'trial', 'gems', 'fits', 'catalog', 'gear']

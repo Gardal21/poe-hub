@@ -550,6 +550,23 @@ function commands.load(q)
 	return summary()
 end
 
+-- The group of gems that hits hardest, for a set where nobody has said which is the main one.
+function commands.strongest()
+	local best, most = nil, -1
+	for i, g in ipairs(build.skillsTab.socketGroupList) do
+		local active = false
+		for _, gem in ipairs(g.gemList) do local e = gem.enabled and gem.gemData and gem.gemData.grantedEffect; if e and not e.support then active = true end end
+		if g.enabled and active then
+			build.mainSocketGroup = i
+			build.buildFlag = true
+			runCallback("OnFrame")
+			local _, p = calculator()
+			if num(p.DPS) > most then best, most = i, num(p.DPS) end
+		end
+	end
+	return { group = best or 1 }
+end
+
 function commands.convert()
 	local before = summary()
 	build.treeTab:ConvertToVersion(latestTreeVersion, true, false)
@@ -727,11 +744,94 @@ local function choose(spec, node, value)
 	elseif node.isMultipleChoiceVariant then return spec:SwitchVariantNode(node.id, value) end
 	return false
 end
+-- Whose tree it is. Numbers alone can lie: Path of Building for PoE 2 has changed those of the classes, and which Bloodline it is
+-- often gets lost. The nodes tell: those of an ascendancy, or else the first ones after the start.
+local function whose(spec, wanted, class, ascendancy, second)
+	local names, taken, sure = {}, {}, false
+	for _, id in ipairs(wanted) do
+		taken[id] = true
+		local n = spec.nodes[id]
+		if n and n.ascendancyName then names[n.ascendancyName] = true end
+	end
+	local function named(a) return a.id and names[a.id] or a.name and names[a.name] end
+	for c, x in pairs(spec.tree.classes) do
+		for i, a in pairs(x.classes) do if i ~= 0 and named(a) then class, ascendancy, sure = c, i, true end end
+	end
+	for i, a in pairs(spec.tree.alternate_ascendancies or {}) do if named(a) then second = i end end
+	local function starts(c)
+		local x = spec.tree.classes[c]
+		for _, n in ipairs(x and spec.nodes[x.startNodeId].linked or {}) do if taken[n.id] then return true end end
+	end
+	if not sure and not starts(class) then
+		if starts(spec.curClassId) then class = spec.curClassId
+		else for c in pairs(spec.tree.classes) do if starts(c) then class, ascendancy = c, 0; break end end end
+	end
+	return class, ascendancy, second
+end
+-- A whole tree from elsewhere: the code in a link of the official site, or the <Spec> of another build. What this tree does not
+-- have is left out: gives how many nodes, and how many of them grow on cluster jewels. False when it is a tree of something else.
+local function import(spec, value, attribute)
+	local wanted, state = {}, nil
+	if value:find("^<Spec") then
+		local xml = common.xml.ParseXML(value)
+		if not xml or not xml[1] or not xml[1].attrib.nodes then return false end
+		local has = xml[1].attrib
+		for id in has.nodes:gmatch("%d+") do t_insert(wanted, tonumber(id)) end
+		if isPoe2 and not has.classInternalId and has.treeVersion ~= spec.treeVersion then
+			local class, ascendancy = whose(spec, wanted, tonumber(has.classId), tonumber(has.ascendClassId))
+			if not spec.tree.classes[class] then return false end
+			has.classInternalId, has.ascendClassId = tostring(spec.tree.classes[class].integerId), tostring(ascendancy)
+		end
+		-- read on the version of this tree, where it will be
+		local other = new("PassiveSpec"):PassiveSpec(build, spec.treeVersion)
+		if other:Load(xml[1], "hub") then return false end
+		state = stateOf(other)
+		state.classId, state.ascendClassId, state.secondaryAscendClassId = whose(spec, wanted, state.classId, state.ascendClassId, state.secondaryAscendClassId)
+	else
+		local b, at = common.base64.decode((value:gsub("-", "+"):gsub("_", "/"))), 4
+		local function byte() at = at + 1; return b:byte(at) or error("link incompleto") end
+		local function two() return byte() * 256 + byte() end
+		local class, ascendancy = byte(), byte()
+		state = { masteryEffects = {}, hashOverrides = {}, weaponSets = {}, treeVersion = spec.treeVersion }
+		if b:byte(4) < 5 then -- before cluster jewels there was only the list
+			byte()
+			while at < #b do t_insert(wanted, two()) end
+		else
+			for _ = 1, byte() do t_insert(wanted, two()) end
+			for _ = 1, byte() do t_insert(wanted, two() + GROWN) end
+		end
+		if at < #b then for _ = 1, byte() do local effect = two(); state.masteryEffects[two()] = effect end end
+		state.classId, state.ascendClassId, state.secondaryAscendClassId = whose(spec, wanted, class, bit.band(ascendancy, 3), bit.rshift(bit.band(ascendancy, 12), 2))
+		if not spec.tree.classes[state.classId] then return false end
+		-- a link says nothing of tattoos, attributes and weapon sets: the nodes taken before keep theirs
+		for _, id in ipairs(wanted) do
+			local now = spec.allocNodes[id]
+			if now then
+				state.hashOverrides[id] = spec.hashOverrides[id]
+				state.weaponSets[id] = now.allocMode and now.allocMode ~= 0 and now.allocMode or nil
+			end
+		end
+	end
+	state.hashList = wanted
+	for id in pairs(state.hashOverrides) do if not spec.nodes[id] then state.hashOverrides[id] = nil end end
+	restore(spec, state)
+	local lost, grown = 0, 0
+	for _, id in ipairs(wanted) do
+		local node = spec.allocNodes[id]
+		if not node then
+			lost = lost + 1
+			if id >= GROWN then grown = grown + 1 end
+		elseif node.isAttribute and not spec.hashOverrides[id] then choose(spec, node, attribute) end
+	end
+	refresh(spec)
+	return #wanted > 0 and (lost - grown) * 2 < #wanted, lost, grown
+end
 -- One change of the tree, done the way a click in Path of Building does it; false when it cannot be done.
--- { act = "take" | "drop" | "choose" | "ascend" | "second" | "clear", id, value, set, attribute }; `attribute` is for the travel nodes on the way
+-- { act = "take" | "drop" | "choose" | "ascend" | "second" | "clear" | "import", id, value, set, attribute }; `attribute` is for the travel nodes on the way
 local function perform(spec, e, attribute)
 	local node = e.id and spec.nodes[e.id]
 	if e.act == "clear" then spec:ResetNodes(); refresh(spec); return true end
+	if e.act == "import" then return import(spec, e.value, e.attribute or attribute) end
 	if e.act == "ascend" then
 		if not spec.curClass.classes[e.value] then return false end
 		for _, n in pairs(spec.allocNodes) do
@@ -781,7 +881,7 @@ local function draftTo(edits, count, attribute)
 			local slot = build.itemsTab.slots[name]
 			if slot.nodeId then spec.jewels[slot.nodeId] = id end
 		end
-		draft = { spec = spec, jewels = spec.jewels, edits = {}, done = {}, states = { [0] = stateOf(build.spec) }, seen = {} }
+		draft = { spec = spec, jewels = spec.jewels, edits = {}, done = {}, lost = {}, states = { [0] = stateOf(build.spec) }, seen = {} }
 	end
 	local d, shared = draft, 0
 	d.spec.jewels = d.jewels
@@ -790,12 +890,13 @@ local function draftTo(edits, count, attribute)
 	for i = shared + 1, count do
 		if not same(d.edits[i], edits[i]) then for k = i, m_max(#d.edits, i) do d.edits[k], d.states[k], d.seen[k] = nil, nil, nil end end
 		d.at = nil
-		local ok, done = pcall(perform, d.spec, edits[i], attribute)
+		local ok, done, lost, grown = pcall(perform, d.spec, edits[i], attribute)
 		if not ok or not done then
 			if not ok then io.stderr:write(tostring(done), "\n") end
 			restore(d.spec, d.states[i - 1])
 		end
 		d.edits[i], d.done[i], d.states[i], d.seen[i], d.at = edits[i], ok and done or false, stateOf(d.spec), {}, i
+		d.lost[i] = ok and done and num(lost) > 0 and { lost, grown } or nil
 	end
 	return d
 end
@@ -883,6 +984,7 @@ function commands.draft(q)
 	local out, skipped = draftView(d.spec), {}
 	for i = 1, count do if not d.done[i] then t_insert(skipped, i - 1) end end
 	out.skipped = #skipped > 0 and skipped or nil
+	if d.lost[count] then out.lost, out.lostGrown = unpack(d.lost[count]) end
 	if count > 0 then
 		out.total = finish(before, change(before, r, q.weight))
 		out.step = finish(start, change(start, r, q.weight))

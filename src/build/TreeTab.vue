@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import type { AnointResult, NodeResult, TreeData, TreeDraft, TreeEdit, TreeNode, TwoWay } from '../../shared/types.ts'
 import { api, num } from '../lib.ts'
 import Board from '../ui/Board.vue'
@@ -98,6 +98,11 @@ const elsewhere = (value: string | number) => card.value?.type === 'Mastery' && 
 
 // ---- search
 const map = useTemplateRef('map')
+// another tree of the same build: show where it is
+let moved = false
+const centre = () => { moved = false; void nextTick(() => map.value?.home()) }
+watch(() => b.summary.value?.versions?.now.tree, () => { moved = true })
+watch(now, v => { if (v && moved) centre() })
 const { query, words, found, listed } = useNodeSearch(
   () => { const shown = new Set(ascendancies.value); return [...byId.value.values()].filter(n => n.type !== 'OnlyImage' && !n.type.endsWith('Start') && (!n.ascendancy || shown.has(n.ascendancy))) },
   n => ({ name: nameOf(n.id), lines: [...own(n.id)?.lines ?? n.lines ?? [], ...(wants(n) ? n.options!.flatMap(o => o.lines) : [])] }))
@@ -184,6 +189,29 @@ const ascend = (act: 'ascend' | 'second', e: Event) => {
   const value = Number((e.target as HTMLSelectElement).value), list = act === 'ascend' ? now.value!.ascendancies : now.value!.seconds
   void d.add({ act, value }, () => (value ? `Ascendancy: ${list.find(a => a.id === value)!.name}` : 'Senza seconda ascendancy'), 'Questa ascendancy non si può scegliere.')
 }
+// ---- only the tree of a link or of another build, tried on this one like any other change
+const from = ref(''), reading = ref(false), note = ref('')
+watch(() => d.steps.value.at(-1)?.edit.act, act => { if (act !== 'import') note.value = '' })
+async function bring() {
+  reading.value = true; note.value = ''; d.error.value = ''
+  try {
+    const t = await api<{ value: string; name: string; of: number }>('/build/tree-from', { id: b.entry.value!.id, text: from.value })
+    let lost = 0, grown = 0
+    await d.add({ act: 'import', value: t.value, ...(poe2 ? { attribute: attribute.value } : {}) }, after => {
+      lost = after.lost ?? 0; grown = after.lostGrown ?? 0
+      return `Albero importato${t.name ? ` «${t.name}»` : ''}: ${after.ascendancies.find(a => a.id === after.ascendancy)?.name ?? after.class}, ${points(after.used)}`
+    }, `Quell'albero non va su questa build: quasi nessun nodo esiste qui. Controlla che sia di PoE ${poe2 ? 2 : 1} e della stessa lega.`)
+    if (d.error.value) return
+    centre()
+    from.value = ''
+    note.value = [
+      t.of > 1 ? `Il codice aveva ${t.of} alberi: ho preso quello attivo${t.name ? `, «${t.name}»` : ''}.` : '',
+      lost - grown ? `${lost - grown === 1 ? '1 nodo non esiste' : `${lost - grown} nodi non esistono`} nell'albero di questa build, o non si raggiunge${lost - grown === 1 ? '' : 'no'}.` : '',
+      grown ? `${grown === 1 ? '1 nodo era' : `${grown} nodi erano`} su cluster jewel che qui non hai: metti prima gli stessi gioielli.` : '',
+      poe2 && !t.value.startsWith('<') ? `Il link non dice gli attributi scelti né i punti dei set di armi: i nodi di attributo nuovi sono ${NAMES[attribute.value]}, gli altri punti valgono per tutti e due i set.` : '',
+    ].filter(Boolean).join(' ')
+  } catch (e) { d.error.value = (e as Error).message } finally { reading.value = false }
+}
 const onKey = (e: KeyboardEvent) => {
   if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input, textarea, select')) return
   const k = e.key.toLowerCase()
@@ -251,6 +279,12 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
         <ol class="list steps"><li v-for="(s, i) in [...d.steps.value].reverse()" :key="d.steps.value.length - i"><span>{{ s.text }}</span></li></ol>
         <div class="row"><button class="quiet" @click="d.clear()">Scarta tutto</button></div>
       </div>
+      <p v-if="note" class="notice small bring" role="status">{{ note }}</p>
+      <form class="stack tight bring" @submit.prevent="bring">
+        <label>Importa solo l'albero <input v-model="from" spellcheck="false" autocomplete="off" :placeholder="poe2 ? 'Codice, link pobb.in o link dell\'albero' : 'Link dell\'albero, pobb.in o codice'" /></label>
+        <div class="row"><button :disabled="!from.trim() || reading || d.busy.value > 0">{{ reading || (d.busy.value > 0 && from) ? 'Leggo…' : 'Provalo' }}</button></div>
+        <p class="muted small"><template v-if="poe2">Va bene il codice di un'altra build: prendo solo i punti.</template><template v-else>Va bene un link dell'<a href="https://www.pathofexile.com/passive-skill-tree" target="_blank" rel="noopener noreferrer">albero ufficiale</a> o il codice di un'altra build: prendo solo i punti.</template> Equipaggiamento e gemme restano i tuoi.</p>
+      </form>
     </template>
 
     <template #add-tools><label class="inline small muted">entro <select v-model.number="distance" aria-label="Distanza massima"><option v-for="n in [3, 5, 7, 9]" :key="n" :value="n">{{ n }} punti</option></select></label></template>
@@ -305,6 +339,7 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
 .trade li { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); padding: .2rem 0; }
 .more { padding: .4rem .35rem 1rem; }
 .next { margin: .6rem 0; padding: .6rem .8rem; border-radius: 8px; background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
+.bring { margin-top: 1rem; } form.bring { padding-top: .8rem; border-top: 1px solid var(--line); }
 .steps li { padding: .35rem 0; font-size: .9rem; } .behind { margin-bottom: .5rem; } .stale { opacity: .55; transition: opacity .15s; } .asc { gap: .4rem 1.2rem; }
 </style>
 <style scoped src="../ui/tree.css"></style>

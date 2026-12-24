@@ -42,6 +42,8 @@ export function openDb(file: string) {
   // added after the first version
   const has = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(c => c.name === column)
   if (!has('builds', 'prefs')) db.exec("ALTER TABLE builds ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'")
+  // which tree, gear and gems to look at in a build that stays in a file of Path of Building
+  if (!has('builds', 'versions')) db.exec('ALTER TABLE builds ADD COLUMN versions TEXT')
   if (!has('strategies', 'atlas_id')) db.exec('ALTER TABLE strategies ADD COLUMN atlas_id INTEGER REFERENCES atlases(id) ON DELETE SET NULL')
   return db
 }

@@ -31,7 +31,8 @@ export function createDraft({ entry, summary, revision, context, madeAt }: Needs
     if (kept.size > 80) kept.delete(kept.keys().next().value!)
     return p
   }
-  const now = useAsk(() => [entry.value?.id, revision.value, context.value, edits.value], signal => (summary.value ? ask<TreeDraft>(edits.value, {}, false, signal) : Promise.resolve(null)), () => entry.value?.id)
+  const now = useAsk(() => [entry.value?.id, revision.value, context.value, edits.value], signal => (summary.value ? ask<TreeDraft>(edits.value, {}, false, signal) : Promise.resolve(null)),
+    () => `${entry.value?.id}/${summary.value?.versions?.now.tree}`)
   // the build may have changed since: what can no longer be done is dropped, and said
   watch(now.data, d => {
     if (!d?.skipped?.length) return

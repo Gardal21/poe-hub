@@ -10,6 +10,7 @@ import PathTab from '../build/PathTab.vue'
 import TreeTab from '../build/TreeTab.vue'
 import TrialBar from '../build/TrialBar.vue'
 import TrialTab from '../build/TrialTab.vue'
+import Versions from '../build/Versions.vue'
 import Wait from '../ui/Wait.vue'
 import { createBuild, provideBuild } from '../build/store.ts'
 import { api, when } from '../lib.ts'
@@ -31,8 +32,10 @@ onDeactivated(() => { live.value = false })
 onMounted(() => b.run(async () => { files.value = await api<PobFile[]>(`/pob-files?game=${props.game}`); await b.reload() }))
 watch(tab, () => { said.value = ''; void nextTick(() => nav.value?.querySelector('[aria-current]')?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })) })
 const nav = ref<HTMLElement>()
-const add = (body: object) => b.run(async () => { said.value = ''; await api('/builds', { game: props.game, ...body }); form.value = ''; code.value = name.value = ''; await b.reload() })
-const update = () => b.run(async () => { await api('/builds/edit', { id: entry.value!.id, code: code.value }); form.value = ''; code.value = ''; await b.reload(); said.value = 'Build aggiornata. Nel diario trovi cosa è cambiato.' })
+const add = (body: object) => b.run(async () => { said.value = ''; await api('/builds', { game: props.game, ...body }); form.value = ''; code.value = name.value = ''; await b.reload(); several('La build importata') })
+/** a code can hold more than what is shown: say so where it can be chosen */
+const several = (what: string) => { const v = summary.value?.versions; if (v && v.tree.length > 1) said.value += `${said.value && ' '}${what} ha ${v.tree.length} alberi: ora vedi «${v.tree.find(x => x.id === v.now.tree)!.name}». Scegline un altro qui sotto.` }
+const update = () => b.run(async () => { await api('/builds/edit', { id: entry.value!.id, code: code.value }); form.value = ''; code.value = ''; await b.reload(); said.value = 'Build aggiornata. Nel diario trovi cosa è cambiato.'; several('Il codice') })
 const pick = (id: number) => b.run(async () => { said.value = ''; await api('/builds/edit', { id, active: true }); await b.reload() })
 const setWeight = (v: number) => b.edit({ weight: v })
 const remove = () => { if (confirm(`Togliere «${entry.value!.name}» dall'hub, con il suo diario?${entry.value!.fromPob ? ' Il file di Path of Building resta dov\'è.' : ''}`)) void b.run(async () => { said.value = ''; await api('/builds/delete', { id: entry.value!.id }); await b.reload() }) }
@@ -75,6 +78,7 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
     <template v-if="entry">
       <div v-if="busy && !summary" class="card"><Wait card>Path of Building sta calcolando la build…</Wait></div>
       <Hero v-if="summary" />
+      <Versions v-if="summary?.versions" />
       <div v-if="summary" class="row spread bar">
         <nav ref="nav" class="segmented" aria-label="Parti della build"><a v-for="t in TABS" :key="t.id" :href="`#${game}/build/${t.id}`" :aria-current="tab.id === t.id ? 'page' : undefined">{{ t.t }}</a></nav>
         <div class="row">

@@ -5,7 +5,7 @@ import type { AppState, Game, GameState } from '../shared/types.ts'
 import { GAMES, HOUR, ROOT, currentLeague, dayOf, registry, saveRegistry, startOf } from './config.ts'
 import { artFile } from './art.ts'
 import { atlasChoice, atlasData, listAtlases, saveAtlas } from './atlas.ts'
-import { addBuild, buildSummary, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade } from './builds.ts'
+import { addBuild, buildSummary, chooseVersion, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade, treeFrom } from './builds.ts'
 import { craftBases } from './craft.ts'
 import { planFor, playFor, poolFor } from './craftjobs.ts'
 import { db } from './db.ts'
@@ -80,6 +80,8 @@ const routes: Record<string, Handler> = {
   'POST /api/builds/edit': (_, b) => editBuild(b),
   'POST /api/builds/delete': (_, b) => deleteBuild(b.id),
   'POST /api/builds/convert': (_, b) => convert(b.id),
+  'POST /api/builds/version': (_, b) => chooseVersion(b),
+  'POST /api/build/tree-from': (_, b) => treeFrom(b),
   'GET /api/build': q => buildSummary(q.get('id')),
   'POST /api/build/run': (_, b, signal) => run(b, signal),
   'POST /api/build/code': (_, b) => changedCode(b),

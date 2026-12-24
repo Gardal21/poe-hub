@@ -1,3 +1,4 @@
+import { readTreeLink, writeTreeLink } from './treelink.ts'
 import type { AtlasTree, TreeNode } from './types.ts'
 
 /** What the page works out by itself about an atlas tree: the way to a node, what falls with it, what all of it gives, the links of the official site. */
@@ -68,23 +69,10 @@ export function bonuses(lines: string[]): Bonus[] {
 
 // ---------------------------------------------------------------- links of the official site (PoE 1)
 
-const SITE = 'https://www.pathofexile.com/fullscreen-atlas-skill-tree/'
-/** version (4 bytes), class, ascendancy, nodes, cluster nodes, choices as (effect, node): the same bytes the site writes. */
-export function atlasLink(taken: number[], picks: Picks) {
-  const two = (n: number) => [n >> 8, n & 255], chosen = taken.filter(id => typeof picks[id] === 'number')
-  const bytes = [0, 0, 0, 6, 0, 0, taken.length, ...taken.flatMap(two), 0, chosen.length, ...chosen.flatMap(id => [...two(picks[id] as number), ...two(id)])]
-  return SITE + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_')
-}
+export const atlasLink = (taken: number[], picks: Picks) => writeTreeLink('fullscreen-atlas-skill-tree', { nodes: taken, picks: Object.fromEntries(Object.entries(picks).filter(([, v]) => typeof v === 'number')) as Record<number, number> })
 export function readAtlasLink(link: string): { taken: number[]; picks: Picks } {
-  const code = link.trim().split(/[?#]/)[0].split('/').filter(Boolean).at(-1) ?? ''
-  let b: number[]
-  try { b = [...atob(code.replace(/-/g, '+').replace(/_/g, '/'))].map(c => c.charCodeAt(0)) } catch { b = [] }
-  let at = 0
-  const read = (n: number) => { if (at + n > b.length) throw new Error('Il link è incompleto.'); let v = 0; for (let i = 0; i < n; i++) v = v * 256 + b[at++]; return v }
-  if (b.length < 8 || b.length > 4000 || read(4) < 5 || b[3] > 6) throw new Error('Non è il link di un albero dell\'atlas del sito ufficiale.')
-  read(2)
-  const taken = Array.from({ length: read(1) }, () => read(2)), picks: Picks = {}
-  for (let n = read(1); n > 0; n--) read(2)
-  if (at < b.length) for (let n = read(1); n > 0; n--) { const effect = read(2); picks[read(2)] = effect }
-  return { taken: [...new Set(taken)], picks }
+  if (/\/(fullscreen-)?passive-skill-tree/.test(link)) throw new Error('Questo è l\'albero delle skill: importalo in Build, nella scheda Albero.')
+  const t = readTreeLink(link)
+  if (!t) throw new Error('Non è il link di un albero dell\'atlas del sito ufficiale.')
+  return { taken: t.nodes, picks: t.picks }
 }
