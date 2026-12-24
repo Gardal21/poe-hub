@@ -30,6 +30,8 @@ export const roll = (n: number) => nf(0, 2).format(n)
 export function pct(n: number | null) {
   if (n === null) return '–'
   const r = Math.round(n * 100)
+  // from next to nothing to something: the exact figure says nothing and does not fit
+  if (r > 999) return '>999%'
   return `${r > 0 ? '+' : r < 0 ? '−' : ''}${whole.format(Math.abs(r))}%`
 }
 /** A change already in percent, with one decimal while it is small. */

@@ -163,9 +163,13 @@ tbody tr { cursor: pointer; }
 .item { all: unset; cursor: pointer; display: block; }
 .item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .n { display: block; }
+.prices { container-type: inline-size; }
 @container (max-width: 560px) {
   .prices .wide { display: none; }
-  .prices :is(th, td) { padding-inline: .35rem; }
+  .prices table { min-width: 0; }
+  .prices :is(th, td) { padding-inline: .3rem; }
+  .prices :is(th, td):first-child { padding-left: 0; width: 100%; }
+  .prices th { white-space: normal; }
   .prices .who { gap: .5rem; }
 }
 .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
