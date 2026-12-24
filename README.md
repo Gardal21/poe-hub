@@ -10,7 +10,7 @@ Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca 
 - **Mercato:** prezzi del currency exchange, andamento e confronto con le leghe passate.
 - **Farming:** strategie, sessioni, divine all'ora reali.
 - **Build:** importa una build da Path of Building (file, codice o link pobb.in). Calcola l'equipaggiamento BiS partendo dalla build, a tre livelli di spesa, e il percorso per arrivarci un pezzo alla volta. Nella scheda **Prova** monti equipaggiamento e gemme e vedi subito le differenze, senza toccare la build. Poi albero, gemme, anoint e il diario dei cambi.
-- **Item:** incolla un item copiato con Ctrl+Alt+C per vedere tier, roll, link di ricerca e cosa cambia nella tua build.
+- **Item:** incolla un item copiato con Ctrl+Alt+C per vedere tier, roll, link di ricerca e cosa cambia nella tua build. «Confronta due item» ne mette uno contro l'altro nello stesso slot: incollati, da valutare, indossati o del BiS.
 - **Crafting:** in PoE 1 il costo medio di ogni metodo per arrivare ai mod scelti, da confrontare con il prezzo di acquisto. In PoE 2 il confronto tra le orb da usare adesso.
 - **Lega:** cosa è aggiornato e cosa è cambiato dalla lega precedente.
 

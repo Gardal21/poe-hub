@@ -6,6 +6,7 @@ import { api, num, roll } from '../lib.ts'
 import Art from '../ui/Art.vue'
 import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
+import Versus, { type Pasted } from '../ui/Versus.vue'
 import { tryOn, type Tried } from '../ui/tryon.ts'
 import { lineReason, mend, slotName } from '../why.ts'
 import { externalLinks, parseItem, type Item, type ItemMod } from '../parsers/index.ts'
@@ -25,6 +26,8 @@ onActivated(async () => {
   build.value = (await api<BuildEntry[]>(`/builds?game=${props.game}`).catch(() => [])).find(b => b.active) ?? null
   if (item.value) void compare(item.value)
 })
+/** the last item read that the build can wear, for the comparison between two items */
+const fresh = ref<Pasted | null>(null), versus = ref<InstanceType<typeof Versus>>()
 const goal = ref<Target | null>(null), tried = ref<Tried[]>([])
 /** worth of the target piece in each slot, against what is worn today */
 const ideal = ref<Record<string, number>>({})
@@ -35,11 +38,12 @@ let ticket = 0
 async function compare(i: Item) {
   const mine = ++ticket
   compared.value = null; buildError.value = saved.value = ''; ideal.value = {}; tried.value = []; at.value = 0
-  if (!build.value || !props.state.engine || i.needsAdvanced || i.unidentified || !['Magic', 'Rare', 'Unique'].includes(i.rarity)) return
+  if (!build.value || !props.state.engine || i.unidentified || !['Magic', 'Rare', 'Unique'].includes(i.rarity)) return
   try {
     const r = await tryOn(build.value.id, i.rawText, true)
     if (mine !== ticket) return
     compared.value = r.compared; goal.value = r.goal; tried.value = r.slots; at.value = r.best
+    if (r.compared.item && r.compared.slots?.length && (fresh.value?.raw !== i.rawText || fresh.value.build !== build.value.id)) fresh.value = { build: build.value.id, raw: i.rawText, item: r.compared.item, slots: r.compared.slots.map(s => s.slot) }
     const wanted = (goal.value?.items ?? []).filter(x => !x.own && r.slots.some(s => s.slot === x.slot))
     if (!wanted.length) return
     const best = await api<{ list: Compared[] }>('/build/run', { id: build.value.id, cmd: 'compare', params: { items: wanted.map(x => ({ raw: x.raw, slot: x.slot })) } })
@@ -65,6 +69,7 @@ const save = async (slot: string) => {
   try {
     await api('/upgrades', { buildId: build.value!.id, slot, name: compared.value?.item?.name ?? item.value!.name, raw: item.value!.rawText, price: price.value.replace(',', '.') })
     saved.value = 'Aggiunto agli item da valutare.'; buildError.value = ''
+    void versus.value?.load()
   } catch (e) { buildError.value = (e as Error).message }
 }
 const put = async (slot: string) => {
@@ -106,7 +111,7 @@ const count = (side: string) => item.value!.mods.filter(m => m.side === side).le
 const sixMods = computed(() => isRare.value && !/Jewel|Ruby|Emerald|Sapphire|Diamond|Charm|Flask|Map|Waystone|Tablet|Relic|Contract|Blueprint|Logbook/i.test(item.value!.base + ' ' + item.value!.rawText.split('\n')[0]))
 const listed = computed(() => market.value?.rows.find(r => r.name === item.value?.name))
 const range = (l: ItemMod['lines'][number]) => (l.min !== null && l.min !== l.max ? `${l.averaged ? 'media ' : ''}${roll(l.min)} – ${roll(l.max!)}` : '')
-const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, { id: 'item', title: 'L\'item', w: 4 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 4 }, { id: 'search', title: 'Cerca item simili', w: 4 }].filter(p => item.value || p.id === 'paste' || p.id === 'item'))
+const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, { id: 'item', title: 'L\'item', w: 4 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 4 }, { id: 'versus', title: 'Confronta due item', w: 8 }, { id: 'search', title: 'Cerca item simili', w: 4 }].filter(p => (p.id === 'versus' ? build.value && props.state.engine : item.value || p.id === 'paste' || p.id === 'item')))
 </script>
 
 <template>
@@ -126,7 +131,7 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
           <p class="muted small">{{ [item.base === title ? '' : item.base, item.itemLevel ? `livello item ${item.itemLevel}` : '', item.quality ? `qualità ${item.quality}%` : '', item.corrupted ? 'corrotto' : '', item.mirrored ? 'specchiato' : ''].filter(Boolean).join(', ') }}</p>
         </div></div>
         <p v-if="listed" class="price">Vale {{ num(listed.price) }} {{ state.config.base.label }} ({{ num(listed.priceDiv) }} divine) sul currency exchange.</p>
-        <p v-if="item.needsAdvanced" class="notice">Hai copiato l'item senza i dettagli dei mod. Ricopialo con Ctrl+Alt+C per vedere tier e roll.</p>
+        <p v-if="item.needsAdvanced" class="notice">Questo testo non ha i dettagli dei mod: il confronto con la build funziona lo stesso. Se l'item è tuo, ricopialo con Ctrl+Alt+C per vedere anche tier e roll.</p>
         <p v-if="sixMods" class="row"><span class="tag">Prefissi {{ free(count('prefix')) }}</span><span class="tag">Suffissi {{ free(count('suffix')) }}</span></p>
         <div v-for="g in groups" :key="g.title" class="group">
           <h4>{{ g.title }}</h4>
@@ -147,7 +152,7 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
       <p v-else-if="!build" class="empty">Importa una build nella <a :href="`#${game}/build`">pagina Build</a> per vedere se questo item ti serve.</p>
       <p v-else-if="buildError && !compared" class="notice" role="alert">{{ buildError }}</p>
       <p v-else-if="compared?.error" class="muted">{{ compared.error }}.</p>
-      <p v-else-if="!compared" class="muted">{{ item && ['Magic', 'Rare', 'Unique'].includes(item.rarity) && !item.needsAdvanced ? 'Provo l\'item sulla build…' : 'Non è un item da indossare.' }}</p>
+      <p v-else-if="!compared" class="muted">{{ item && ['Magic', 'Rare', 'Unique'].includes(item.rarity) && !item.unidentified ? 'Provo l\'item sulla build…' : 'Non è un item da indossare.' }}</p>
       <p v-else-if="!compared.slots?.length" class="muted">La build non può equipaggiarlo.</p>
       <div v-else-if="shown" class="stack">
         <div v-if="compared.slots.length > 1" class="segmented" role="group" aria-label="Slot"><button v-for="(s, i) in compared.slots" :key="s.slot" :aria-pressed="at === i" @click="at = i">{{ slotName(s.slot, compared.item) }}</button></div>
@@ -163,6 +168,8 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
         <p v-if="saved" class="up" role="status">{{ saved }} <a :href="`#${game}/build/upgrade`">Vai agli upgrade</a></p>
       </div>
     </template>
+
+    <template #versus><Versus v-if="build" ref="versus" :game="game" :build="build" :fresh="fresh" /></template>
 
     <template #search><div v-if="item" class="stack">
       <TradeSearch v-if="!listed" :game="game" :league="state.config.current" :item="item" />
