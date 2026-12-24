@@ -1,4 +1,4 @@
-import type { CraftState } from '../../shared/types.ts'
+import type { CraftState, Game } from '../../shared/types.ts'
 import { num, short } from '../lib.ts'
 
 /** "+(41-45)% to Fire Resistance" is "Fire Resistance": enough to name a modifier in a sentence. */
@@ -9,14 +9,17 @@ export function brief(text: string[]) {
 const join = (list: string[]) => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} e ${list.at(-1)}`
 const RARITY = ['Bianco', 'Magico', 'Raro']
 /** An item as the strategy sees it, in words. */
-export function describe(s: CraftState, names: string[]): string {
-  if (s.end) return s.end === 'done' ? 'Item finito' : 'Fratturato il mod sbagliato'
-  if (!s.rarity) return 'Base bianca'
+export function describe(s: CraftState, names: string[], game: Game): string {
+  if (s.end) return s.end === 'done' ? 'Item finito' : 'Item da buttare'
+  if (!s.rarity) return s.influenced ? 'Base bianca con l\'influenza' : 'Base bianca'
   const extra = [s.prefixes && `${s.prefixes} ${s.prefixes > 1 ? 'prefissi' : 'prefisso'}`, s.suffixes && `${s.suffixes} ${s.suffixes > 1 ? 'suffissi' : 'suffisso'}`].filter(Boolean) as string[]
   const out = [s.good.length ? `con ${join(s.good.map(i => names[i]))}` : 'senza i mod che vuoi']
   if (s.bad.length) out.push(`${join(s.bad.map(i => names[i]))} di tier troppo basso`)
   if (extra.length) out.push(`${join(extra)} che non ${s.prefixes + s.suffixes > 1 ? 'servono' : 'serve'}`)
   if (s.fractured !== null) out.push(typeof s.fractured === 'number' ? `${names[s.fractured]} fratturato` : `fratturato un ${s.fractured === 'prefix' ? 'prefisso' : 'suffisso'} che non serve`)
+  // which one is the special modifier matters only when it is not a wanted one: those are known by name
+  if (typeof s.special === 'string') out.push(`di cui un ${s.special === 'prefix' ? 'prefisso' : 'suffisso'} ${game === 'poe2' ? 'dissacrato' : 'svelato'}`)
+  if (s.influenced) out.push('già con l\'influenza')
   return `${RARITY[s.rarity]} ${out.join(', ')}`
 }
 const one = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 })

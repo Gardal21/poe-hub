@@ -4,14 +4,15 @@ import path from 'node:path'
 import type { AppState, Game, GameState } from '../shared/types.ts'
 import { GAMES, HOUR, ROOT, currentLeague, dayOf, registry, saveRegistry, startOf } from './config.ts'
 import { artFile } from './art.ts'
-import { addBuild, buildSummary, convert, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listUpgrades, pobFiles, run, saveUpgrade } from './builds.ts'
-import { craftBases, craftPool } from './craft.ts'
-import { craftPlan, craftPlay } from './craftplan.ts'
+import { addBuild, buildSummary, convert, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade } from './builds.ts'
+import { craftBases } from './craft.ts'
+import { planFor, playFor, poolFor } from './craftjobs.ts'
 import { db } from './db.ts'
 import { change, changedCode, diaryXml, editDiary, listDiary, restore } from './diary.ts'
 import { engineInfo, update, updateEngine } from './engine.ts'
+import { BadRequest, asGame } from './errors.ts'
 import { forgetHoursSince, missing, runSync, sync } from './exchange.ts'
-import { BadRequest, asGame, listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
+import { listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
 import { gameData, refreshGameData } from './gamedata.ts'
 import { history, lastHour, leagueDiff, market } from './market.ts'
 import { addRefs, deleteRef, refsState } from './refs.ts'
@@ -91,10 +92,11 @@ const routes: Record<string, Handler> = {
   'GET /api/upgrades': q => listUpgrades(q.get('build')),
   'POST /api/upgrades': (_, b) => saveUpgrade(b),
   'POST /api/upgrades/delete': (_, b) => deleteUpgrade(b.id),
+  'GET /api/craft/gear': q => listGear(q.get('build')),
   'GET /api/craft/bases': q => craftBases(asGame(q.get('game'))),
-  'POST /api/craft/pool': (_, b) => craftPool(b),
-  'POST /api/craft/plan': (_, b) => craftPlan(b),
-  'POST /api/craft/play': (_, b) => craftPlay(b),
+  'POST /api/craft/pool': (_, b) => poolFor(b),
+  'POST /api/craft/plan': (_, b, signal) => planFor(b, signal),
+  'POST /api/craft/play': (_, b) => playFor(b),
   'POST /api/engine/update': () => { updateEngine(); return { ok: true } },
   'POST /api/refresh': async () => { await refreshGameData(); void runSync(); return { ok: true } },
 }

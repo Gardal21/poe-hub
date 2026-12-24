@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { Game } from '../shared/types.ts'
 import { DATA, USER_AGENT } from './config.ts'
 import { ask, engineInfo } from './engine.ts'
-import { BadRequest } from './farming.ts'
+import { BadRequest } from './errors.ts'
 
 export interface RawMod { id: string; source: string; type: 'Prefix' | 'Suffix'; affix: string; text: string[]; level: number; group: string; stats: string; keys: string[]; weights: number[]; mulKeys?: string[]; muls?: number[]; tags?: string[] }
 export interface RawBase { name: string; type: string; subType?: string; level: number; tags: string[]; influence?: Record<string, string>; implicit?: string[] | Record<string, never>; quality?: boolean }
@@ -12,7 +12,7 @@ export interface CraftData { version: string; bases: RawBase[]; mods: RawMod[]; 
 export interface Fossil { name: string; added_mods: string[]; allowed_tags: string[]; forbidden_tags: string[]; negative_mod_weights: { tag: string; weight: number }[]; positive_mod_weights: { tag: string; weight: number }[] }
 
 /** Raise when engine.lua changes what craftdata returns. */
-const FORMAT = 5
+const FORMAT = 6
 const cache: Partial<Record<Game, CraftData>> = {}
 export async function craftData(g: Game): Promise<CraftData> {
   const info = engineInfo(g), version = `${info?.commit}/${FORMAT}`
@@ -125,4 +125,36 @@ export async function poe2Weights(b: RawBase, version: string): Promise<{ url: s
   if (!page) return null
   const url = `https://poe2db.tw/us/${page}`, weights = await kept(`weights-${page}`, version, async () => readWeights(await (await get(url)).text()))
   return weights && Object.keys(weights).length ? { url: `${url}#ModifiersCalc`, weights } : null
+}
+
+export interface Alloy { name: string; /** what it adds, by the class of the item as poe2db calls it */ mods: Record<string, { text: string; side: 'Prefix' | 'Suffix'; level: number }> }
+const ALLOYS = ['Runic', 'Celestial', 'Sovereign', 'Transcendent', 'Swift', 'Mystic', 'Expansive', 'Prismatic', 'Cyclonic', 'Protective', 'Adaptive', "The Runefather's", "The Runebinder's"].map(n => `${n} Alloy`)
+const text = (html: string) => html.replace(/<br\s*\/?>/g, ' / ').replace(/<[^>]+>/g, '').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+/** The table "Class, Modifier, Pre/Suf" of the page of an alloy. */
+export function readAlloy(html: string): Alloy['mods'] {
+  const start = html.indexOf('Pre/Suf'), rows = start < 0 ? [] : html.slice(start, html.indexOf('</table>', start)).split(/<tr[^>]*>/).slice(1)
+  const cells = rows.map(r => [...r.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map(m => plain(text(m[1])))).filter(c => c[2] === 'Prefix' || c[2] === 'Suffix')
+  if (!cells.length) throw new Error('la pagina non ha la tabella della Alloy')
+  return Object.fromEntries(cells.map(([type, mod, side, level]) => [type, { text: mod, side: side as 'Prefix' | 'Suffix', level: Number(level) || 1 }]))
+}
+export const alloys = async (version: string): Promise<Alloy[]> => await kept('alloys-poe2', `${version}/2`, async () => {
+  const out: Alloy[] = []
+  // one page at a time: it is somebody else's site
+  for (const name of ALLOYS) out.push({ name, mods: readAlloy(await (await get(`https://poe2db.tw/us/${name.replace(/'/g, '').replace(/ /g, '_')}`)).text()) })
+  return out
+}) ?? []
+/** The class of a base in those tables. */
+export function alloyClass(b: Pick<RawBase, 'type' | 'tags'>) {
+  if (b.type === 'Shield') return b.tags.includes('str_dex_armour') ? 'Targes' : b.tags.includes('str_int_armour') ? 'Crest Shields' : b.tags.includes('str_armour') ? 'Tower Shields' : 'Bucklers'
+  if (b.type === 'Staff') return b.tags.includes('warstaff') ? 'Quarterstaves' : 'Staves'
+  return (BY_ATTRIBUTE[b.type] ?? PAGES[b.type] ?? '').replace(/_/g, ' ')
+}
+/** Some ranges are written the other way round. */
+const even = (t: string) => plain(t).replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, (_, x, y) => `(${[x, y].sort((m, n) => m - n).join('-')})`)
+/** The modifier an alloy adds to a base: the one of the game data or, when that does not have it yet, what the page says. */
+export function alloyMod(mods: RawMod[], a: Alloy, b: RawBase): RawMod | undefined {
+  const x = a.mods[alloyClass(b)]
+  if (!x) return undefined
+  return mods.find(m => m.id.startsWith('Alloy') && m.type === x.side && even(m.text.join('\n')) === even(x.text))
+    ?? { id: `Alloy ${a.name}`, source: 'Item', type: x.side, affix: a.name, text: x.text.split(' / '), level: x.level, group: `Alloy ${a.name}`, stats: '', keys: [], weights: [] }
 }

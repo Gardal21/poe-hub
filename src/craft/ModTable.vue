@@ -10,10 +10,11 @@ const props = defineProps<{ game: Game; pool: CraftPool; wants: Map<string, numb
 const emit = defineEmits<{ toggle: [s: CraftSeries]; tier: [key: string, tier: number] }>()
 const find = ref(''), tag = ref(''), source = ref('normal'), min = ref(0), open = ref(new Set<string>())
 
-const SOURCES: [string, string][] = [['normal', 'Orb'], ['essence', 'Essenze'], ['fossil', 'Fossili'], ['bench', 'Banco'], ['desecrated', 'Dissacrati'], ['genesis', 'Genesis Tree']]
+const SOURCES: [string, string][] = [['normal', 'Orb'], ['essence', 'Essenze'], ['fossil', 'Fossili'], ['veiled', 'Veiled'], ['elevated', 'Elevati'], ['alloy', 'Alloy'], ['desecrated', 'Abyss'], ['bench', 'Banco'], ['genesis', 'Genesis Tree']]
 const ABOUT: Record<string, string> = {
   essence: 'Il mod che ogni essenza garantisce su questa base.', fossil: 'Escono solo usando il loro fossile.', bench: 'Si aggiungono al banco: niente caso, ma i valori sono più bassi.',
-  desecrated: 'Si ottengono solo con le ossa dell\'Abyss, al Well of Souls. La strategia non li considera.', genesis: 'Li dà solo il Genesis Tree di Breach, nessuna orb. La strategia non li considera.',
+  veiled: 'Li danno i Veiled Orb: quando sveli il mod scegli fra tre, estratti con questi pesi. Un item può averne uno solo.', elevated: 'Si ottengono con Orb of Dominance dal mod normale della stessa influenza.', alloy: 'Il mod che ogni Alloy garantisce su questa base, al posto di uno a caso.',
+  desecrated: 'Si ottengono con le ossa dell\'Abyss: al Well of Souls scegli fra tre, e almeno uno è di questi. I loro pesi non sono pubblici, quindi la stima li conta tutti uguali. Un item può averne uno solo, a meno di corromperlo con Omen of Putrefaction.', genesis: 'Li dà solo il Genesis Tree di Breach, nessuna orb. La strategia non li considera.',
 }
 const has = (id: string) => id === 'normal' || (id === 'bench' ? props.pool.bench.length > 0 : id === 'essence' ? props.pool.essences.length > 0 : props.pool.list.some(s => s.source === id))
 const sources = computed(() => SOURCES.filter(([id]) => has(id)))
@@ -22,12 +23,15 @@ const FAMILIES = ['fire', 'cold', 'lightning', 'chaos', 'physical', 'elemental',
 const tags = computed(() => FAMILIES.filter(t => props.pool.list.some(s => s.source === source.value && s.tags.includes(t))))
 watch(tags, t => { if (!t.includes(tag.value)) tag.value = '' })
 
+/** Lists drawn at random, each from its own pool. */
+const weights = computed(() => ['normal', 'veiled', 'desecrated'].includes(source.value))
+const LORDS: Record<string, string> = { ulaman: 'Ulaman', amanamu: 'Amanamu', kurgal: 'Kurgal' }
 /** An orb with a minimum level skips lower tiers; a type with none left still comes out with its best one. */
-const live = (s: CraftSeries) => { const ok = s.tiers.filter(t => t.level >= min.value); return new Set(ok.length ? ok : s.tiers.slice(0, 1)) }
+const live = (s: CraftSeries) => { const ok = s.source === 'normal' ? s.tiers.filter(t => t.level >= min.value) : s.tiers; return new Set(ok.length ? ok : s.tiers.slice(0, 1)) }
 const weight = (s: CraftSeries) => [...live(s)].reduce((n, t) => n + t.weight, 0)
 const total = computed(() => {
   const by = { Prefix: 0, Suffix: 0 }
-  for (const s of props.pool.list) if (s.source === 'normal') by[s.side] += weight(s)
+  for (const s of props.pool.list) if (s.source === (weights.value ? source.value : 'normal')) by[s.side] += weight(s)
   return { ...by, all: by.Prefix + by.Suffix }
 })
 const words = (text: string) => text.toLowerCase().includes(find.value.trim().toLowerCase())
@@ -36,9 +40,9 @@ const sides = computed(() => (['Prefix', 'Suffix'] as const).map(side => ({
   rows: props.pool.list.filter(s => s.side === side && s.source === source.value && (!tag.value || s.tags.includes(tag.value)) && (words(s.tiers[0].text.join(' ')) || s.tiers.some(t => words(t.affix)))).map(s => ({ s, w: weight(s), live: live(s) })).sort((a, b) => b.w - a.w || a.s.tiers[0].text[0].localeCompare(b.s.tiers[0].text[0])),
   bench: props.pool.bench.filter(b => b.side === side && words(b.text)), essences: props.pool.essences.filter(e => e.side === side && (words(e.text) || words(e.name))),
 })))
-const wantable = computed(() => source.value !== 'desecrated' && source.value !== 'genesis')
+const wantable = computed(() => source.value !== 'genesis')
 const toggle = (key: string) => { const o = new Set(open.value); if (!o.delete(key)) o.add(key); open.value = o }
-const weighed = computed(() => source.value === 'normal' && props.pool.weights.kind !== 'equal')
+const weighed = computed(() => weights.value && props.pool.weights.kind !== 'equal' && total.value.all > 0)
 const price = (cost: CraftPart[] | null) => (cost ? cost.map(c => `${c.qty} ${c.name}`).join(' + ') : 'costo non trovato')
 const LEVELS: [number, string][] = [[0, 'Orb normale'], [35, 'Greater (liv. 35+)'], [44, 'Greater, da magico (liv. 44+)'], [50, 'Perfect (liv. 50+)'], [70, 'Perfect, da magico (liv. 70+)']]
 </script>
@@ -65,22 +69,22 @@ const LEVELS: [number, string][] = [[0, 'Orb normale'], [35, 'Greater (liv. 35+)
           <p v-if="!x.bench.length" class="muted small">Nessun mod trovato.</p>
         </template>
         <template v-else>
-          <div v-if="x.rows.length && source === 'normal'" class="head muted small"><span>Mod</span><span>Peso</span><span>Chance</span></div>
+          <div v-if="x.rows.length && weights" class="head muted small"><span>Mod</span><span>Peso</span><span>Chance</span></div>
           <ul v-if="x.rows.length" class="list rows">
             <li v-for="{ s, w, live: on } in x.rows" :key="s.key" :class="{ chosen: wants.has(s.key) }">
               <div class="line">
-                <button class="mod-name" :aria-expanded="open.has(s.key)" @click="toggle(s.key)"><i class="arrow" aria-hidden="true">▸</i><span><span class="mod">{{ s.tiers[0].text.join(' / ') }}</span><span class="tags">{{ s.tiers.length }} tier<template v-for="t in s.tags.filter(t => FAMILIES.includes(t))" :key="t"> · {{ t }}</template></span></span></button>
-                <template v-if="source === 'normal'"><span class="num small muted">{{ short(w) }}{{ s.tiers.some(t => t.guess) ? '?' : '' }}</span><span class="num chance"><b>{{ share(w / total[s.side]) }}</b><span class="meter"><i :style="{ width: `${Math.min(100, w / total[s.side] * 400)}%` }" /></span></span></template>
+                <button class="mod-name" :aria-expanded="open.has(s.key)" @click="toggle(s.key)"><i class="arrow" aria-hidden="true">▸</i><span><span class="mod">{{ s.tiers[0].text.join(' / ') }}</span><span class="tags"><template v-if="s.by">{{ s.by.map(b => LORDS[b] ?? b).join(', ') }} · </template>{{ s.tiers.length }} tier<template v-for="t in s.tags.filter(t => FAMILIES.includes(t))" :key="t"> · {{ t }}</template></span></span></button>
+                <template v-if="weights"><span class="num small muted">{{ short(w) }}{{ s.tiers.some(t => t.guess) ? '?' : '' }}</span><span class="num chance"><b>{{ share(w / total[s.side]) }}</b><span class="meter"><i :style="{ width: `${Math.min(100, w / total[s.side] * 400)}%` }" /></span></span></template>
                 <button v-if="wantable" class="pick" :aria-pressed="wants.has(s.key)" :aria-label="`${wants.has(s.key) ? 'Togli' : 'Voglio'} ${s.tiers[0].text[0]}`" @click="emit('toggle', s)">{{ wants.has(s.key) ? '✓' : '+' }}</button>
               </div>
               <div v-if="open.has(s.key)" class="scroll"><table>
-                <thead><tr><th>Tier</th><th>Mod</th><th>Livello</th><th v-if="source === 'normal'">Peso</th><th v-if="source === 'normal'">{{ x.title }}</th><th v-if="source === 'normal'" class="all">Tutti i mod</th></tr></thead>
+                <thead><tr><th>Tier</th><th>Mod</th><th>Livello</th><th v-if="weights">Peso</th><th v-if="weights">{{ x.title }}</th><th v-if="weights" class="all">Tutti i mod</th></tr></thead>
                 <tbody>
-                  <tr v-for="t in s.above" :key="`a${t.level}${t.affix}`" class="off"><td>–</td><td><span class="mod">{{ t.text.join(' / ') }}</span><span class="small muted block">{{ t.affix }}</span></td><td class="num">{{ t.level }}</td><td v-if="source === 'normal'" colspan="3" class="small">serve un item di livello {{ t.level }}</td></tr>
+                  <tr v-for="t in s.above" :key="`a${t.level}${t.affix}`" class="off"><td>–</td><td><span class="mod">{{ t.text.join(' / ') }}</span><span class="small muted block">{{ t.affix }}</span></td><td class="num">{{ t.level }}</td><td v-if="weights" colspan="3" class="small">serve un item di livello {{ t.level }}</td></tr>
                   <tr v-for="(t, i) in s.tiers" :key="i" :class="{ off: !on.has(t), in: i < (wants.get(s.key) ?? 0) }">
                     <td><button v-if="wantable" class="quiet tier" :title="`Voglio T${i + 1} o meglio`" @click="wants.has(s.key) || emit('toggle', s); emit('tier', s.key, i + 1)">T{{ i + 1 }}</button><template v-else>T{{ i + 1 }}</template></td>
                     <td><span class="mod">{{ t.text.join(' / ') }}</span><span class="small muted block">{{ t.affix }}</span></td><td class="num">{{ t.level }}</td>
-                    <template v-if="source === 'normal'"><td class="num">{{ on.has(t) ? num(t.weight) : 0 }}{{ t.guess ? '?' : '' }}</td><td class="num">{{ on.has(t) ? share(t.weight / total[s.side]) : '–' }}</td><td class="num all">{{ on.has(t) ? share(t.weight / total.all) : '–' }}</td></template>
+                    <template v-if="weights"><td class="num">{{ on.has(t) ? num(t.weight) : 0 }}{{ t.guess ? '?' : '' }}</td><td class="num">{{ on.has(t) ? share(t.weight / total[s.side]) : '–' }}</td><td class="num all">{{ on.has(t) ? share(t.weight / total.all) : '–' }}</td></template>
                   </tr>
                 </tbody>
               </table></div>

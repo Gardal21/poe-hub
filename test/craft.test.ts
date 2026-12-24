@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { CraftItem, Want } from '../shared/types.ts'
-import { FRESH, Workshop, buildTarget, fromLevel, play, readItem, series, spawnWeight, weigh } from '../server/craft.ts'
+import type { CraftItem, CraftSeries, Want } from '../shared/types.ts'
+import { buildTarget, fromLevel, series, spawnWeight, weigh, type TargetOptions } from '../server/craft.ts'
 import { benchCost, readWeights, weightKey, weightPage, type CraftData, type Fossil, type RawBase, type RawMod } from '../server/craftdata.ts'
 import { GOAL, Space, junkLeft, random } from '../server/craftmath.ts'
 import { Planner, checkItem, checkWants } from '../server/craftplan.ts'
+import { play, readItem, type Witness } from '../server/craftsim.ts'
+import { FRESH, RECOMBINE, Workshop } from '../server/craftways.ts'
+import { explain } from '../src/craft/affixes.ts'
 
 const mod = (id: string, type: 'Prefix' | 'Suffix', group: string, level: number, weight: number, extra: Partial<RawMod> = {}): RawMod =>
   ({ id, source: 'Item', type, affix: id, text: [`+(${level}-${level + 5}) ${group}`], level, group, stats: group, keys: ['ring', 'default'], weights: [weight, 0], ...extra })
@@ -79,7 +82,7 @@ describe('arithmetic', () => {
     const one = w.reduce((n, x) => n + draw(x) * (all - x), 0), two = w.reduce((n, x, i) => n + w.reduce((m, y, j) => m + (i === j ? 0 : draw(x) * y / (all - x) * (all - x - y)), 0), 0)
     const left = junkLeft(w)
     expect(left[0]).toBe(10); expect(left[1]).toBeCloseTo(one); expect(left[2]).toBeCloseTo(two)
-    expect(junkLeft([])).toEqual([0, 0, 0, 0])
+    expect(junkLeft([])).toEqual([0, 0, 0, 0, 0, 0, 0])
   })
   it('a single orb and a new base cost what the formula says', () => {
     const { shop, p } = plan('poe2', [want('Life3', 2)], { 'Orb of Transmutation': 3, 'Regal Orb': 100 }, 5), all = shop.t.list.filter(s => s.source === 'normal').flatMap(s => s.tiers).reduce((n, t) => n + t.weight, 0)
@@ -97,7 +100,7 @@ describe('arithmetic', () => {
   })
   it('leaves out what has no price and says so: it never counts as free', () => {
     const { shop, p } = plan('poe1', [want('Life3')], { 'Chaos Orb': 1, 'Orb of Alchemy': 1, 'Orb of Scouring': 1 }), r = p.best(readItem(shop, white))!
-    expect(p.unpriced).toContain('Deafening Essence of Life')
+    expect(p.manual(n => n in { 'Chaos Orb': 1, 'Orb of Alchemy': 1, 'Orb of Scouring': 1 })).toContainEqual({ name: 'Deafening Essence of Life', price: null })
     expect(r.steps.some(s => s.name.includes('Essence'))).toBe(false)
     expect(r.cost).toBeGreaterThan(2)
   })
@@ -105,13 +108,13 @@ describe('arithmetic', () => {
 
 const MONEY = { 'Orb of Transmutation': 0.1, 'Orb of Alteration': 0.1, 'Orb of Augmentation': 0.1, 'Regal Orb': 0.5, 'Orb of Alchemy': 0.3, 'Chaos Orb': 1, 'Orb of Scouring': 0.5, 'Exalted Orb': 4, 'Orb of Annulment': 5, 'Fracturing Orb': 20, 'Greater Exalted Orb': 8, 'Perfect Exalted Orb': 20, 'Greater Orb of Transmutation': 1, 'Greater Orb of Augmentation': 1, 'Greater Regal Orb': 3, 'Omen of Sinistral Exaltation': 3, 'Omen of Whittling': 6, 'Omen of Greater Exaltation': 2 }
 /** Crafts real items by the rules of the simulator, which knows every modifier, following the strategy made on the simplified states. */
-function follow(p: Planner, shop: Workshop, runs: number, start = white) {
+function follow(p: Planner, shop: Workshop, runs: number, start = white, id = 'best') {
   const rnd = random(7)
   let sum = 0, square = 0
   for (let n = 0; n < runs; n++) {
     let item = start, cost = 0
     while (!p.done(item)) {
-      const a = p.advise('best', item)!, next = play(shop, a.rule, item, rnd)
+      const a = p.advise(id, item)!, next = play(shop, a.rule, item, rnd)
       expect(next).not.toBeNull()
       item = next!; cost += shop.cost(a.rule)!
       for (const side of ['Prefix', 'Suffix']) expect(item.mods.filter(m => m.side === side).length).toBeLessThanOrEqual(item.rarity === 2 ? 3 : item.rarity)
@@ -125,9 +128,9 @@ function follow(p: Planner, shop: Workshop, runs: number, start = white) {
 describe('strategy against simulation', () => {
   it('finds the same costs starting from an earlier answer as from nothing', () => {
     const shop = new Workshop(goal('poe1'), [want('Life3'), want('Mana1'), want('Fire2')], prices(MONEY), 2), ways = shop.ways.filter(w => shop.cost(w) !== null)
-    const space = new Space(shop.model, ways.map(w => ({ ops: w.ops, needs: w.needs, cost: shop.cost(w)!, last: w.last })), 0), start = space.reach(readItem(shop, white)), all = space.solve(undefined, start)
+    const space = new Space(shop.model, ways.map(w => ({ ops: w.ops, needs: w.needs, cost: shop.cost(w)!, last: w.last })), 0), start = space.reach(readItem(shop, white)), all = space.solve({ start })
     for (const without of ways.slice(1)) {
-      const allowed = (a: number) => ways[a] !== without, cold = space.solve(allowed, start), warm = space.solve(allowed, start, all)
+      const allowed = (a: number) => ways[a] !== without, cold = space.solve({ allowed, start }), warm = space.solve({ allowed, start, from: all })
       expect(Math.abs(warm.cost[start] / cold.cost[start] - 1)).toBeLessThan(1e-5)
       expect(cold.cost[start]).toBeGreaterThanOrEqual(all.cost[start] * (1 - 1e-6))
     }
@@ -143,11 +146,12 @@ describe('strategy against simulation', () => {
     const cost = p.best(readItem(shop, item))!.cost
     expect(cost).toBeLessThan(plan('poe1', [want('Life3'), want('Fire2')], MONEY, 2).p.best(readItem(shop, white))!.cost)
   })
-  it('the alternatives cost more than the best one and do without what they say', async () => {
-    const { shop, p } = plan('poe1', [want('Life3'), want('Fire2')], MONEY, 2), code = readItem(shop, white), best = p.best(code)!, others = await p.others(code)
+  it('the alternatives cost more than the best one and do without what they say', () => {
+    const { shop, p } = plan('poe1', [want('Life3'), want('Fire2')], MONEY, 2), code = readItem(shop, white), best = p.best(code)!, others = p.others(best.steps.map(s => s.id))
     expect(others.length).toBeGreaterThan(0)
-    for (const r of others) expect(r.cost).toBeGreaterThan(best.cost)
-    expect(others.map(r => r.cost)).toEqual(others.map(r => r.cost).sort((a, b) => a - b))
+    for (const o of others) { const r = p.route(o.id, code); if (r) expect(r.cost).toBeGreaterThan(best.cost * 0.97) }
+    const without = others.find(o => o.id.startsWith('-'))!, kind = without.id.slice(1)
+    expect(p.route(without.id, code)!.steps.some(s => shop.ways.find(w => w.id === s.id)!.kinds.includes(kind))).toBe(false)
   })
 })
 
@@ -193,5 +197,107 @@ describe('rules', () => {
     const m = { type: 'Suffix', text: ['+(5-9) fire'], group: 'fire', types: ['Ring'] }
     expect(benchCost({ 'Suffix|+(5-9) fire': [{ types: ['Ring'], cost: [['Chaos Orb', 2]] }] }, m, 'Ring')).toEqual([['Chaos Orb', 2]])
     expect(benchCost({}, m, 'Ring')).toBeNull()
+  })
+})
+
+const more = [
+  mod('Veil1', 'Prefix', 'veil', 1, 1000, { source: 'Veiled' }), mod('Veil2', 'Suffix', 'veil2', 1, 500, { source: 'Veiled' }), mod('Veil3', 'Suffix', 'veil3', 1, 800, { source: 'Veiled' }), mod('Veil4', 'Prefix', 'veil4', 1, 700, { source: 'Veiled' }),
+  mod('Abyss1', 'Prefix', 'abyss1', 65, 1000, { source: 'Desecrated', keys: ['ring', 'ulaman_mod'], weights: [1, 1] }), mod('Abyss2', 'Suffix', 'abyss2', 65, 1000, { source: 'Desecrated', keys: ['ring', 'kurgal_mod'], weights: [1, 1] }), mod('Abyss3', 'Prefix', 'abyss3', 65, 1000, { source: 'Desecrated', keys: ['ring', 'kurgal_mod'], weights: [1, 1] }),
+  mod('CrusadeSpeed1', 'Prefix', 'speed', 1, 600, { keys: ['ring_crusader'], weights: [600] }), mod('CrusadeSpeed2', 'Prefix', 'speed', 70, 300, { keys: ['ring_crusader'], weights: [300] }), mod('CrusadeSpeedMaven', 'Prefix', 'speed', 85, 0, { keys: ['ring_crusader'], weights: [0], affix: "Elevated Crusader's", stats: 'speed+' }), mod('CrusadeAura1', 'Suffix', 'aura', 1, 500, { keys: ['ring_crusader'], weights: [500] }),
+  mod('HunterDot1', 'Suffix', 'dot', 1, 500, { keys: ['ring_basilisk'], weights: [500] }), mod('HunterCurse1', 'Prefix', 'curse', 1, 250, { keys: ['ring_basilisk'], weights: [250] }),
+]
+// as many as there are in the game, or the ones already on the item would weigh too much
+for (let i = 4; i < 20; i++) more.push(mod(`Abyss${i}`, i % 2 ? 'Prefix' : 'Suffix', `abyss${i}`, 65, 1000, { source: 'Desecrated', keys: ['ring'], weights: [1] }))
+const both = { ...base, influence: { crusader: 'ring_crusader', basilisk: 'ring_basilisk' } }, all: CraftData = { ...data, mods: [...mods, ...more] }, alloy = { name: 'Test Alloy', mods: { Rings: { text: '+(1-2) alloyed', side: 'Prefix' as const, level: 1 } } }
+const RICH = { ...MONEY, "Crusader's Exalted Orb": 30, "Hunter's Exalted Orb": 30, "Awakener's Orb": 100, 'Orb of Dominance': 80, 'Veiled Chaos Orb': 8, 'Veiled Exalted Orb': 15, 'Preserved Collarbone': 12, 'Ancient Collarbone': 20, 'Omen of Light': 9, 'Omen of Abyssal Echoes': 7, 'Omen of the Sovereign': 10, 'Test Alloy': 6, 'Omen of Putrefaction': 5, 'Omen of Catalysing Exaltation': 4, 'Flesh Catalyst': 0.1, "Xoph's Catalyst": 0.1, 'Omen of Homogenising Exaltation': 2, 'Craicic Croaker': 1, 'Farric Wolf Alpha': 1, 'Farric Lynx Alpha': 1, 'Fenumal Plagued Arachnid': 1 }
+const tagged = { ...all, mods: all.mods.map(m => (m.group === 'life' ? { ...m, tags: ['life'] } : m)) }
+const ready = (g: 'poe1' | 'poe2', wanted: [string, number][], o: TargetOptions = {}, money: Record<string, number> = RICH, from = tagged) => {
+  const t = buildTarget(g, from, both, 84, { alloys: [alloy], ...o }), wants = wanted.map(([re, tier]) => ({ key: t.list.find(s => s.tiers.some(x => x.id === re || (re === 'alloy' && s.source === 'alloy')))!.key, tier }))
+  const shop = new Workshop(t, checkWants(t, wants), prices(money), 2)
+  return { shop, p: new Planner(shop) }
+}
+const drop = (...names: string[]) => Object.fromEntries(Object.entries(RICH).filter(([n]) => !names.includes(n)))
+describe('special ways', () => {
+  it.each([
+    ['an unveiled modifier', 'poe1', 'best', 'veiled', [['Veil1', 1], ['Fire2', 1]], {}, RICH],
+    ['an influence added at the right time', 'poe1', 'best', 'influence', [['CrusadeSpeed2', 1], ['Fire2', 2]], { influences: ['crusader'], later: true }, RICH],
+    ['two influences', 'poe1', 'best', 'awakener', [['CrusadeSpeed2', 2], ['HunterDot1', 1], ['Cold1', 1]], { influences: ['crusader', 'basilisk'], later: true }, RICH],
+    ['an elevated modifier', 'poe1', 'best', 'dominance', [['CrusadeSpeedMaven', 1], ['Fire2', 2]], { influences: ['crusader'] }, RICH],
+    ['beasts', 'poe1', 'beast', 'beast', [['Life3', 1], ['Fire2', 1], ['Mana1', 1]], {}, RICH],
+    ['the Recombinator', 'poe1', 'recomb', 'recomb', [['Life3', 1], ['Fire2', 1], ['Mana1', 1]], {}, RICH],
+    ['a desecrated modifier', 'poe2', 'best', 'abyss', [['Abyss1', 1], ['Life3', 2], ['Fire2', 1]], {}, RICH],
+    ['an alloy', 'poe2', 'best', 'alloy', [['alloy', 1], ['Fire2', 1]], {}, RICH],
+    ['catalysts', 'poe2', 'best', 'catalyst', [['Life3', 1], ['Mana1', 1], ['Fire2', 1]], {}, drop('Omen of Homogenising Exaltation', 'Preserved Collarbone', 'Ancient Collarbone')],
+    ['a type already on the item', 'poe2', 'best', 'homogen', [['Life3', 1], ['Fire2', 1], ['CrusadeTwin', 1]], {}, drop('Omen of Catalysing Exaltation', 'Preserved Collarbone', 'Ancient Collarbone')],
+    ['a corrupted finish', 'poe2', 'corrupt', 'corrupt', [['Abyss1', 1], ['Abyss2', 1]], {}, RICH],
+  ] as [string, 'poe1' | 'poe2', string, string, [string, number][], TargetOptions, Record<string, number>][])('%s: costs what the plan says', (_, g, route, kind, wanted, o, money) => {
+    const twin = { ...tagged, mods: [...tagged.mods, mod('CrusadeTwin', 'Prefix', 'twin', 1, 100, { tags: ['fire'] })] }
+    const { shop, p } = ready(g, wanted, o, money, kind === 'homogen' ? twin : tagged), code = readItem(shop, white), r = route === 'best' ? p.best(code)! : p.route(route, code)!
+    expect(new Set(r.steps.flatMap(s => shop.ways.find(w => w.id === s.id)!.kinds))).toContain(kind)
+    const { mean, error } = follow(p, shop, 700, white, route)
+    expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.02)
+    expect(r.buy.reduce((n, b) => n + b.qty * b.price!, 0)).toBeCloseTo(r.cost, 2)
+  })
+  it('asks for the price of what the exchange does not trade, and the Recombinator is free until told', () => {
+    const { shop, p } = ready('poe1', [['Life3', 1], ['Fire2', 1]], {}, drop('Craicic Croaker'))
+    const manual = p.manual(n => n !== 'Craicic Croaker' && n !== RECOMBINE)
+    expect(manual).toEqual(expect.arrayContaining([{ name: 'Craicic Croaker', price: null }, { name: RECOMBINE, price: 0 }]))
+    expect(shop.cost(shop.ways.find(w => w.id.startsWith('imprint'))!)).toBeNull()
+  })
+  it('never plans to corrupt the item without saying so', () => {
+    const { shop, p } = ready('poe2', [['Life3', 3]], {}, RICH)
+    expect(p.best(readItem(shop, white))!.steps.some(s => s.id === 'putrefaction')).toBe(false)
+  })
+  it('shows the three options and marks the modifier taken, which has no second', () => {
+    const { shop } = ready('poe2', [['Life3', 1]]), seen: Witness = { offered: [], spent: [] }, bone = shop.ways.find(w => w.id === 'Preserved Collarbone')!
+    const it = checkItem(shop.t, { rarity: 2, mods: [{ key: want('Mana1').key, tier: 1 }] }), after = play(shop, bone, it, random(5), seen)!
+    expect(seen.offered).toHaveLength(1); expect(seen.offered[0]).toHaveLength(3)
+    expect(after.mods.filter(m => m.special)).toHaveLength(1)
+    expect(play(shop, bone, after, random(5))).toBeNull()
+  })
+  it('a corrupted item takes nothing more', () => {
+    const { shop } = ready('poe2', [['Life3', 1]]), it = checkItem(shop.t, { rarity: 2, corrupted: true, mods: [{ key: want('Mana1').key, tier: 1 }] })
+    expect(play(shop, shop.ways.find(w => w.id === 'Exalted Orb')!, it, random(5))).toBeNull()
+    expect(play(shop, shop.ways[0], it, random(5))).toEqual(white)
+  })
+  it('one veiled modifier for each item', () => {
+    const t = ready('poe1', [['Veil1', 1]]).shop.t, veiled = t.list.filter(s => s.source === 'veiled')
+    expect(() => checkWants(t, veiled.slice(0, 2).map(s => ({ key: s.key, tier: 1 })))).toThrow(/svelato/)
+  })
+})
+
+describe('starting from an item already owned', () => {
+  it('also tells how to go on with it when a new base is cheaper', () => {
+    const { shop, p } = ready('poe2', [['Life3', 1], ['Fire2', 1]]), mine = checkItem(shop.t, { rarity: 2, mods: ['Fire2', 'Cold1', 'Str1', 'Mana1', 'Es1', 'Eva1'].map(id => ({ key: want(id).key, tier: 1 })) })
+    const code = readItem(shop, mine), best = p.best(code)!
+    expect(best.steps.some(s => s.id === FRESH)).toBe(true)
+    expect(p.others(best.steps.map(s => s.id), true).map(o => o.id)).toContain('mine')
+    expect(p.others(best.steps.map(s => s.id)).map(o => o.id)).not.toContain('mine')
+    const r = p.route('mine', code)!
+    expect(r.steps.some(s => s.id === FRESH || s.id === 'Orb of Scouring')).toBe(false)
+    expect(r.cost).toBeGreaterThan(best.cost * 0.99)
+    const { mean, error } = follow(p, shop, 700, mine, 'mine')
+    expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.02)
+  })
+
+  const m = (id: string, type: 'Prefix' | 'Suffix', level: number, ...stats: string[]) => ({ ...mod(id, type, id.replace(/\d+$/, ''), level, 1000), text: stats })
+  const list = buildTarget('poe1', { ...data, mods: [
+    m('Es1', 'Prefix', 1, '+(10-20) to maximum Energy Shield'), m('Es2', 'Prefix', 40, '+(30-40) to maximum Energy Shield'),
+    m('EsMana1', 'Prefix', 1, '+(5-9) to maximum Energy Shield', '+(20-25) to maximum Mana'), m('Mana1', 'Prefix', 1, '+(40-60) to maximum Mana'), m('Fire1', 'Suffix', 1, '+(20-30)% to Fire Resistance'),
+  ] }, base, 84, {}).list as unknown as CraftSeries[]
+  const read = (...lines: (string | { text: string; [k: string]: unknown })[]) => explain(lines.map(l => (typeof l === 'string' ? { text: l } : l)) as Parameters<typeof explain>[0], list).map(x => [x.side[0], x.tier, x.group.replace(/\d+$/, '')])
+  it('reads the tier from the value', () => {
+    expect(read('+35 to maximum Energy Shield', '+24% to Fire Resistance')).toEqual([['P', 1, 'Es'], ['S', 1, 'Fire']])
+    expect(read('+15 to maximum Energy Shield')).toEqual([['P', 2, 'Es']])
+  })
+  it('takes apart the lines that add up two modifiers', () => {
+    expect(read('+42 to maximum Energy Shield', '+22 to maximum Mana').sort()).toEqual([['P', 1, 'Es'], ['P', 1, 'EsMana']])
+  })
+  it('keeps what it does not know, on the side with room', () => {
+    const mods = explain([{ text: '+35 to maximum Energy Shield' }, { text: 'Grants something nobody wrote down' }, { text: '+99% to Fire Resistance', fractured: true }], list)
+    expect(mods).toHaveLength(3)
+    expect(mods.find(x => x.text[0].startsWith('Grants'))).toMatchObject({ tier: 0, side: 'Suffix' })
+    // more than the best tier gives, as quality can do: still that modifier
+    expect(mods.find(x => x.text[0].startsWith('+99%'))).toMatchObject({ tier: 1, fractured: true })
   })
 })

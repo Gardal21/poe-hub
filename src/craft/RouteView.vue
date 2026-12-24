@@ -26,9 +26,10 @@ const where = (n: number) => (n < 0 ? 'finito' : `passo ${n + 1}`)
           <span class="n">{{ i + 1 }}</span>
           <div class="body">
             <div class="top"><Art :game="game" v-bind="icon(s)" :size="34" /><div class="grow"><b>{{ label(s.name === 'Base nuova' ? 'base' : s.name) }}</b><p v-if="s.note" class="muted small">{{ s.note }}</p></div><div class="num small"><b>{{ times(s.uses) }}</b><p class="muted">{{ money(s.cost) }} l'una</p></div></div>
-            <p class="small"><span class="muted">Quando:</span> {{ describe(s.when[0].state, names) }}<template v-if="s.when.length === 1 && !s.others">.</template></p>
-            <details v-if="s.when.length > 1" class="small"><summary>o in {{ s.when.length - 1 + s.others }} {{ s.when.length + s.others > 2 ? 'altri casi' : 'altro caso' }}</summary><ul class="list"><li v-for="(w, j) in s.when.slice(1)" :key="j">{{ describe(w.state, names) }}</li><li v-if="s.others" class="muted">e altri {{ s.others }} più rari: il banco di prova ti dice cosa fare in ogni caso.</li></ul></details>
-            <ul class="list then small"><li v-for="(t, j) in s.then.slice(0, 5)" :key="j"><b class="num">{{ odds(t.chance) }}</b><span>{{ describe(t.state, names) }}<span v-if="t.similar" class="muted"> o simile</span></span><span class="to" :class="{ up: t.step < 0 }">{{ where(t.step) }}</span></li></ul>
+            <details v-for="x in s.prepare" :key="x.name" class="small prepare"><summary>Ogni volta serve: {{ x.name }} (circa {{ money(x.cost) }})</summary><ul class="list"><li v-for="w in x.ways" :key="w.name">{{ label(w.name === 'Base nuova' ? 'base' : w.name) }}, {{ times(w.uses) }}</li></ul></details>
+            <p class="small"><span class="muted">Quando:</span> {{ describe(s.when[0].state, names, game) }}<template v-if="s.when.length === 1 && !s.others">.</template></p>
+            <details v-if="s.when.length > 1" class="small"><summary>o in {{ s.when.length - 1 + s.others }} {{ s.when.length + s.others > 2 ? 'altri casi' : 'altro caso' }}</summary><ul class="list"><li v-for="(w, j) in s.when.slice(1)" :key="j">{{ describe(w.state, names, game) }}</li><li v-if="s.others" class="muted">e altri {{ s.others }} più rari: il banco di prova ti dice cosa fare in ogni caso.</li></ul></details>
+            <ul class="list then small"><li v-for="(t, j) in s.then.slice(0, 5)" :key="j"><b class="num">{{ odds(t.chance) }}</b><span>{{ describe(t.state, names, game) }}<span v-if="t.similar" class="muted"> o simile</span></span><span class="to" :class="{ up: t.step < 0 }">{{ where(t.step) }}</span></li></ul>
           </div>
         </li>
       </template>
@@ -42,6 +43,8 @@ const where = (n: number) => (n < 0 ? 'finito' : `passo ${n + 1}`)
 .n { display: grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font-weight: 600; font-size: .85rem; } .repair .n { background: var(--raised); color: var(--muted); }
 .body { display: grid; gap: .4rem; min-width: 0; } .top { display: flex; gap: .6rem; align-items: center; } .top .grow { min-width: 0; } .top .num { text-align: right; flex: none; }
 .then li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) auto; gap: .5rem; padding: .28rem 0; border-top: 1px solid var(--line); } .then .num { text-align: right; } .to { color: var(--muted); white-space: nowrap; } .to.up { color: var(--up); }
+
+.prepare { padding: .35rem .6rem; border-radius: 7px; background: var(--raised); } .prepare summary { color: inherit; padding: 0; }
 .divide { padding-top: .3rem; } summary { cursor: pointer; color: var(--muted); padding: .2rem 0; } details .list li { padding: .15rem 0; }
 .buy li { display: flex; gap: .6rem; align-items: center; padding: .3rem 0; border-top: 1px solid var(--line); } .buy li .muted { min-width: 5.5rem; text-align: right; }
 </style>

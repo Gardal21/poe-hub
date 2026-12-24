@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref, watch } from 'vue'
-import type { AppState, BuildEntry, CraftBase, CraftItem, CraftMod, CraftPlan, CraftPool, CraftSeries, Game, GameState } from '../../shared/types.ts'
+import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
+import type { AppState, BuildEntry, CraftBase, CraftItem, CraftMod, CraftPlan, CraftPool, CraftRoute, CraftSeries, Game, GameState, GearItem } from '../../shared/types.ts'
 import TradeSearch from '../TradeSearch.vue'
 import Bench from '../craft/Bench.vue'
+import StartItem from '../craft/StartItem.vue'
+import { explain, skeleton, within } from '../craft/affixes.ts'
 import ModTable from '../craft/ModTable.vue'
 import RouteView from '../craft/RouteView.vue'
 import { brief, money as moneyIn } from '../craft/words.ts'
@@ -14,7 +16,7 @@ import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
 import { tryOn, type TryOn } from '../ui/tryon.ts'
 import { craftRequest } from '../ui/request.ts'
-import { mend, slotName } from '../why.ts'
+import { itemName, mend, slotName } from '../why.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
 const INFLUENCES = [['', 'Nessuna'], ['shaper', 'Shaper'], ['elder', 'Elder'], ['crusader', 'Crusader'], ['basilisk', 'Hunter'], ['eyrie', 'Redeemer'], ['adjudicator', 'Warlord']]
@@ -22,7 +24,8 @@ const bases = ref<CraftBase[] | null>(null)
 const type = ref('')
 const base = ref('')
 const ilvl = ref(84)
-const influence = ref('')
+/** one, or two to unite with an Awakener's Orb; `later`: the base does not have them yet */
+const influence = ref(''), second = ref(''), later = ref(false)
 const basePrice = ref(1)
 const pool = ref<CraftPool | null>(null)
 /** key -> worst tier accepted */
@@ -32,7 +35,8 @@ const route = ref('best')
 const target = ref<Item | null>(null)
 const buy = ref<number | null>(null)
 const busy = ref(false)
-const looking = ref(false)
+/** alternatives still to come */
+const looking = ref(0)
 const error = ref('')
 const poe1 = props.game === 'poe1'
 
@@ -56,20 +60,24 @@ watch(type, () => {
   if (choices.value.some(b => b.name === base.value)) return
   if (pending && choices.value.some(b => b.name === pending!.base)) { base.value = pending.base; ilvl.value = pending.ilvl } else base.value = choices.value[0]?.name ?? ''
 })
-const setup = computed(() => ({ game: props.game, base: base.value, ilvl: ilvl.value, influence: influence.value }))
-let ticket = 0
+const setup = computed(() => ({ game: props.game, base: base.value, ilvl: ilvl.value, influences: [influence.value, second.value].filter(Boolean), later: later.value && !!influence.value }))
+watch(influence, i => { if (!i || i === second.value) second.value = '' })
+let ticket = 0, loaded = ''
 watch(setup, async s => {
   if (!s.base) return
-  const mine = ++ticket
+  const turn = ++ticket
   try {
     const p = await api<CraftPool>('/craft/pool', s), series = (key: string) => p.list.find(y => y.key === key)
-    if (mine !== ticket) return
-    pool.value = p; error.value = ''
+    if (turn !== ticket) return
+    pool.value = p; loaded = JSON.stringify(s); error.value = ''
     if (pending?.base === s.base) { wants.value = new Map(pending.wants.map(w => [w.key, w.tier])); pending = null }
     // keep the choices that still exist on the new base
     wants.value = new Map([...wants.value].flatMap(([k, t]) => { const x = series(k); return x ? [[k, Math.min(t, x.tiers.length)] as [string, number]] : [] }))
-    if (pasted.value) read()
-  } catch (e) { if (mine === ticket) { pool.value = null; error.value = (e as Error).message } }
+    // the item in hand belongs to its base: on another one it means nothing
+    if (source?.base === s.base) read()
+    else if (held !== s.base) { picked.value = ''; mine.value = { rarity: 2, mods: [] }; held = s.base }
+    else mine.value = { ...mine.value, mods: mine.value.mods.filter(m => !m.tier || series(m.key)) }
+  } catch (e) { if (turn === ticket) { pool.value = null; loaded = ''; error.value = (e as Error).message } }
 })
 
 const chosen = computed(() => [...wants.value.keys()].flatMap(k => pool.value?.list.find(s => s.key === k) ?? []))
@@ -81,78 +89,132 @@ function toggle(s: CraftSeries) {
   if (!w.delete(s.key)) {
     if (chosen.value.filter(x => x.side === s.side).length >= 3) { warn.value = `Hai già scelto 3 ${s.side === 'Prefix' ? 'prefissi' : 'suffissi'}: togline uno.`; return }
     const twin = chosen.value.find(x => x.group === s.group && x.side === s.side)
+    if (s.source === 'veiled' && chosen.value.some(x => x.source === 'veiled')) { warn.value = 'Un item può avere un solo mod svelato: togli l\'altro.'; return }
     if (twin) { warn.value = `Non può stare insieme a "${brief(twin.tiers[0].text)}": il gioco li esclude a vicenda.`; return }
     w.set(s.key, Math.min(2, s.tiers.length))
   }
   wants.value = w
 }
+/** Two modifiers of the Abyss are possible, at a price that must be known before. */
+const twoAbyss = computed(() => chosen.value.filter(s => s.source === 'desecrated').length > 1)
 const setTier = (k: string, t: number) => { if (wants.value.has(k)) wants.value = new Map(wants.value).set(k, t) }
 
 // ---- where the work starts: a white base, or an item already in hand
-const owned = ref(false), rare = ref(true), present = ref(new Set<string>()), filler = ref({ prefixes: 0, suffixes: 0 }), text = ref(''), pasted = ref<Item | null>(null), unknown = ref(0), mine = ref<CraftItem | null>(null)
-watch(wants, w => { present.value = new Set([...present.value].filter(k => w.has(k))) })
-const setPresent = (k: string) => { const p = new Set(present.value); if (!p.delete(k)) p.add(k); present.value = p }
-const stub = (side: 'Prefix' | 'Suffix', n: number): CraftMod[] => Array.from({ length: Math.min(3, Math.max(0, n || 0)) }, (_, i) => ({ key: `altro-${side}-${i}`, side, group: `altro-${side}-${i}`, tier: 0, level: 1, affix: '', text: [side === 'Prefix' ? 'un altro prefisso' : 'un altro suffisso'] }))
-const start = computed<CraftItem>(() => {
-  if (!owned.value) return { rarity: 0, mods: [] }
-  if (mine.value) return mine.value
-  const mods = [...chosen.value.filter(s => present.value.has(s.key)).map((s): CraftMod => { const tier = wants.value.get(s.key)!, t = s.tiers[tier - 1]; return { key: s.key, side: s.side, group: s.group, tier, level: t.level, affix: t.affix, text: t.text } }), ...stub('Prefix', filler.value.prefixes), ...stub('Suffix', filler.value.suffixes)]
-  return { rarity: rare.value ? 2 : mods.length ? 1 : 0, mods }
+const owned = ref(false), mine = ref<CraftItem>({ rarity: 2, mods: [] }), gear = ref<GearItem[] | null>(null), picked = ref(''), trouble = ref('')
+/** an item just chosen, to be read as soon as the modifiers of its base are in */
+let source: { base: string; read: (list: CraftSeries[]) => CraftItem } | null = null, held = ''
+function read() { mine.value = source!.read(pool.value!.list); held = source!.base; source = null }
+const start = computed<CraftItem>(() => (owned.value ? mine.value : { rarity: 0, mods: [] }))
+watch([owned, build, from], async ([on, b, slot], old) => {
+  if (old[1]?.id !== b?.id) gear.value = null
+  if (!on && !slot || gear.value) return
+  if (!b) { gear.value = []; return }
+  const list = await api<GearItem[]>(`/craft/gear?build=${b.id}`).catch(e => { trouble.value = (e as Error).message; return [] })
+  if (build.value?.id === b.id) gear.value = list.filter(g => find(g.item.base))
 })
-const skeleton = (lines: string[]) => lines.join('/').replace(/[+-]?\(?-?\d[\d.]*(?:-[\d.]+)?\)?/g, '#').replace(/\s+/g, ' ').toLowerCase()
-/** Whether every value of a line falls in the range of its tier. */
-const within = (tier: string[], lines: string[]) => { const got = lines.join('/').match(/-?\d[\d.]*/g) ?? []; return [...tier.join('/').matchAll(/\((-?\d[\d.]*)-(-?\d[\d.]*)\)|-?\d[\d.]*/g)].every((r, i) => { const v = Math.abs(Number(got[i])), [lo, hi] = [r[1] ?? r[0], r[2] ?? r[0]].map(x => Math.abs(Number(x))).sort((a, b) => a - b); return v >= lo && v <= hi }) }
-/** Finds the modifiers of a pasted item among those of its base. */
-function read() {
-  const it = pasted.value
-  if (!it || !pool.value) return
-  const found = it.mods.filter(m => m.side).map((m, i): CraftMod => {
-    const side = m.side === 'prefix' ? 'Prefix' : 'Suffix', lines = m.lines.map(l => l.text), flags = { ...(/fractured/.test(m.type) ? { fractured: true } : {}), ...(/crafted/.test(m.type) ? { crafted: true } : {}) }
-    // the name says the tier; when it is not among ours, the values do
-    const same = pool.value!.list.flatMap(s => (s.side === side ? s.tiers.map((t, at) => ({ s, t, at })) : [])).filter(x => skeleton(x.t.text) === skeleton(lines))
-    const hit = same.find(x => x.t.affix === m.name) ?? same.find(x => within(x.t.text, lines))
-    return hit ? { key: hit.s.key, side, group: hit.s.group, tier: hit.at + 1, level: hit.t.level, affix: hit.t.affix, text: lines, ...flags } : { key: `altro-${i}`, side, group: `altro-${i}`, tier: 0, level: 1, affix: m.name ?? '', text: lines, ...flags }
-  })
-  unknown.value = found.filter(m => !m.tier && !m.crafted).length
-  mine.value = { rarity: it.rarity === 'Rare' ? 2 : it.rarity === 'Magic' ? 1 : 0, mods: found }
+const find = (name: string) => (bases.value ?? []).find(b => b.name === name) ?? (bases.value ?? []).find(b => b.name.replace(/ \(.+\)$/, '') === name)
+/** Moves the page to the base of an item, then reads its modifiers. */
+async function take(b: CraftBase, level: number | null | undefined, has: string[], make: (list: CraftSeries[]) => CraftItem) {
+  source = { base: b.name, read: make }; trouble.value = ''
+  base.value = b.name; type.value = b.type
+  if (level) ilvl.value = level
+  if (poe1) { influence.value = has[0] ?? ''; await nextTick(); second.value = has[1] ?? ''; later.value = false }
+  await nextTick()
+  // nothing new to load: the modifiers are already here
+  if (source && loaded === JSON.stringify(setup.value)) read()
 }
-async function paste() {
+const RARITY: Record<string, 0 | 1 | 2> = { NORMAL: 0, MAGIC: 1, RARE: 2 }
+function pick(key: string) {
+  picked.value = key
+  const g = gear.value?.[parseInt(key)], b = g && find(g.item.base)
+  if (!g || !b) { source = null; mine.value = { rarity: 2, mods: [] }; return }
+  void take(b, g.item.ilvl, g.influences, list => ({ rarity: RARITY[g.item.rarity] ?? 2, mods: explain(g.mods, list) }))
+}
+/** The worn item that a target of the build would replace: a craft can start from it too. */
+const rival = computed(() => { const i = from.value ? (gear.value ?? []).findIndex(g => g.slot === from.value && !g.kept && !g.corrupted) : -1; return i < 0 ? null : { key: `${i}|${from.value}`, item: gear.value![i].item } })
+async function paste(text: string) {
   try {
-    const it = await parseItem(props.game, text.value), b = (bases.value ?? []).find(x => x.name.replace(/ \(.+\)$/, '') === it.base)
-    if (it.needsAdvanced) throw new Error('Copialo dal gioco con Ctrl+Alt+C, così ci sono anche i nomi dei mod.')
+    const it = await parseItem(props.game, text), b = find(it.base), advanced = !it.needsAdvanced
+    if (!advanced) throw new Error('Copialo dal gioco con Ctrl+Alt+C, così ci sono anche i nomi dei mod.')
     if (it.rarity === 'Unique' || it.corrupted) throw new Error(it.corrupted ? 'È corrotto: non si può più craftare.' : 'Un unico non si crafta.')
     if (!b) throw new Error(`Non trovo la base ${it.base} tra quelle craftabili.`)
-    pasted.value = it; mine.value = null; error.value = ''
-    const same = base.value === b.name && (!it.itemLevel || ilvl.value === it.itemLevel)
-    base.value = b.name; type.value = b.type
-    if (it.itemLevel) ilvl.value = it.itemLevel
-    if (same) read()
-  } catch (e) { error.value = (e as Error).message }
+    picked.value = ''
+    await take(b, it.itemLevel, INFLUENCES.filter(([id, name]) => id && new RegExp(`^${name} Item$`, 'm').test(it.rawText)).map(x => x[0]), list => ({ rarity: it.rarity === 'Rare' ? 2 : it.rarity === 'Magic' ? 1 : 0, mods: named(it, list) }))
+  } catch (e) { trouble.value = (e as Error).message }
 }
-const forget = () => { pasted.value = null; mine.value = null; text.value = '' }
+/** Finds the modifiers of a pasted item: there the name of each one says its tier; when it is not among ours, the values do. */
+function named(it: Item, list: CraftSeries[]) {
+  return it.mods.filter(m => m.side).map((m, i): CraftMod => {
+    const side = m.side === 'prefix' ? 'Prefix' : 'Suffix', lines = m.lines.map(l => l.text), flags = { ...(/fractured/.test(m.type) ? { fractured: true } : {}), ...(/crafted/.test(m.type) ? { crafted: true } : {}), ...(/desecrated/.test(m.type) ? { special: true } : {}) }
+    const same = list.flatMap(s => (s.side === side ? s.tiers.map((t, at) => ({ s, t, at })) : [])).filter(x => skeleton(x.t.text.join('/')) === skeleton(lines.join('/')))
+    const hit = same.find(x => x.t.affix === m.name) ?? same.find(x => within(x.t.text, lines))
+    return hit ? { key: hit.s.key, side, group: hit.s.group, tier: hit.at + 1, level: hit.t.level, affix: hit.t.affix, text: lines, ...flags, ...(hit.s.source === 'veiled' ? { special: true } : {}) } : { key: `altro-${i}`, side, group: `altro-${i}`, tier: 0, level: 1, affix: m.name ?? '', text: lines, ...flags }
+  })
+}
+/** Puts a modifier of the item in hand among the wanted ones, or takes it away. */
+function want(key: string, tier: number) {
+  const s = pool.value?.list.find(x => x.key === key)
+  if (!s) return
+  if (!wants.value.has(key)) toggle(s); else if (wants.value.get(key)! >= tier) { toggle(s); return }
+  setTier(key, tier)
+}
+
+// ---- prices of what the exchange does not trade: typed once, kept by the browser
+const OWN = `craft-prezzi-${props.game}`
+const own = ref<Record<string, number>>({})
+try { own.value = JSON.parse(localStorage.getItem(OWN) ?? '{}') } catch { /* nothing kept */ }
+/** what is being typed: the page may be drawn again before it is confirmed */
+const typed = ref<Record<string, string>>({})
+function setPrice(name: string, text: string) {
+  if (!text) { const { [name]: _, ...rest } = typed.value; typed.value = rest }
+  const n = parseFloat(text.replace(',', '.')), next = { ...own.value }
+  if (n >= 0) next[name] = n; else delete next[name]
+  own.value = next
+  try { localStorage.setItem(OWN, JSON.stringify(next)) } catch { /* it lasts as long as the page */ }
+  if (plan.value) void calculate()
+}
 
 // ---- the strategy
 const wanted = computed(() => [...wants.value].map(([key, tier]) => ({ key, tier })))
 const request = computed(() => ({ ...setup.value, wants: wanted.value, basePrice: Number(basePrice.value) || 0 }))
-watch([request, start], () => { plan.value = null; route.value = 'best'; target.value = null; effect.value = null; said.value = '' }, { deep: true })
+/** Work for a goal that has changed is called off. */
+let work = new AbortController()
+watch([request, start], () => { work.abort(); looking.value = 0; plan.value = null; route.value = 'best'; target.value = null; effect.value = null; said.value = '' }, { deep: true })
 const asked = ref<{ request: Record<string, unknown>; start: CraftItem } | null>(null)
 async function calculate() {
-  const q = JSON.stringify([request.value, start.value]), still = () => q === JSON.stringify([request.value, start.value]), body = { ...request.value, item: start.value }
-  busy.value = true
+  work.abort()
+  const { signal } = work = new AbortController(), full = { ...request.value, prices: own.value }, body = { ...full, item: start.value }
+  busy.value = true; looking.value = 0
   try {
-    const p = await api<CraftPlan>('/craft/plan', body)
-    if (!still()) return
-    asked.value = { request: request.value, start: start.value }
+    const p = await api<CraftPlan>('/craft/plan', body, { signal })
+    if (signal.aborted) return
+    asked.value = { request: full, start: start.value }
     plan.value = p; error.value = ''
     void tryIt().catch(e => { error.value = (e as Error).message })
-    void parseItem(props.game, gameText(props.game, { type: type.value, base: base.value, ilvl: ilvl.value, mods: finished.value }, 0)).then(t => { if (still()) target.value = t }, () => null)
-    if (!p.routes.length) return
-    // the others take longer: the best one is already on screen
-    looking.value = true
-    void api<CraftPlan>('/craft/plan', { ...body, more: true }, { quiet: true }).then(o => { if (still() && plan.value) plan.value = { ...plan.value, routes: [plan.value.routes[0], ...o.routes] } }, () => null).finally(() => { looking.value = false })
-  } catch (e) { error.value = (e as Error).message } finally { busy.value = false }
+    void parseItem(props.game, gameText(props.game, { type: type.value, base: base.value, ilvl: ilvl.value, mods: finished.value }, 0)).then(t => { if (!signal.aborted) target.value = t }, () => null)
+    void others(p, body, signal)
+  } catch (e) { if (!signal.aborted) error.value = (e as Error).message } finally { if (!signal.aborted) busy.value = false }
+}
+/** The same strategy but for small change, like another way to make the item rare. */
+const alike = (a: CraftRoute, b: CraftRoute) => { const only = (x: CraftRoute, y: CraftRoute) => x.steps.reduce((n, s) => (y.steps.some(o => o.id === s.id) ? n : n + s.cost * s.uses), 0); return Math.max(only(a, b), only(b, a), Math.abs(a.cost - b.cost)) < 0.01 * a.cost }
+/** The best one is already on screen: the others join it as they come, a few at a time to leave the server free for the bench. */
+async function others(p: CraftPlan, body: object, signal: AbortSignal) {
+  const queue = [...p.more], best = p.routes[0]
+  looking.value = queue.length
+  await Promise.all([1, 2, 3, 4].map(async () => {
+    for (let next = queue.shift(); next && !signal.aborted; next = queue.shift()) {
+      const o = await api<CraftPlan>('/craft/plan', { ...body, route: next.id }, { signal, quiet: true }).catch(() => null)
+      if (signal.aborted) return
+      looking.value--
+      const r = o?.routes[0], all = plan.value?.routes ?? []
+      // the best one gave up a little to be shorter: one that costs less is only a longer version of it; the one for the item in hand is always worth telling
+      if (r && (r.cost > best.cost || r.id === 'mine') && !all.some(x => alike(x, r))) plan.value = { ...plan.value!, routes: [best, ...[...all.slice(1), r].sort((a, b) => Number(b.id === 'mine') - Number(a.id === 'mine') || a.cost - b.cost)] }
+    }
+  }))
 }
 const current = computed(() => plan.value?.routes.find(r => r.id === route.value) ?? plan.value?.routes[0])
+/** The cheapest strategy does not start from the item in hand, it buys another base. */
+const scrapped = computed(() => !!asked.value?.start.mods.length && current.value?.id === 'best' && current.value.steps[0]?.id === 'base'), mineToo = computed(() => plan.value?.routes.find(r => r.id === 'mine'))
 const finished = computed(() => chosen.value.map(s => { const tier = wants.value.get(s.key)!; return { type: s.side, affix: s.tiers[tier - 1].affix, tier, lines: s.tiers[tier - 1].text } }))
 
 // ---- what the finished item does to the build
@@ -182,6 +244,7 @@ const verdict = computed(() => {
     : r < 0.7 ? `Conviene craftarlo: costa in media ${num(craft)} divine. Con sfortuna può arrivare a ${num(inDiv(best.unlucky)!)}.`
       : `Siamo lì: craftarlo costa in media ${num(craft)} divine, ma con il rischio di spendere molto di più. Comprarlo è più sicuro.`
 })
+const missing = computed(() => plan.value?.manual.filter(m => m.price === null).length ?? 0)
 const slotsLeft = (side: string) => Math.max(0, 3 - chosen.value.filter(s => s.side === side).length)
 const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }, { id: 'goal', title: 'L\'item che vuoi', w: 4 }, { id: 'plan', title: 'Strategia migliore', w: 7 }, { id: 'bench', title: 'Banco di prova', w: 5 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 7 }, { id: 'buy', title: 'Craftare o comprare', w: 5 }].filter(p => plan.value || ['mods', 'goal', 'bench'].includes(p.id)))
 </script>
@@ -201,7 +264,9 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
           <label class="grow">Base <select v-model="base"><option v-for="b in choices" :key="b.name" :value="b.name">{{ b.name }} (liv. {{ b.level }})</option></select></label>
           <label>Livello item <input v-model.number="ilvl" type="number" min="1" max="100" class="short" /></label>
           <label v-if="poe1">Influenza <select v-model="influence"><option v-for="[v, t] in INFLUENCES" :key="v" :value="v">{{ t }}</option></select></label>
+          <label v-if="poe1 && influence">Seconda <select v-model="second"><option v-for="[v, t] in INFLUENCES.filter(x => x[0] !== influence)" :key="v" :value="v">{{ t }}</option></select></label>
         </div>
+        <label v-if="poe1 && influence" class="inline small"><input v-model="later" type="checkbox" /> {{ second ? 'La base non le ha ancora: uniscile con Awakener\'s Orb' : 'La base non ce l\'ha ancora: aggiungila mentre crafti' }}</label>
         <ModTable v-if="pool" :game="game" :pool="pool" :wants="wants" :money="cost" @toggle="toggle" @tier="setTier" />
         <p v-else-if="!error" class="muted" role="status">Leggo i mod della base…</p>
       </div></template>
@@ -221,19 +286,10 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
           </div>
         </div>
         <p v-if="warn" class="notice" role="alert">{{ warn }}</p>
+        <p v-if="twoAbyss" class="notice">Due mod dell'Abyss insieme li dà solo Omen of Putrefaction: l'item resta corrotto e non si modifica più.</p>
         <div class="segmented" role="group" aria-label="Da dove parti"><button :aria-pressed="!owned" @click="owned = false">Parto da una base bianca</button><button :aria-pressed="owned" @click="owned = true">Ho già un item</button></div>
-        <div v-if="owned && mine" class="stack tight">
-          <p class="small"><b>{{ mine.rarity === 2 ? 'Raro' : mine.rarity ? 'Magico' : 'Bianco' }}</b> con {{ mine.mods.length }} mod letti dall'item incollato. <span v-if="unknown" class="muted">{{ unknown === 1 ? 'Uno non è tra quelli della base: conta come mod che non serve.' : `${unknown} non sono tra quelli della base: contano come mod che non servono.` }}</span></p>
-          <ul class="list have"><li v-for="m in mine.mods" :key="m.key"><span class="small muted">{{ m.side === 'Prefix' ? 'P' : 'S' }}{{ m.tier ? ` T${m.tier}` : '' }}</span><span>{{ m.text.join(' / ') }}</span></li></ul>
-          <div class="row"><button class="quiet" @click="forget">Togli questo item</button></div>
-        </div>
-        <div v-else-if="owned" class="stack tight">
-          <label>Copialo dal gioco con Ctrl+Alt+C e incollalo qui <textarea v-model="text" rows="3" placeholder="Item Class: …" /></label>
-          <div class="row"><button :disabled="!text.trim()" @click="paste">Leggi l'item</button></div>
-          <p class="muted small">Oppure dillo a mano:</p>
-          <label v-for="s in chosen" :key="s.key" class="inline small"><input type="checkbox" :checked="present.has(s.key)" @change="setPresent(s.key)" /> ha già {{ brief(s.tiers[0].text) }}</label>
-          <div class="row"><label>Rarità <select v-model="rare"><option :value="true">Raro</option><option :value="false">Magico o bianco</option></select></label><label>Altri prefissi <input v-model.number="filler.prefixes" type="number" min="0" max="3" class="short" /></label><label>Altri suffissi <input v-model.number="filler.suffixes" type="number" min="0" max="3" class="short" /></label></div>
-        </div>
+        <p v-if="!owned && rival" class="small muted">Oggi in questo slot hai {{ itemName(rival.item) }}, {{ rival.item.base }}. <button class="quiet" @click="owned = true; pick(rival.key)">Parti da quello</button></p>
+        <StartItem v-if="owned" :game="game" :base="base" :pool="pool" :item="mine" :wants="wants" :gear="gear" :picked="picked" :error="trouble" @change="mine = $event" @pick="pick" @paste="paste" @want="want" />
         <label class="buy">Una base bianca nuova ti costa, in {{ unit }} <input v-model.number="basePrice" type="number" min="0" step="any" /></label>
         <div class="row"><button class="primary" :disabled="!chosen.length || busy" @click="calculate">{{ busy ? 'Cerco la strategia…' : 'Trova la strategia migliore' }}</button><span v-if="!chosen.length" class="muted small">Scegli i mod con il + nella tabella.</span></div>
       </div></template>
@@ -242,16 +298,21 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
         <p v-if="plan.done" class="empty">L'item ha già tutti i mod che vuoi.</p>
         <p v-else-if="!current" class="empty">Con i metodi che l'hub conosce non si arriva a questa combinazione da qui. Prova con meno mod, tier più bassi o una base nuova.</p>
         <template v-else>
-          <div v-if="plan.routes.length > 1 || looking" class="routes" role="group" aria-label="Strategie">
+          <div v-if="plan.routes.length > 1 || looking > 0" class="routes" role="group" aria-label="Strategie">
             <button v-for="r in plan.routes" :key="r.id" :aria-pressed="r.id === current.id" @click="route = r.id"><span>{{ r.name }}</span><b>{{ cost(r.cost) }}</b></button>
-            <p v-if="looking" class="muted small" role="status">Calcolo le alternative…</p>
+            <p v-if="looking > 0" class="muted small" role="status">{{ looking === 1 ? 'Ne manca ancora una…' : `Calcolo altre ${looking} alternative…` }}</p>
           </div>
+          <p v-if="scrapped" class="notice">Conviene ripartire da una base nuova. {{ mineToo ? `Continuare sul tuo item costa in media ${cost(mineToo.cost)}.` : looking > 0 ? 'Calcolo quanto costa continuare sul tuo item…' : 'Continuare sul tuo item costerebbe più di 50 volte tanto, o non è possibile.' }} <button v-if="mineToo" class="quiet" @click="route = 'mine'">Mostrami come</button></p>
           <RouteView :game="game" :route="current" :names="names" :money="cost" :base="base" />
-          <p class="muted small">Costi medi con i prezzi del currency exchange.{{ pool?.weights.kind === 'estimate' ? ' In PoE 2 i pesi dei mod sono stime, quindi anche costi e chance lo sono.' : '' }} {{ poe1 ? 'Non considera: Veiled, bestie, Recombinator, orb delle influenze ed Eldritch Chaos.' : 'Non considera: ossa dell\'Abyss, Alloy, catalizzatori e omen Homogenising.' }}<template v-if="plan.unpriced.length"> Senza prezzo, quindi esclusi: {{ plan.unpriced.join(', ') }}.</template></p>
+          <p class="muted small">Costi medi con i prezzi del currency exchange.{{ poe1 ? '' : ' In PoE 2 sono stime: i pesi dei mod non sono pubblici, quelli dell\'Abyss contano tutti uguali, i catalizzatori valgono ×5 a 20% di qualità.' }}{{ poe1 && current.steps.some(s => s.prepare) ? ' Le chance del Recombinator sono quelle misurate dai giocatori nella modalità Unpredictable.' : '' }}</p>
         </template>
+        <details v-if="plan.manual.length" class="small manual"><summary>Prezzi da mettere a mano{{ missing ? ` (${missing} ${missing === 1 ? 'manca' : 'mancano'})` : '' }}</summary>
+          <p class="muted">Il currency exchange non li scambia. Senza prezzo la strategia non li usa; se lo scrivi, in {{ unit }}, la ricalcolo.</p>
+          <div class="prices"><label v-for="m in plan.manual" :key="m.name"><span><Art :game="game" :name="m.name" :size="24" />{{ m.name === 'Recombinator' ? 'Recombinator, ogni uso' : m.name }}</span><input :value="typed[m.name] ?? m.price ?? ''" type="number" min="0" step="any" placeholder="?" @input="typed = { ...typed, [m.name]: ($event.target as HTMLInputElement).value }" @change="setPrice(m.name, ($event.target as HTMLInputElement).value)" /></label></div>
+        </details>
       </div></template>
 
-      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :request="asked && plan ? asked.request : request" :start="asked && plan ? asked.start : start" :route="route" :money="cost" /></template>
+      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :request="asked && plan ? asked.request : request" :start="asked && plan ? asked.start : start" :route="plan ? current?.id ?? 'best' : 'best'" :steps="plan ? current?.steps.map(s => s.id) : undefined" :money="cost" /></template>
 
       <template #build>
         <p v-if="!build" class="empty">Importa una build per vedere cosa cambia con questo item.</p>
@@ -281,8 +342,9 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
 <style scoped>
 .target { display: grid; gap: .8rem; padding: .9rem; border-radius: 9px; background: var(--sunk); border: 1px solid color-mix(in srgb, var(--edge) 35%, var(--line)); } .big { font-size: 1.25rem; }
 .affixes { display: grid; gap: .35rem; } .want { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .1rem .5rem; padding: .35rem .3rem .35rem .7rem; border-radius: 7px; background: var(--raised); } .want p { color: #a9b4f5; font-size: .92rem; } .want select { padding: .2rem .4rem; font-size: .85rem; }
-.slot { padding: .35rem .7rem; border: 1px dashed var(--line-strong); border-radius: 7px; } .tight { gap: .6rem; } textarea { width: 100%; }
-.have li { display: flex; gap: .6rem; padding: .25rem 0; border-top: 1px solid var(--line); font-size: .9rem; color: #a9b4f5; } .have li > :first-child { flex: none; width: 2.6rem; }
+.slot { padding: .35rem .7rem; border: 1px dashed var(--line-strong); border-radius: 7px; }
 .routes { display: grid; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr)); gap: .5rem; align-items: center; } .routes button { display: grid; gap: .1rem; text-align: left; white-space: normal; padding: .5rem .7rem; font-size: .88rem; } .routes button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); } .routes b { font-variant-numeric: tabular-nums; }
+.manual { padding: .6rem .8rem; border-radius: 9px; background: var(--sunk); border: 1px solid var(--line); } .manual summary { cursor: pointer; } .manual p { margin: .5rem 0; }
+.prices { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .4rem 1.2rem; } .prices label { display: flex; align-items: center; justify-content: space-between; gap: .6rem; } .prices span { display: flex; align-items: center; gap: .45rem; min-width: 0; } .prices input { width: 5.5rem; flex: none; }
 .short { width: 5.5rem; } .buy { max-width: 18rem; }
 </style>

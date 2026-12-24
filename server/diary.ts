@@ -2,7 +2,7 @@ import type { BuildState, BuildSummary, DiaryChange, DiaryEntry } from '../share
 import { type Row, encode, getBuild, loaded } from './builds.ts'
 import { db } from './db.ts'
 import { askBuild, type Loaded } from './engine.ts'
-import { BadRequest } from './farming.ts'
+import { BadRequest } from './errors.ts'
 
 interface Saved { id: number; build_id: number; at: string; kind: DiaryEntry['kind']; title: string; note: string; state: string; changes: string; xml: string; key: string }
 

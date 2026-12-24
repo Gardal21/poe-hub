@@ -12,41 +12,91 @@ export type Op =
   | { do: 'rarity'; to: Rarity }
   /** takes every modifier away, except fractured ones and those of a protected side */
   | { do: 'clear'; keep?: Side }
-  /** `room`: the side the next modifier needs; when it is full the removed one comes from there */
-  | { do: 'remove'; side?: Side; lowest?: boolean; room?: Side }
-  | { do: 'add'; draw: number; side?: Side }
+  /** `room`: the side the next modifier needs; when it is full the removed one comes from there. `full`: only when the next one has no room at all. `marked`: the special modifier */
+  | { do: 'remove'; side?: Side; lowest?: boolean; room?: Side; full?: boolean; marked?: boolean }
+  /** `like`: only types that the modifiers on the item already have */
+  | { do: 'add'; draw: number; side?: Side; like?: boolean }
   /** adds until the item has as many modifiers as one of the totals, each with its chance */
   | { do: 'fill'; draw: number; totals: [number, number][] }
   /** a modifier known in advance; `want` is the wanted one it touches, -1 when none */
-  | { do: 'give'; want: number; good: boolean; side: Side; mod: string }
+  | { do: 'give'; want: number; good: boolean; side: Side; mod: string; fractured?: boolean }
   | { do: 'fracture' }
   | { do: 'craft'; wants: number[]; texts: string[]; meta?: string }
+  /** the best of three options for the goal: one from the pool `first`, two from `rest`; `again` offers three more when none is wanted. What is taken is the special modifier of the item */
+  | { do: 'reveal'; first: number; rest: number; side?: Side; again?: boolean }
+  /** a rare made only of modifiers chosen like that, which nothing can change any more */
+  | { do: 'putrefy'; first: number; rest: number; totals: [number, number][] }
+  /** an item made for another one is ready */
+  | { do: 'take' }
+  /** from here on the item rolls the modifiers of its influence too */
+  | { do: 'influence' }
+  /** splits the item in two and keeps the better half */
+  | { do: 'half' }
+  /** goes back to how the item was, unless it now has something wanted that it did not have */
+  | { do: 'undo' }
+  /** recombines the item with one prepared apart */
+  | { do: 'merge'; with: number }
+  /** the item becomes one prepared apart, or with the rest of the odds is lost */
+  | { do: 'become'; item: number; odds: number }
 
-export interface Needs { rarity: Rarity[]; min?: number; unfractured?: boolean; /** exactly this many modifiers on a side */ count?: [Side, number]; /** a side with a free slot */ room?: Side }
+export interface Needs {
+  rarity: Rarity[]; min?: number; unfractured?: boolean
+  /** exactly this many modifiers on a side */
+  count?: [Side, number]
+  /** a side with a free slot */
+  room?: Side
+  /** with or without a special modifier: unveiled in PoE 1, desecrated in PoE 2 */
+  marked?: boolean
+  /** before (0) or after (1) an influence is added */
+  zone?: 0 | 1
+  /** wanted modifiers that must not be there yet, not even with a low tier */
+  lacks?: number[]
+  /** at least one of these wanted modifiers can still be added: without, there is something cheaper that does the same */
+  misses?: number[]
+  /** nothing but wanted modifiers, and at least one */
+  clean?: boolean
+}
 /** `last`: only worth it when it finishes the item, like the bench */
 export interface Rule { ops: Op[]; needs: Needs; cost: number; last?: boolean }
-/** Weights of one random modifier: wanted ones by tier, the others by how many of them the side already has. */
-export interface Draw { good: number[]; bad: number[]; junk: [number[], number[]] }
+/** Weights of one random modifier: wanted ones by tier, the others by how many of them the side already has. `apart`: those already on the item come from somewhere else and take no place here. */
+export interface Draw { good: number[]; bad: number[]; junk: [number[], number[]]; apart?: boolean }
 /** Chance of each required level, for the orbs that take the lowest one away. */
 export interface Levels { good: Float64Array[]; bad: Float64Array[]; junk: [Float64Array, Float64Array] }
+/** An item made apart from this one: the shapes it comes in, each with its chance. */
+export type Spare = [code: number, p: number][]
 
 export const GOAL = -1, LOST = -2
-export interface State { rarity: Rarity; fractured: number; status: number[]; junk: [number, number]; count: [number, number] }
+export interface State { rarity: Rarity; zone: 0 | 1; /** which one is the special modifier, counted like `fractured` */ mark: number; fractured: number; status: number[]; junk: [number, number]; count: [number, number] }
+type Shape = Pick<State, 'rarity' | 'status' | 'junk'> & Partial<Pick<State, 'zone' | 'mark' | 'fractured'>>
 
-/** Average weight left on a side after 0, 1, 2 other modifiers took their groups away. */
+/** Average weight left on a side after 0, 1, 2… other modifiers took their groups away. */
 export function junkLeft(weights: number[]): number[] {
   const all = weights.reduce((n, w) => n + w, 0), squares = weights.reduce((n, w) => n + w * w, 0)
-  if (all <= 0) return [0, 0, 0, 0]
+  if (all <= 0) return [0, 0, 0, 0, 0, 0, 0]
   const two = weights.reduce((n, w) => { const rest = all - w; return n + (rest > 1e-9 ? (w / all) * (rest - (squares - w * w) / rest) : 0) }, 0)
-  return [all, all - squares / all, Math.max(0, two), 0]
+  const left = [all, all - squares / all, Math.max(0, two)]
+  // further on only the options of a reveal look: the same slope is close enough
+  for (let n = 3; n < 7; n++) left.push(n >= weights.length ? 0 : left[n - 1] * (left[n - 2] ? left[n - 1] / left[n - 2] : 0))
+  return left
 }
+/** Modifiers of a side after a recombination, by how many the two items had there together. */
+export const RECOMBINED = [[1], [0.53, 0.47], [0.15, 0.81, 0.04], [0, 0.51, 0.43, 0.06], [0, 0.1, 0.6, 0.3], [0, 0, 0.43, 0.57], [0, 0, 0.3, 0.7]]
+const choose = (n: number, k: number): number => (k < 0 || k > n ? 0 : k === 0 ? 1 : choose(n - 1, k - 1) * n / k)
 
 export class Model {
   readonly k: number
   readonly sides: Side[]
   readonly draws: Draw[]
+  /** the same draws before an influence is added; none when that never happens */
+  plain: Draw[] | null = null
+  readonly spares: Spare[] = []
+  /** the goal has to be taken, so that one can see what else is on the item by then */
+  open = false
+  like: ((draw: number, status: number[]) => Draw) | null = null
+  private likes = new Map<string, Draw>()
   private F: number
   private pow: number[]
+  private unit: number
   private levels: Levels | null
   private seen = new Map<number, State>()
   constructor(sides: Side[], draws: Draw[], levels: Levels | null = null) {
@@ -54,32 +104,40 @@ export class Model {
     this.k = sides.length
     this.F = this.k + 3 // none, one of the wanted, another prefix, another suffix
     this.pow = Array.from({ length: this.k + 1 }, (_, i) => 3 ** i)
+    this.unit = 6 * this.F * this.F
   }
-  code(s: Pick<State, 'rarity' | 'fractured' | 'status' | 'junk'>) {
+  code(s: Shape) {
     let w = 0
     for (let i = 0; i < this.k; i++) w += s.status[i] * this.pow[i]
-    return (((s.junk[1] * 4 + s.junk[0]) * this.pow[this.k] + w) * this.F + s.fractured) * 3 + s.rarity
+    return ((s.junk[1] * 4 + s.junk[0]) * this.pow[this.k] + w) * this.unit + (((s.fractured ?? 0) * this.F + (s.mark ?? 0)) * 2 + (s.zone ?? 0)) * 3 + s.rarity
   }
   state(code: number): State {
     let s = this.seen.get(code)
     if (s) return s
     let x = code
     const rarity = (x % 3) as Rarity; x = (x - rarity) / 3
+    const zone = (x % 2) as 0 | 1; x = (x - zone) / 2
+    const mark = x % this.F; x = (x - mark) / this.F
     const fractured = x % this.F; x = (x - fractured) / this.F
     let w = x % this.pow[this.k]; x = (x - w) / this.pow[this.k]
     const status: number[] = [], junk: [number, number] = [x % 4, Math.floor(x / 4)], count: [number, number] = [junk[0], junk[1]]
     for (let i = 0; i < this.k; i++) { const d = w % 3; status.push(d); w = (w - d) / 3; if (d) count[this.sides[i]]++ }
-    this.seen.set(code, s = { rarity, fractured, status, junk, count })
+    this.seen.set(code, s = { rarity, zone, mark, fractured, status, junk, count })
     return s
   }
-  private want(code: number, i: number, to: number, from = 0) { return code + (to - from) * this.pow[i] * this.F * 3 }
-  private other(code: number, side: Side, by: number) { return code + by * (side ? 4 : 1) * this.pow[this.k] * this.F * 3 }
-  private fracture(code: number, f: number) { return code + f * 3 }
+  private want(code: number, i: number, to: number, from = 0) { return code + (to - from) * this.pow[i] * this.unit }
+  private other(code: number, side: Side, by: number) { return code + by * (side ? 4 : 1) * this.pow[this.k] * this.unit }
+  private fracture(code: number, f: number) { return code + f * 6 * this.F }
+  private mark(code: number, m: number) { return code + m * 6 }
+  private draw(i: number, s: State) { return this.plain && !s.zone ? this.plain[i] : this.draws[i] }
+  private cap = (s: State) => (s.rarity === 2 ? 3 : s.rarity)
 
   fits(n: Needs, code: number) {
     const s = this.state(code)
     return n.rarity.includes(s.rarity) && (!n.unfractured || !s.fractured) && s.count[0] + s.count[1] >= (n.min ?? 0)
       && (!n.count || s.count[n.count[0]] === n.count[1]) && (n.room === undefined || s.count[n.room] < 3)
+      && (n.marked === undefined || n.marked === !!s.mark) && (n.zone === undefined || n.zone === s.zone)
+      && (!n.lacks || n.lacks.every(i => !s.status[i])) && (!n.misses || n.misses.some(i => !s.status[i] && s.count[this.sides[i]] < this.cap(s))) && (!n.clean || (!s.junk[0] && !s.junk[1] && s.status.some(Boolean)))
   }
 
   /** Operations with a single outcome; undefined when the game would refuse, null when chance is involved. */
@@ -93,11 +151,13 @@ export class Model {
     if (op.do === 'clear') {
       const status = s.status.map((x, i) => (x && (s.fractured === i + 1 || this.sides[i] === op.keep) ? x : 0))
       const junk = ([0, 1] as const).map(side => (side === op.keep ? s.junk[side] : s.fractured === this.k + 1 + side ? 1 : 0)) as [number, number]
-      return this.code({ rarity: s.rarity, fractured: s.fractured, status, junk })
+      const held = s.mark && (s.mark <= this.k ? status[s.mark - 1] : s.mark - this.k - 1 === op.keep)
+      return this.code({ ...s, status, junk, mark: held ? s.mark : 0 })
     }
     if (op.do === 'give') {
-      if (s.count[op.side] >= (s.rarity === 2 ? 3 : 1) || (op.want >= 0 && s.status[op.want])) return undefined
-      return op.want < 0 ? this.other(code, op.side, 1) : this.want(code, op.want, op.good ? 1 : 2)
+      if (s.count[op.side] >= this.cap(s) || (op.want >= 0 && s.status[op.want])) return undefined
+      const next = op.want < 0 ? this.other(code, op.side, 1) : this.want(code, op.want, op.good ? 1 : 2)
+      return op.fractured ? this.fracture(next, op.want < 0 ? this.k + 1 + op.side : op.want + 1) : next
     }
     if (op.do === 'craft') {
       const count = [...s.count]
@@ -105,31 +165,87 @@ export class Model {
       for (const i of op.wants) { if (s.status[i]) return undefined; count[this.sides[i]]++; code = this.want(code, i, 1) }
       return count[0] > 3 || count[1] > 3 ? undefined : code
     }
+    if (op.do === 'take') return s.status.every(x => x === 1) ? GOAL : undefined
+    if (op.do === 'influence') return s.zone ? undefined : code + 3
     return null
   }
 
-  private add(from: Map<number, number>, draw: Draw, only?: Side): { to: Map<number, number>; stuck: Map<number, number> } {
+  private similar(draw: number, s: State) {
+    const key = `${draw}|${s.status.map(x => (x ? 1 : 0)).join('')}`
+    return this.likes.get(key) ?? this.likes.set(key, this.like!(draw, s.status)).get(key)!
+  }
+  private add(from: Map<number, number>, draw: number, only?: Side, like = false): { to: Map<number, number>; stuck: Map<number, number> } {
     const to = new Map<number, number>(), stuck = new Map<number, number>()
     for (const [code, p] of from) {
-      const s = this.state(code), cap = s.rarity === 2 ? 3 : s.rarity
+      const s = this.state(code), cap = this.cap(s), d = like ? this.similar(draw, s) : this.draw(draw, s)
       const open = [s.count[0] < cap && only !== 1, s.count[1] < cap && only !== 0]
-      const junk = [open[0] ? draw.junk[0][s.junk[0]] : 0, open[1] ? draw.junk[1][s.junk[1]] : 0]
+      const junk = ([0, 1] as const).map(side => (open[side] ? d.junk[side][d.apart ? 0 : s.junk[side]] : 0))
       let all = junk[0] + junk[1]
-      for (let i = 0; i < this.k; i++) if (!s.status[i] && open[this.sides[i]]) all += draw.good[i] + draw.bad[i]
+      for (let i = 0; i < this.k; i++) if (!s.status[i] && open[this.sides[i]]) all += d.good[i] + d.bad[i]
       if (all <= 0) { stuck.set(code, (stuck.get(code) ?? 0) + p); continue }
       const put = (c: number, w: number) => { if (w > 0) to.set(c, (to.get(c) ?? 0) + p * w / all) }
       put(this.other(code, 0, 1), junk[0]); put(this.other(code, 1, 1), junk[1])
-      for (let i = 0; i < this.k; i++) if (!s.status[i] && open[this.sides[i]]) { put(this.want(code, i, 1), draw.good[i]); put(this.want(code, i, 2), draw.bad[i]) }
+      for (let i = 0; i < this.k; i++) if (!s.status[i] && open[this.sides[i]]) { put(this.want(code, i, 1), d.good[i]); put(this.want(code, i, 2), d.bad[i]) }
     }
     return { to, stuck }
+  }
+
+  private offers = new Map<string, { good: number[]; bad: number[]; junk: number }>()
+  /** What the best of the three options is, on one side. The rarest wanted modifier is taken first, then a harmless one. */
+  private offer(op: Extract<Op, { do: 'reveal' }>, side: Side, s: State, marked: boolean) {
+    const mine = this.sides.flatMap((x, i) => (x === side ? [i] : [])), key = [op.first, op.rest, marked, side, s.zone, s.junk[side], ...mine.map(i => (s.status[i] ? 1 : 0))].join()
+    let r = this.offers.get(key)
+    if (!r) {
+      const pools = [this.draw(op.first, s), this.draw(op.rest, s), this.draw(op.rest, s)], free = mine.filter(i => !s.status[i])
+      const rare = free.filter(i => pools.some(d => d.good[i])).sort((a, b) => pools.reduce((n, d) => n + d.good[a] - d.good[b], 0))
+      r = { good: this.sides.map(() => 0), bad: this.sides.map(() => 0), junk: 0 }
+      // best: place among the wanted ones; one more for a harmless modifier; then the ones with a tier too low
+      const none = rare.length + 1 + this.k, visit = (n: number, taken: number, others: number, best: number, p: number) => {
+        if (n === 3) {
+          if (best < rare.length) r!.good[rare[best]] += p; else if (best === rare.length) r!.junk += p; else if (best < none) r!.bad[best - rare.length - 1] += p
+          return
+        }
+        const d = pools[n], junk = d.junk[side][Math.min(6, (d.apart && marked ? 0 : s.junk[side]) + others)], list = free.filter(i => !(taken >> i & 1))
+        const all = junk + list.reduce((x, i) => x + d.good[i] + d.bad[i], 0)
+        if (all <= 0) return visit(n + 1, taken, others, best, p)
+        if (junk > 0) visit(n + 1, taken, others + 1, Math.min(best, rare.length), p * junk / all)
+        for (const i of list) {
+          if (d.good[i]) visit(n + 1, taken | 1 << i, others, Math.min(best, rare.indexOf(i)), p * d.good[i] / all)
+          if (d.bad[i]) visit(n + 1, taken | 1 << i, others, Math.min(best, rare.length + 1 + i), p * d.bad[i] / all)
+        }
+      }
+      visit(0, 0, 0, none, 1)
+      this.offers.set(key, r)
+    }
+    if (!op.again) return r
+    const hit = r.good.reduce((n, x) => n + x, 0), x = 1 + (1 - hit)
+    return { good: r.good.map(g => g * x), bad: r.bad.map(g => g * (1 - hit)), junk: r.junk * (1 - hit) }
+  }
+  private reveal(from: Map<number, number>, op: Extract<Op, { do: 'reveal' }>, marked = true): Map<number, number> | null {
+    const to = new Map<number, number>()
+    for (const [code, p] of from) {
+      const s = this.state(code)
+      if (s.mark) return null
+      const open = ([0, 1] as const).filter(side => (op.side ?? side) === side && s.count[side] < this.cap(s)).map(side => ({ side, r: this.offer(op, side, s, marked) }))
+        .map(x => ({ ...x, all: x.r.junk + x.r.good.reduce((n, y) => n + y, 0) + x.r.bad.reduce((n, y) => n + y, 0) })).filter(x => x.all > 0)
+      if (!open.length) return null
+      for (const { side, r, all } of open) {
+        const put = (c: number, x: number) => { if (x > 0) to.set(c, (to.get(c) ?? 0) + p * x / all / open.length) }
+        const on = (c: number, m: number) => (marked ? this.mark(c, m) : c)
+        put(on(this.other(code, side, 1), this.k + 1 + side), r.junk)
+        r.good.forEach((x, i) => put(on(this.want(code, i, 1), i + 1), x)); r.bad.forEach((x, i) => put(on(this.want(code, i, 2), i + 1), x))
+      }
+    }
+    return to
   }
 
   private lowest = new Map<number, number[]>()
   /** Chance that each part of the item has the lowest level: the wanted ones in order, then the other prefixes and suffixes. */
   private lowestOdds(code: number): number[] {
-    let odds = this.lowest.get(code)
+    const s = this.state(code), key = this.code({ ...s, mark: 0 })
+    let odds = this.lowest.get(key)
     if (odds) return odds
-    const s = this.state(code), parts: { at: number; pmf: Float64Array }[] = [], L = this.levels!
+    const parts: { at: number; pmf: Float64Array }[] = [], L = this.levels!
     s.status.forEach((x, i) => { if (x && s.fractured !== i + 1) parts.push({ at: i, pmf: (x === 1 ? L.good : L.bad)[i] }) })
     for (const side of [0, 1] as const) for (let n = s.junk[side] - (s.fractured === this.k + 1 + side ? 1 : 0); n > 0; n--) parts.push({ at: this.k + side, pmf: L.junk[side] })
     odds = new Array(this.k + 2).fill(0)
@@ -139,36 +255,85 @@ export class Model {
       parts.forEach((p, i) => { if (p.pmf[l]) odds![p.at] += p.pmf[l] * parts.reduce((n, q, j) => (i === j ? n : n * Math.max(0, above[j] + q.pmf[l] / 2)), 1) })
     }
     const all = odds.reduce((n, x) => n + x, 0)
-    this.lowest.set(code, odds = odds.map(x => x / all))
+    this.lowest.set(key, odds = odds.map(x => x / all))
     return odds
   }
 
   private remove(from: Map<number, number>, op: Extract<Op, { do: 'remove' }>): Map<number, number> | null {
     const to = new Map<number, number>()
     for (const [code, p] of from) {
-      const s = this.state(code), forced = op.room !== undefined && s.count[op.room] >= 3 ? op.room : undefined
+      const s = this.state(code), put = (c: number, x: number) => { if (x > 0) to.set(c, (to.get(c) ?? 0) + p * x) }
+      // what goes may be the special modifier
+      const lose = (i: number, x: number) => put(this.mark(this.want(code, i, 0, s.status[i]), s.mark === i + 1 ? -s.mark : 0), x)
+      const loose = ([0, 1] as const).map(side => s.junk[side] - (s.fractured === this.k + 1 + side ? 1 : 0))
+      const drop = (side: Side, x: number) => { const c = this.other(code, side, -1), m = s.mark === this.k + 1 + side ? 1 / loose[side] : 0; put(c, x * (1 - m)); put(this.mark(c, -s.mark), x * m) }
+      if (op.marked) {
+        if (!s.mark) return null
+        if (s.mark <= this.k) lose(s.mark - 1, 1); else put(this.mark(this.other(code, (s.mark - this.k - 1) as Side, -1), -s.mark), 1)
+        continue
+      }
+      if (op.full && (op.side === undefined ? s.count[0] + s.count[1] < 6 : s.count[op.side] < 3)) { put(code, 1); continue }
+      const forced = op.room !== undefined && s.count[op.room] >= 3 ? op.room : undefined
       if (forced !== undefined && op.side !== undefined && op.side !== forced) return null
-      const only = op.side ?? forced, put = (c: number, x: number) => { if (x > 0) to.set(c, (to.get(c) ?? 0) + p * x) }
+      const only = op.side ?? forced
       if (op.lowest) {
         if (s.count[0] + s.count[1] <= (s.fractured ? 1 : 0)) return null
         const odds = this.lowestOdds(code)
-        for (let i = 0; i < this.k; i++) if (odds[i]) put(this.want(code, i, 0, s.status[i]), odds[i])
-        put(this.other(code, 0, -1), odds[this.k]); put(this.other(code, 1, -1), odds[this.k + 1])
+        for (let i = 0; i < this.k; i++) if (odds[i]) lose(i, odds[i])
+        for (const side of [0, 1] as const) if (odds[this.k + side]) drop(side, odds[this.k + side])
         continue
       }
-      const loose = [0, 1].map(side => (only !== undefined && only !== side ? 0 : s.junk[side] - (s.fractured === this.k + 1 + side ? 1 : 0)))
+      const mine = loose.map((n, side) => (only !== undefined && only !== side ? 0 : n))
       const wanted = s.status.map((x, i) => (x && s.fractured !== i + 1 && (only === undefined || only === this.sides[i]) ? 1 : 0))
-      const n = loose[0] + loose[1] + wanted.filter(Boolean).length
+      const n = mine[0] + mine[1] + wanted.filter(Boolean).length
       if (!n) return null
-      if (loose[0]) put(this.other(code, 0, -1), loose[0] / n)
-      if (loose[1]) put(this.other(code, 1, -1), loose[1] / n)
-      wanted.forEach((x, i) => { if (x) put(this.want(code, i, 0, s.status[i]), 1 / n) })
+      for (const side of [0, 1] as const) if (mine[side]) drop(side, mine[side] / n)
+      wanted.forEach((x, i) => { if (x) lose(i, 1 / n) })
     }
     return to
   }
 
+  /** How many of the wanted modifiers `mine` and of `junk` others stay when `keep` out of them all are drawn. */
+  private drawn(mine: number[], junk: [number, number], keep: number): { wants: number[]; junk: [number, number]; p: number }[] {
+    const n = mine.length + junk[0] + junk[1], out: { wants: number[]; junk: [number, number]; p: number }[] = []
+    for (let set = 0; set < 1 << mine.length; set++) {
+      const wants = mine.filter((_, i) => set >> i & 1)
+      for (let a = 0; a <= junk[0]; a++) { const b = keep - wants.length - a; if (b >= 0 && b <= junk[1]) out.push({ wants, junk: [a, b], p: choose(junk[0], a) * choose(junk[1], b) / choose(n, keep) }) }
+    }
+    return out
+  }
+  private half(code: number): Map<number, number> {
+    const s = this.state(code), all = s.status.flatMap((x, i) => (x ? [i] : [])), n = s.count[0] + s.count[1], out = new Map<number, number>()
+    const worth = (w: number[], junk: number) => w.reduce((x, i) => x + (s.status[i] === 1 ? 100 : -10), 0) - junk
+    for (const h of this.drawn(all, s.junk, n >> 1)) {
+      const rest = { wants: all.filter(i => !h.wants.includes(i)), junk: [s.junk[0] - h.junk[0], s.junk[1] - h.junk[1]] as [number, number] }
+      const best = worth(h.wants, h.junk[0] + h.junk[1]) >= worth(rest.wants, rest.junk[0] + rest.junk[1]) ? h : rest
+      const c = this.code({ ...s, status: s.status.map((x, i) => (best.wants.includes(i) ? x : 0)), junk: best.junk })
+      out.set(c, (out.get(c) ?? 0) + h.p)
+    }
+    return out
+  }
+  private merge(code: number, spare: Spare): Map<number, number> | null {
+    const a = this.state(code), out = new Map<number, number>()
+    for (const [other, chance] of spare) {
+      const b = this.state(other), status = a.status.map((x, i) => x || b.status[i])
+      if (a.status.some((x, i) => x && b.status[i])) return null
+      const sides = ([0, 1] as const).map(side => {
+        const mine = status.flatMap((x, i) => (x && this.sides[i] === side ? [i] : [])), junk = a.junk[side] + b.junk[side]
+        return RECOMBINED[mine.length + junk].flatMap((p, keep) => (p ? this.drawn(mine, [junk, 0], keep).map(x => ({ ...x, p: x.p * p })) : []))
+      })
+      for (const x of sides[0]) for (const y of sides[1]) {
+        const kept = [...x.wants, ...y.wants], few = x.wants.length + x.junk[0] < 2 && y.wants.length + y.junk[0] < 2
+        const c = this.code({ rarity: a.rarity === 2 || b.rarity === 2 || !few ? 2 : 1, zone: a.zone, status: status.map((v, i) => (kept.includes(i) ? v : 0)), junk: [x.junk[0], y.junk[0]] })
+        out.set(c, (out.get(c) ?? 0) + chance * x.p * y.p)
+      }
+    }
+    return out
+  }
+
   /** One name for every finished item, and one for every item that can no longer get there. */
   private end(code: number) {
+    if (code < 0 || this.open) return code
     const s = this.state(code)
     if (s.rarity === 2 && s.status.every(x => x === 1)) return GOAL
     return s.fractured && s.fractured <= this.k && s.status[s.fractured - 1] === 2 ? LOST : code
@@ -177,6 +342,8 @@ export class Model {
   /** The certain operations an action starts with: actions that wipe the item lead to the same place from everywhere. */
   lead(ops: Op[], code: number): { code: number; from: number } | null {
     let i = 0
+    // what may be undone has to remember where it started
+    if (ops.some(o => o.do === 'undo')) return { code, from: 0 }
     for (; i < ops.length; i++) {
       const next: number | null | undefined = this.sure(ops[i], code)
       if (next === undefined) return null
@@ -185,40 +352,66 @@ export class Model {
     }
     return { code, from: i }
   }
-  /** What can come out, starting from operation `from`; null when the game refuses. */
-  run(ops: Op[], code: number, from = 0): Map<number, number> | null {
+  /** What can come out of the operations from `from` to `to`, item by item; null when the game refuses. */
+  steps(ops: Op[], code: number, from = 0, to = ops.length): Map<number, number> | null {
     let now = new Map([[code, 1]])
-    for (const op of ops.slice(from)) {
+    const aside = new Map<number, number>(), put = (m: Map<number, number>, c: number, p: number) => { if (p > 0) m.set(c, (m.get(c) ?? 0) + p) }
+    const each = (f: (c: number) => Map<number, number> | null) => {
+      const out = new Map<number, number>()
+      for (const [c, p] of now) { const r = f(c); if (!r) return null; for (const [t, q] of r) put(out, t, p * q) }
+      return out
+    }
+    for (let at = from; at < to; at++) {
+      const op = ops[at]
+      let next: Map<number, number> | null
       if (op.do === 'add') {
-        const r = this.add(now, this.draws[op.draw], op.side)
-        if (r.stuck.size) return null
-        now = r.to
+        const r = this.add(now, op.draw, op.side, op.like)
+        next = r.stuck.size ? null : r.to
       } else if (op.do === 'fill') {
-        const out = new Map<number, number>(), put = (m: Map<number, number>, x: number) => { for (const [c, p] of m) out.set(c, (out.get(c) ?? 0) + p * x) }
+        next = new Map()
         const s = this.state(now.keys().next().value!)
         let n = s.count[0] + s.count[1], left = 1
         for (const [total, share] of op.totals) {
-          for (; n < total && now.size; n++) { const r = this.add(now, this.draws[op.draw]); put(r.stuck, left); now = r.to }
-          put(now, share); left -= share
+          for (; n < total && now.size; n++) { const r = this.add(now, op.draw); for (const [c, p] of r.stuck) put(next, c, p * left); now = r.to }
+          for (const [c, p] of now) put(next, c, p * share)
+          left -= share
         }
-        now = out
-      } else if (op.do === 'remove') {
-        const r = this.remove(now, op)
-        if (!r) return null
-        now = r
-      } else if (op.do === 'fracture') {
-        const out = new Map<number, number>()
-        for (const [c, p] of now) {
-          const s = this.state(c), n = s.count[0] + s.count[1], put = (f: number, x: number) => { if (x) out.set(this.fracture(c, f), p * x / n) }
-          s.status.forEach((x, i) => put(i + 1, x ? 1 : 0)); put(this.k + 1, s.junk[0]); put(this.k + 2, s.junk[1])
+      } else if (op.do === 'remove') next = this.remove(now, op)
+      else if (op.do === 'reveal') next = this.reveal(now, op)
+      else if (op.do === 'putrefy') {
+        let n = 0, left = 1, good = 0
+        const all = (m: Map<number, number>) => [...m].reduce((x, [c, p]) => x + (this.state(c).status.every(v => v === 1) ? p : 0), 0)
+        for (const [total, share] of op.totals) {
+          for (; n < total; n++) now = this.reveal(now, { ...op, do: 'reveal' }, false) ?? now
+          good += share * all(now); left -= share
         }
-        now = out
-      } else {
-        const out = new Map<number, number>()
-        for (const [c, p] of now) { const next = this.sure(op, c); if (next === undefined || next === null) return null; out.set(next, (out.get(next) ?? 0) + p) }
-        now = out
-      }
+        next = new Map([[GOAL, good], [LOST, 1 - good]].filter(x => x[1] > 0) as [number, number][])
+      } else if (op.do === 'half') next = each(c => this.half(c))
+      else if (op.do === 'merge') next = each(c => this.merge(c, this.spares[op.with]))
+      else if (op.do === 'undo') {
+        const old = this.state(code).status
+        next = each(c => { const { status } = this.state(c); return new Map([[status.some((x, i) => x === 1 && old[i] !== 1) && old.every((x, i) => x !== 1 || status[i] === 1) ? c : code, 1]]) })
+      } else if (op.do === 'become') {
+        next = new Map(this.spares[op.item].map(([c, p]) => [c, p * op.odds]))
+        put(aside, code, 1 - op.odds)
+      } else if (op.do === 'fracture') next = each(c => {
+        // a desecrated modifier can never be the one
+        const s = this.state(c), out = new Map<number, number>(), n = s.count[0] + s.count[1] - (s.mark ? 1 : 0)
+        s.status.forEach((x, i) => put(out, this.fracture(c, i + 1), x && s.mark !== i + 1 ? 1 / n : 0))
+        for (const side of [0, 1] as const) put(out, this.fracture(c, this.k + 1 + side), (s.junk[side] - (s.mark === this.k + 1 + side ? 1 : 0)) / n)
+        return out
+      })
+      else next = each(c => { const t = this.sure(op, c); return t === undefined || t === null ? null : new Map([[t, 1]]) })
+      if (!next) return null
+      now = next
     }
+    for (const [c, p] of aside) put(now, c, p)
+    return now
+  }
+  /** What can come out, starting from operation `from`, with the finished and the lost items under one name. */
+  run(ops: Op[], code: number, from = 0): Map<number, number> | null {
+    const now = this.steps(ops, code, from)
+    if (!now) return null
     const out = new Map<number, number>()
     for (const [c, p] of now) { const e = this.end(c); out.set(e, (out.get(e) ?? 0) + p) }
     return out
@@ -228,20 +421,28 @@ export class Model {
 
 // ---------------------------------------------------------------- linear systems
 
-/** Restarted GMRES: x with A x = b, for the sparse and well separated systems that a strategy gives. */
-export function gmres(n: number, apply: (x: Float64Array, out: Float64Array) => void, b: Float64Array, x: Float64Array, enough = 1e-10, rounds = 40, m = 40) {
+/**
+ * Restarted GMRES: x with A x = b, for the sparse systems that a strategy gives. A strategy that goes round for a million
+ * steps is almost singular, and what a restart forgets is what matters most: so each one also starts from the last few
+ * corrections, and works longer when it gets nowhere.
+ */
+export function gmres(n: number, apply: (x: Float64Array, out: Float64Array) => void, b: Float64Array, x: Float64Array, enough = 1e-10, rounds = 60, m = 40) {
   const r = new Float64Array(n), norm = (v: Float64Array) => { let s = 0; for (let i = 0; i < n; i++) s += v[i] * v[i]; return Math.sqrt(s) }
-  for (let round = 0, last = Infinity; round < rounds; round++) {
+  let old: Float64Array[] = []
+  for (let round = 0, last = Infinity, size = m; round < rounds; round++) {
     apply(x, r)
     for (let i = 0; i < n; i++) r[i] = b[i] - r[i]
     const beta = norm(r)
-    if (beta <= enough || beta > last * 0.9) break
+    if (beta <= enough) break
+    // the last digits are out of reach
+    if (beta > last * 0.5) { if (size >= 320 || (beta > last * 0.95 && size > m)) break; size *= 2 }
     last = beta
-    const V: Float64Array[] = [r.map(v => v / beta)], H: number[][] = [], cs: number[] = [], sn: number[] = [], g = [beta]
+    const V: Float64Array[] = [r.map(v => v / beta)], from: Float64Array[] = [], H: number[][] = [], cs: number[] = [], sn: number[] = [], g = [beta]
     let j = 0
-    for (; j < m; j++) {
+    for (; j < size + old.length; j++) {
       const w = new Float64Array(n), h: number[] = []
-      apply(V[j], w)
+      from.push(j < size ? V[j] : old[j - size])
+      apply(from[j], w)
       for (let i = 0; i <= j; i++) { let d = 0; const v = V[i]; for (let q = 0; q < n; q++) d += w[q] * v[q]; h.push(d); for (let q = 0; q < n; q++) w[q] -= d * v[q] }
       const rest = norm(w)
       for (let i = 0; i < j; i++) { const t = cs[i] * h[i] + sn[i] * h[i + 1]; h[i + 1] = -sn[i] * h[i] + cs[i] * h[i + 1]; h[i] = t }
@@ -251,19 +452,113 @@ export function gmres(n: number, apply: (x: Float64Array, out: Float64Array) => 
       if (rest < 1e-14 || Math.abs(g[j + 1]) <= enough / 2) { j++; break }
       V.push(w.map(v => v / rest))
     }
-    const y = new Array(j).fill(0)
+    const y = new Array(j).fill(0), step = new Float64Array(n)
     for (let i = j - 1; i >= 0; i--) { let s = g[i]; for (let q = i + 1; q < j; q++) s -= H[q][i] * y[q]; y[i] = s / H[i][i] }
-    for (let i = 0; i < j; i++) { const v = V[i], c = y[i]; for (let q = 0; q < n; q++) x[q] += c * v[q] }
+    for (let i = 0; i < j; i++) { const v = from[i], c = y[i]; for (let q = 0; q < n; q++) step[q] += c * v[q] }
+    for (let q = 0; q < n; q++) x[q] += step[q]
+    const long = norm(step)
+    if (long) old = [step.map(v => v / long), ...old].slice(0, 4)
   }
   return x
 }
 
+/**
+ * A fixed strategy, seen from its steps. Two states that lead to the same place share one step, and only the steps that
+ * close a loop are left to iterate on: everything else follows from them in a single pass. `row`: the step of each state,
+ * negative where there is none; `used`: all the steps.
+ */
+function loops(next: (d: number) => Outcomes, row: Int32Array, used: number[]) {
+  const m = used.length, at = new Map(used.map((d, i) => [d, i])), first = new Int32Array(m + 1), seen = new Int32Array(m).fill(-1), place = row.map(d => (d < 0 ? -1 : at.get(d)!))
+  let size = 0
+  for (const d of used) size += next(d).to.length
+  const link = new Int32Array(size), odds = new Float64Array(size)
+  for (let i = 0, n = 0; i < m; i++) {
+    const { to, p } = next(used[i]), from = n
+    for (let j = 0; j < to.length; j++) {
+      const e = place[to[j]]
+      if (e < 0) continue
+      if (seen[e] >= from) odds[seen[e]] += p[j]
+      else { seen[e] = n; link[n] = e; odds[n++] = p[j] }
+    }
+    first[i + 1] = n
+  }
+  // depth first: the order in which the steps are finished, and the ones met again while still open
+  const order = new Int32Array(m), open = new Uint8Array(m), closing: number[] = [], slot = new Int32Array(m).fill(-1), stack = new Int32Array(m), cursor = new Int32Array(m), back = new Uint8Array(size)
+  let done = 0
+  for (let root = 0; root < m; root++) if (!open[root]) {
+    let top = 0
+    stack[0] = root; cursor[root] = first[root]; open[root] = 1
+    while (top >= 0) {
+      const u = stack[top]
+      if (cursor[u] === first[u + 1]) { open[u] = 2; order[done++] = u; top--; continue }
+      const e = cursor[u]++, v = link[e]
+      if (!open[v]) { open[v] = 1; cursor[v] = first[v]; stack[++top] = v } else if (open[v] === 1) { back[e] = 1; if (slot[v] < 0) { slot[v] = closing.length; closing.push(v) } }
+    }
+  }
+  const h = closing.length, y = new Float64Array(m), z = new Float64Array(h)
+  return {
+    /** What each step costs from there to the end, given what the states it leads to cost by themselves. `out` has a first guess. */
+    costs(cost: Float64Array, out: Float64Array, enough: number) {
+      const base = Float64Array.from(used, d => { const { to, p } = next(d); let s = 0; for (let j = 0; j < to.length; j++) s += p[j] * cost[to[j]]; return s })
+      const pass = (z: Float64Array, constant: boolean) => {
+        for (let k = 0; k < m; k++) { const u = order[k]; let s = constant ? base[u] : 0; for (let e = first[u]; e < first[u + 1]; e++) s += odds[e] * (back[e] ? z[slot[link[e]]] : y[link[e]]); y[u] = s }
+      }
+      if (h) {
+        pass(z.fill(0), true)
+        const b = Float64Array.from(closing, v => y[v])
+        closing.forEach((v, i) => { z[i] = out[used[v]] })
+        gmres(h, (x, r) => { pass(x, false); for (let i = 0; i < h; i++) r[i] = x[i] - y[closing[i]] }, b, z, enough)
+      }
+      pass(z, true)
+      for (let i = 0; i < m; i++) out[used[i]] = y[i]
+    },
+    /** How many times each step is taken, starting from one of them. */
+    times(start: number) {
+      const r = new Float64Array(h), pass = (z: Float64Array, constant: boolean) => {
+        y.fill(0); r.fill(0)
+        if (constant) y[at.get(start)!] = 1
+        for (let i = 0; i < h; i++) y[closing[i]] += z[i]
+        for (let k = m - 1; k >= 0; k--) { const u = order[k], n = y[u]; if (n) for (let e = first[u]; e < first[u + 1]; e++) if (back[e]) r[slot[link[e]]] += odds[e] * n; else y[link[e]] += odds[e] * n }
+      }
+      if (h) {
+        pass(z.fill(0), true)
+        const b = r.slice()
+        gmres(h, (x, out) => { pass(x, false); for (let i = 0; i < h; i++) out[i] = x[i] - r[i] }, b, z)
+      }
+      pass(z, true)
+      return new Map(used.map((d, i) => [d, y[i]]))
+    },
+  }
+}
+
 // ---------------------------------------------------------------- the cheapest strategy
 
-/** Price of giving up: only there so that a strategy exists before a real one is found. */
-const HOPELESS = 1e10
+/**
+ * Prices of giving up, tried one after the other. A strategy exists before a real one is found, and nothing costs more: with
+ * costs that go from one to billions the sums would lose the small ones.
+ */
+const LIMITS = [1e5, 1e7, 1e9, 1e11]
+/** Where something leads, and how likely it is. */
 interface Outcomes { to: Int32Array; p: Float64Array }
-export interface Solution { cost: Float64Array; pick: Int32Array }
+/** `pick`: which of its actions each state takes. */
+export interface Solution { cost: Float64Array; pick: Int32Array; /** price of giving up */ limit: number; /** the states that may end up there */ lost?: Uint8Array }
+
+/** Numbers one after the other, with room for more: millions of small arrays would take most of the time only to be made. */
+class Pile<T extends Int32Array | Float64Array> {
+  data: T
+  size: number
+  constructor(data: T, size = data.length) { this.data = data; this.size = size }
+  push(x: number) {
+    if (this.size === this.data.length) { const wider = new (this.data.constructor as new (n: number) => T)(Math.max(1024, this.size * 2)); wider.set(this.data); this.data = wider }
+    this.data[this.size++] = x
+  }
+}
+const ints = (...x: number[]): Pile<Int32Array> => new Pile<Int32Array>(Int32Array.from(x))
+/** A space already explored, in memory that every worker can read. */
+export interface Atlas { codes: Int32Array; to: Int32Array; p: Float64Array; cut: Int32Array; of: Int32Array; rule: Int32Array; then: Int32Array; first: Int32Array }
+const shared = <T extends Int32Array | Float64Array>(x: T): T => { const out = new (x.constructor as new (b: SharedArrayBuffer) => T)(new SharedArrayBuffer(x.byteLength)); out.set(x); return out }
+
+interface Ask { allowed?: (rule: number) => boolean; start?: number; from?: Solution; enough?: number; keep?: boolean; limit?: number; whom?: number }
 
 /** Every state that can be met and what each action does there; strategies with fewer actions reuse it. */
 export class Space {
@@ -272,138 +567,252 @@ export class Space {
   /** state 0 is the finished item, state 1 the one to throw away */
   readonly codes: number[] = [GOAL, LOST]
   readonly at = new Map<number, number>([[GOAL, 0], [LOST, 1]])
-  readonly outcomes: Outcomes[] = []
-  /** per state: action, outcomes, action, outcomes… */
-  readonly moves: number[][] = [[]]
-  private memo = new Map<string, number>()
+  /**
+   * Outcomes: those of number d go from cut[d] to cut[d + 1] and lead `to` a state with chance `p` or, where `of` is set, to
+   * other outcomes, shared by the many actions that end the same way.
+   */
+  private to = ints(2)
+  private p: Pile<Float64Array> = new Pile<Float64Array>(Float64Array.of(1))
+  private cut = ints(0, 1)
+  private of = ints(0)
+  /** Actions: those of state s go from first[s] to first[s + 1], each with its rule and the number of its outcomes. */
+  private rule: Pile<Int32Array>
+  private then = ints(0)
+  private first = ints(0, 0, 1)
   private limit: number
-  /** `fresh` is the action that starts over from a new base, the only one left for a lost item */
-  constructor(model: Model, rules: Rule[], fresh: number, limit = 60_000) {
-    this.model = model; this.rules = rules; this.limit = limit
-    const blank = model.code({ rarity: 0, fractured: 0, status: new Array(model.k).fill(0), junk: [0, 0] })
+  private fresh: number
+  private keep: boolean
+  /** `fresh` is the action that starts over from a new base, the only one left for a lost item; with `keep` it is there only for that */
+  constructor(model: Model, rules: Rule[], fresh: number, keep = false, limit = 150_000, atlas?: Atlas) {
+    this.model = model; this.rules = rules; this.limit = limit; this.fresh = fresh; this.keep = keep
+    this.rule = ints(fresh)
+    const blank = model.code({ rarity: 0, status: new Array(model.k).fill(0), junk: [0, 0] })
     this.codes.push(blank); this.at.set(blank, 2)
-    this.outcomes.push({ to: Int32Array.of(2), p: Float64Array.of(1) })
-    this.moves.push([fresh, 0])
-    this.fresh = fresh
+    if (atlas) {
+      for (let s = 3; s < atlas.codes.length; s++) { this.at.set(atlas.codes[s], s); this.codes.push(atlas.codes[s]) }
+      for (const x of ['to', 'cut', 'of', 'rule', 'then', 'first'] as const) this[x] = new Pile(atlas[x])
+      this.p = new Pile(atlas.p)
+    }
+    // the same operations get the same number, whatever the action they belong to
+    const names = new Map<string, number>(), name = (o: unknown) => { const n = JSON.stringify(o); return names.get(n) ?? names.set(n, names.size).get(n)! }
+    this.plan = rules.map(r => ({ ops: r.ops, names: r.ops.map((_, i) => name(r.ops.slice(i))), before: r.ops.map((_, i) => name([r.ops.slice(i, -1), 'then'])), split: ['add', 'reveal'].includes(r.ops.at(-1)?.do ?? '') && !r.ops.some(o => o.do === 'become') }))
     this.grow()
   }
-  private fresh: number
+  private plan: { ops: Op[]; names: number[]; before: number[]; split: boolean }[]
+  /** by the number of the operations, then by the item they start from */
+  private memo: Map<number, number>[] = []
+  private middle: Map<number, Map<number, number> | null>[] = []
+  share(): Atlas {
+    const all = <T extends Int32Array | Float64Array>(x: Pile<T>) => shared(x.data.subarray(0, x.size) as T)
+    return { codes: shared(Int32Array.from(this.codes)), to: all(this.to), p: all(this.p), cut: all(this.cut), of: all(this.of), rule: all(this.rule), then: all(this.then), first: all(this.first) }
+  }
   private id(code: number) { let i = this.at.get(code); if (i === undefined) { this.at.set(code, i = this.codes.length); this.codes.push(code) } return i }
   /** The index of a state, exploring everything that can follow it. */
   reach(code: number) { const i = this.id(this.model.finish(code)); this.grow(); return i }
-  private grow() {
-    for (let s = this.moves.length; s < this.codes.length; s++) {
-      if (s > this.limit) throw new Error('troppi casi')
-      const code = this.codes[s], moves: number[] = [this.fresh, 0]
-      this.rules.forEach((rule, a) => {
-        if (a === this.fresh || !this.model.fits(rule.needs, code)) return
-        const lead = this.model.lead(rule.ops, code)
-        if (!lead) return
-        const key = lead.from ? `${a}|${lead.code}` : ''
-        let d = key ? this.memo.get(key) : undefined
-        if (d === undefined) {
-          let r = this.model.run(rule.ops, lead.code, lead.from)
-          if (rule.last && !r?.has(GOAL)) r = null
-          d = -1
-          if (r) { d = this.outcomes.length; this.outcomes.push({ to: Int32Array.from(r.keys(), c => this.id(c)), p: Float64Array.from(r.values()) }) }
-          if (key) this.memo.set(key, d)
-        }
-        if (d >= 0) moves.push(a, d)
-      })
-      this.moves.push(moves)
+  private save(to: Iterable<number>, p: Iterable<number>, of = 0) { for (const x of to) this.to.push(x); for (const x of p) this.p.push(x); this.cut.push(this.to.size); this.of.push(of); return this.of.size - 1 }
+  /** The number of the outcome of the operations of an action from one of them on; -1 when the game refuses. */
+  private follow(a: number, code: number, from: number): number {
+    const { ops, names, before, split } = this.plan[a], memo = this.memo[names[from]] ??= new Map(), known = memo.get(code)
+    if (known !== undefined) return known
+    let d = -1
+    if (split && from < ops.length - 1) {
+      const middle = this.middle[before[from]] ??= new Map()
+      let now = middle.get(code)
+      if (now === undefined) middle.set(code, now = this.model.steps(ops, code, from, ops.length - 1))
+      if (now) {
+        const parts = [...now.keys()].map(c => this.follow(a, c, ops.length - 1))
+        if (!parts.includes(-1)) d = parts.length === 1 ? parts[0] : this.save(parts, now.values(), 1)
+      }
+    } else {
+      const r = this.model.run(ops, code, from)
+      if (r) d = this.save([...r.keys()].map(c => this.id(c)), r.values())
     }
+    memo.set(code, d)
+    return d
+  }
+  private ends(d: number) { for (let i = this.cut.data[d]; i < this.cut.data[d + 1]; i++) if (!this.to.data[i]) return true; return false }
+  private grow() {
+    for (let s = this.first.size - 1; s < this.codes.length; s++) {
+      if (s > this.limit) throw new Error('troppi casi')
+      const code = this.codes[s], add = (a: number, d: number) => { this.rule.push(a); this.then.push(d) }
+      if (!this.keep) add(this.fresh, 0)
+      for (let a = 0; a < this.rules.length; a++) {
+        const rule = this.rules[a]
+        if (a === this.fresh || !this.model.fits(rule.needs, code)) continue
+        const lead = this.model.lead(rule.ops, code)
+        if (!lead) continue
+        const d = lead.from < rule.ops.length ? this.follow(a, lead.code, lead.from) : this.certain(lead.code)
+        if (d >= 0 && (!rule.last || this.ends(d))) add(a, d)
+      }
+      this.first.push(this.rule.size)
+    }
+  }
+  private sure = new Map<number, number>()
+  private certain(code: number) { let d = this.sure.get(code); if (d === undefined) this.sure.set(code, d = this.save([this.id(this.model.finish(code))], [1])); return d }
+  private whole = new Map<number, Outcomes>()
+  /** An outcome with its states written out: always the same object for the same number. */
+  private flat(d: number): Outcomes {
+    let r = this.whole.get(d)
+    if (!r) {
+      const cut = this.cut.data, to = this.to.data, p = this.p.data
+      if (!this.of.data[d]) r = { to: to.subarray(cut[d], cut[d + 1]), p: p.subarray(cut[d], cut[d + 1]) }
+      else {
+        const all = new Map<number, number>()
+        for (let i = cut[d]; i < cut[d + 1]; i++) for (let j = cut[to[i]]; j < cut[to[i] + 1]; j++) all.set(to[j], (all.get(to[j]) ?? 0) + p[i] * p[j])
+        r = { to: Int32Array.from(all.keys()), p: Float64Array.from(all.values()) }
+      }
+      this.whole.set(d, r)
+    }
+    return r
   }
 
   /**
    * Policy iteration: evaluate a strategy exactly, then change every state where another action costs less.
-   * With `start`, only the states that can follow it are looked at. `from` is the solution with more actions allowed: what
-   * is still valid of it is a much better beginning than nothing. `enough` stops as soon as the start is known to cost less.
+   * - `start`: only the states that can follow it are looked at.
+   * - `from`: the solution with more actions allowed. What is still valid of it is a much better beginning than nothing.
+   * - `enough`: it stops as soon as the start is known to cost less, or to stay above.
+   * - `keep`: a new base only for a lost item.
+   * - `limit`: whatever costs more is given up. Left out, it is the first that is enough for the start, or for the state `whom` when all are looked at.
    */
-  solve(allowed: (rule: number) => boolean = () => true, start?: number, from?: Solution, enough = 0): Solution {
+  solve(o: Ask = {}): Solution {
+    const who = o.whom ?? o.start ?? 2
+    if (o.limit) {
+      const sol = this.settle({ ...o, limit: o.limit })
+      // it would take a small chance of getting stuck: with a higher price it looks for a way without
+      return sol.cost[who] < o.limit / 2 && !this.possible(sol, who) ? this.settle({ ...o, from: sol, limit: o.limit * 1e3 }) : sol
+    }
+    let from = o.from
+    for (const limit of LIMITS) { from = this.settle({ ...o, from, limit }); if (this.possible(from, who)) break }
+    return from!
+  }
+  /** Whether a strategy always gets to the end from a state. */
+  possible(sol: Solution, s: number) {
+    if (sol.pick[s] < 0) return !s
+    if (!sol.lost) {
+      const into = new Map<number, number[]>(), lost = sol.lost = new Uint8Array(sol.pick.length), queue: number[] = [], of = new Map<Outcomes, number[]>()
+      for (let i = 1; i < lost.length; i++) { const a = this.action(sol, i); if (!a) { lost[i] = 1; queue.push(i) } else { const l = of.get(a.next); if (l) l.push(i); else of.set(a.next, [i]) } }
+      for (const [next, who] of of) for (const t of next.to) { const l = into.get(t); if (l) l.push(...who); else into.set(t, [...who]) }
+      for (let q = 0; q < queue.length; q++) for (const i of into.get(queue[q]) ?? []) if (!lost[i]) { lost[i] = 1; queue.push(i) }
+    }
+    return !sol.lost[s]
+  }
+  private settle({ allowed = () => true, start, from, enough = 0, keep = this.keep, limit }: Ask & { limit: number }): Solution {
     const on = this.rules.map((_, a) => allowed(a)), place = new Int32Array(this.codes.length).fill(-1), states: number[] = []
     const meet = (s: number) => { if (place[s] < 0) { place[s] = states.length; states.push(s) } }
     meet(0)
     if (start === undefined) for (let s = 1; s < this.codes.length; s++) meet(s); else meet(start)
-    // the same problem with only the states and outcomes that count, numbered from zero
-    const index = new Int32Array(this.outcomes.length).fill(-1), next: Outcomes[] = [], moves: { at: number[]; cost: number[]; next: number[] }[] = []
-    for (let i = 0; i < states.length; i++) {
-      const m = this.moves[states[i]], mine = { at: [] as number[], cost: [] as number[], next: [] as number[] }
-      for (let j = 0; j < m.length; j += 2) if (on[m[j]]) {
-        const d = m[j + 1]
-        if (index[d] < 0) { index[d] = next.length; const { to, p } = this.outcomes[d]; to.forEach(meet); next.push({ to: to.map(t => place[t]), p }) }
-        mine.at.push(j); mine.cost.push(this.rules[m[j]].cost); mine.next.push(index[d])
+    // the same problem with only the states and outcomes that count, numbered from zero and laid out one after the other
+    const T = this.to.data, P = this.p.data, C = this.cut.data, of = this.of.data, R = this.rule.data, F = this.first.data, D = this.then.data, all = this.of.size
+    const index = new Int32Array(all).fill(-1), origin = new Int32Array(all), made = new Uint8Array(all)
+    const to = new Int32Array(this.to.size), p = new Float64Array(this.to.size), cut = new Int32Array(all + 1)
+    let count = 0
+    const local = (d: number) => {
+      if (index[d] < 0) {
+        const end = C[d + 1]
+        if (of[d]) for (let i = C[d]; i < end; i++) local(T[i])
+        const k = count++; let at = cut[k]
+        for (let i = C[d]; i < end; i++, at++) { const t = T[i]; if (of[d]) to[at] = index[t]; else { meet(t); to[at] = place[t] } p[at] = P[i] }
+        if (of[d]) made[k] = 1
+        cut[k + 1] = at; index[d] = k; origin[k] = d
       }
-      moves.push(mine)
+      return index[d]
     }
-    const n = states.length, V = new Float64Array(n).fill(HOPELESS), pick = new Int32Array(n).fill(-1), dots = new Float64Array(next.length), every = next.map((_, d) => d)
+    const written = new Map<number, Outcomes>(), flat = (d: number) => {
+      let r = written.get(d)
+      if (!r) { const w = this.flat(origin[d]); written.set(d, r = { to: w.to.map(t => place[t]), p: w.p }) }
+      return r
+    }
+    const at = new Int32Array(this.rule.size), price = new Float64Array(this.rule.size), then = new Int32Array(this.rule.size), list: number[] = [0]
+    let total = 0
+    for (let i = 0; i < states.length; i++) {
+      const s = states[i]
+      for (let j = F[s]; j < F[s + 1]; j++) if (on[R[j]] && !(keep && s !== 1 && R[j] === this.fresh)) { at[total] = j - F[s]; price[total] = this.rules[R[j]].cost; then[total++] = local(D[j]) }
+      list.push(total)
+    }
+    const n = states.length, V = new Float64Array(n).fill(limit), pick = new Int32Array(n).fill(-1), dots = new Float64Array(count)
     V[0] = 0
-    const average = (list: number[], x: Float64Array) => { for (const d of list) { const { to, p } = next[d]; let s = 0; for (let i = 0; i < to.length; i++) s += p[i] * x[to[i]]; dots[d] = s } }
+    // the shared outcomes come before the ones made of them
+    const average = () => { for (let d = 0, i = 0; d < dots.length; d++) { const x = made[d] ? dots : V, end = cut[d + 1]; let s = 0; for (; i < end; i++) s += p[i] * x[to[i]]; dots[d] = s } }
     const improve = (sweep: boolean, least: number) => {
-      average(every, V)
+      average()
       let changed = 0
       for (let s = 1; s < n; s++) {
-        const { cost, next: d } = moves[s]; let best = V[s], b = -1
-        for (let i = 0; i < d.length; i++) { const q = cost[i] + dots[d[i]]; if (q < best - least * Math.max(1, Math.abs(best))) { best = q; b = i } }
-        if (b >= 0) { if (b !== pick[s] || sweep) { pick[s] = b; changed++ } if (sweep) V[s] = best }
+        let best = V[s], b = -1
+        // from a state given up even a small chance counts: it is where every other one starts
+        for (let i = list[s]; i < list[s + 1]; i++) { const q = price[i] + dots[then[i]]; if (q < best - (best >= limit ? least * 1e-3 : least) * Math.max(1, best)) { best = q; b = i } }
+        if (b < 0) { if (best >= limit && pick[s] >= 0) { pick[s] = -1; changed++ } } else { if (b !== pick[s] || sweep) { pick[s] = b; changed++ } if (sweep) V[s] = best }
       }
       return changed
     }
-    // the old strategy where it still holds, elsewhere what looks best with the old costs; valid only if it always gets to the end
+    // the old strategy where it still holds, elsewhere what looks best with the old costs; whatever no longer gets to the end is given up, to be improved
     const resume = (old: Solution) => {
-      states.forEach((s, i) => { V[i] = old.cost[s] })
-      average(every, V)
-      const into: number[][] = states.map(() => []), who: number[][] = next.map(() => [])
+      states.forEach((s, i) => { V[i] = Math.min(limit, old.cost[s]) })
+      average()
+      const into: number[][] = states.map(() => []), who: number[][] = Array.from({ length: count }, () => [])
       for (let s = 1; s < n; s++) {
-        const { at, cost, next: d } = moves[s], kept = at.indexOf(old.pick[states[s]])
-        let b = kept
-        if (kept < 0) for (let i = 0, best = Infinity; i < d.length; i++) { const q = cost[i] + dots[d[i]]; if (q < best) { best = q; b = i } }
+        const was = old.pick[states[s]] ?? -1
+        let b = -1
+        if (was >= 0) for (let i = list[s]; i < list[s + 1]; i++) if (at[i] === was) { b = i; break }
+        if (b < 0) for (let i = list[s], best = Infinity; i < list[s + 1]; i++) { const q = price[i] + dots[then[i]]; if (q < best) { best = q; b = i } }
         pick[s] = b
-        if (b >= 0) who[d[b]].push(s)
+        if (b >= 0) who[then[b]].push(s)
       }
-      who.forEach((list, d) => { if (list.length) next[d].to.forEach((x, i) => { if (next[d].p[i] > 0) into[x].push(d) }) })
-      const ends = new Uint8Array(n), done = new Uint8Array(next.length), queue = [0]
+      who.forEach((list, d) => { if (list.length) { const { to, p } = flat(d); to.forEach((x, i) => { if (p[i] > 0) into[x].push(d) }) } })
+      const ends = new Uint8Array(n), done = new Uint8Array(count), queue = [0]
       ends[0] = 1
       for (let q = 0; q < queue.length; q++) for (const d of into[queue[q]]) if (!done[d]) { done[d] = 1; for (const s of who[d]) if (!ends[s]) { ends[s] = 1; queue.push(s) } }
-      return queue.length === n
+      for (let s = 1; s < n; s++) if (!ends[s]) pick[s] = -1
     }
-    if (!from || !resume(from)) {
-      V.fill(HOPELESS); V[0] = 0; pick.fill(-1)
+    if (from) resume(from)
+    else {
       // a few rounds of plain value iteration find a strategy that works, then it is refined: roughly at first, exactly at the end
       for (let i = 0; i < 25; i++) if (!improve(true, 1e-7)) break
     }
-    for (let round = 0, close = 1e-4; round < 80; round++) {
+    // rough at first: only clear gains, on costs known well enough to tell them; exact as soon as the start hardly moves
+    for (let round = 0, exact = false, before = Infinity; round < 80; round++) {
       let real = 0
-      for (const v of V) if (v < HOPELESS / 100) real += v * v
+      for (const v of V) real += v * v
       const b = new Float64Array(n), row = new Int32Array(n).fill(-1), used = new Set<number>()
-      for (let s = 1; s < n; s++) if (pick[s] < 0) b[s] = HOPELESS; else { b[s] = moves[s].cost[pick[s]]; used.add(row[s] = moves[s].next[pick[s]]) }
-      const list = [...used]
-      gmres(n, (x, out) => { average(list, x); for (let s = 0; s < n; s++) out[s] = row[s] < 0 ? x[s] : x[s] - dots[row[s]] }, b, V, close * Math.sqrt(real / n) + 1e-9)
-      if (start !== undefined && V[place[start]] < enough * (1 - 1e-3)) break
-      if (improve(false, Math.max(1e-7, close))) continue
-      if (close <= 1e-8) break
-      close = 1e-8
+      for (let s = 1; s < n; s++) if (pick[s] < 0) b[s] = limit; else { b[s] = price[pick[s]]; used.add(row[s] = then[pick[s]]) }
+      loops(flat, row, [...used]).costs(b, dots, (exact ? 1e-12 : 1e-8) * Math.sqrt(real / n) + 1e-12)
+      for (let s = 1; s < n; s++) V[s] = row[s] < 0 ? b[s] : Math.min(limit, b[s] + dots[row[s]])
+      const now = start === undefined ? 0 : V[place[start]], drop = before - now
+      before = now
+      if (enough && now < enough * (1 - 1e-3)) break
+      if (exact) {
+        // still above what was asked, and at this pace it stays there
+        if (enough && now > enough && drop < 0.05 * (now - enough)) break
+        if (!improve(false, 1e-7)) break
+      } else if ((start !== undefined && now < limit && drop < 1e-3 * now) || !improve(false, 1e-4)) {
+        if (enough && now > enough * 1.5 && (now >= limit || drop >= 1e-3 * now)) break
+        exact = true
+        improve(false, 1e-7)
+      }
     }
-    const cost = new Float64Array(this.codes.length).fill(HOPELESS), chosen = new Int32Array(this.codes.length).fill(-1)
-    states.forEach((s, i) => { cost[s] = V[i]; if (pick[i] >= 0) chosen[s] = moves[i].at[pick[i]] })
-    return { cost, pick: chosen }
+    const cost = new Float64Array(this.codes.length).fill(limit), chosen = new Int32Array(this.codes.length).fill(-1)
+    states.forEach((s, i) => { cost[s] = V[i]; if (pick[i] >= 0) chosen[s] = at[pick[i]] })
+    return { cost, pick: chosen, limit }
   }
-  static possible = (cost: number) => cost < HOPELESS / 100
 
-  action(sol: Solution, s: number) { return sol.pick[s] < 0 ? null : { rule: this.moves[s][sol.pick[s]], next: this.outcomes[this.moves[s][sol.pick[s] + 1]] } }
+  action(sol: Solution, s: number) { if (sol.pick[s] < 0) return null; const i = this.first.data[s] + sol.pick[s]; return { rule: this.rule.data[i], next: this.flat(this.then.data[i]) } }
 
   /** How many times each state is met on average before the end. */
   visits(sol: Solution, start: number): Map<number, number> {
-    const local = new Map<number, number>([[start, 0]]), states = [start]
-    for (let i = 0; i < states.length; i++) { const a = states[i] ? this.action(sol, states[i]) : null; if (a) for (const t of a.next.to) if (t && !local.has(t)) { local.set(t, states.length); states.push(t) } }
-    const n = states.length, b = new Float64Array(n), x = new Float64Array(n)
-    b[0] = 1
-    const next = states.map(s => (s ? this.action(sol, s)?.next : undefined)), shared = [...new Set(next)].filter(d => d !== undefined), flow = new Map<Outcomes, number>()
-    gmres(n, (v, out) => {
-      out.set(v); for (const d of shared) flow.set(d, 0)
-      next.forEach((d, i) => { if (d) flow.set(d, flow.get(d)! + v[i]) })
-      for (const d of shared) { const f = flow.get(d)!; if (f) for (let i = 0; i < d.to.length; i++) { const j = local.get(d.to[i]); if (j !== undefined) out[j] -= f * d.p[i] } }
-    }, b, x)
-    return new Map(states.map((s, i) => [s, x[i]]))
+    const local = new Map<number, number>([[start, 0]]), states = [start], steps: Outcomes[] = [], number = new Map<Outcomes, number>(), row: number[] = []
+    for (let i = 0; i < states.length; i++) {
+      const next = states[i] ? this.action(sol, states[i])?.next : undefined
+      if (!next) { row.push(-1); continue }
+      let d = number.get(next)
+      if (d === undefined) { number.set(next, d = steps.length); steps.push(next); for (const t of next.to) if (!local.has(t)) { local.set(t, states.length); states.push(t) } }
+      row.push(d)
+    }
+    const out = new Float64Array(states.length)
+    out[0] = 1
+    if (row[0] >= 0) {
+      const here = steps.map(({ to, p }) => ({ to: to.map(t => local.get(t)!), p }))
+      for (const [d, n] of loops(d => here[d], Int32Array.from(row), steps.map((_, d) => d)).times(row[0])) here[d].to.forEach((t, i) => { out[t] += n * here[d].p[i] })
+    }
+    return new Map(states.flatMap((s, i): [number, number][] => (s ? [[s, out[i]]] : [])))
   }
 
   /** What it costs when luck is bad: nine crafts out of ten stay below. */

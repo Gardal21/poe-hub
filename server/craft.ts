@@ -1,8 +1,7 @@
-import type { CraftBase, CraftItem, CraftMod, CraftPart, CraftPool, CraftTier, Game, Want } from '../shared/types.ts'
-import { pricesByName } from './builds.ts'
-import { benchCost, benchCosts, craftData, fossils, poe2Weights, weightKey, type BenchCosts, type Cost, type CraftData, type Fossil, type RawBase, type RawMod, type Weights } from './craftdata.ts'
-import { GOAL, Model, junkLeft, type Draw, type Levels, type Needs, type Op, type Side } from './craftmath.ts'
-import { BadRequest, asGame } from './farming.ts'
+import type { CraftBase, CraftPart, CraftPool, CraftSeries, CraftTier, Game, Want } from '../shared/types.ts'
+import { alloyMod, alloys, benchCost, benchCosts, craftData, fossils, poe2Weights, weightKey, type Alloy, type BenchCosts, type Cost, type CraftData, type Fossil, type RawBase, type RawMod, type Weights } from './craftdata.ts'
+import { junkLeft, type Draw, type Levels, type Side } from './craftmath.ts'
+import { BadRequest, asGame } from './errors.ts'
 
 const GEAR = new Set(['Amulet', 'Ring', 'Belt', 'Quiver', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Focus', 'Bow', 'Crossbow', 'Claw', 'Dagger', 'Wand', 'Sceptre', 'Staff', 'Spear', 'Flail', 'Talisman', 'Trap',
   'One Handed Axe', 'Two Handed Axe', 'One Handed Mace', 'Two Handed Mace', 'One Handed Sword', 'Two Handed Sword', 'One Hand Axe', 'Two Hand Axe', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword'])
@@ -23,20 +22,29 @@ export function spawnWeight(m: Pick<RawMod, 'keys' | 'weights' | 'mulKeys' | 'mu
   return w
 }
 
-export interface Tier extends CraftTier { id: string }
-export interface Series { key: string; side: 'Prefix' | 'Suffix'; group: string; tags: string[]; source: 'normal' | 'essence' | 'fossil' | 'desecrated' | 'genesis'; tiers: Tier[]; above: Tier[]; /** fossils that make it possible */ fossils?: string[] }
-const keyOf = (m: RawMod) => `${m.type}|${m.group}|${m.stats}`
-const sideOf = (s: { side: 'Prefix' | 'Suffix' }): Side => (s.side === 'Prefix' ? 0 : 1)
+/** `before`: its weight on the same base without the influence that is going to be added. */
+export interface Tier extends CraftTier { id: string; before?: number }
+export interface Series {
+  key: string; side: 'Prefix' | 'Suffix'; group: string; tags: string[]; source: CraftSeries['source']; tiers: Tier[]; above: Tier[]
+  by?: string[]
+  /** only the Altered Collarbone offers it */
+  otherworldly?: boolean
+  /** of an elevated modifier: the one that a Orb of Dominance turns into it */
+  from?: string
+}
+export const keyOf = (m: RawMod) => `${m.type}|${m.group}|${m.stats}`
+export const sideOf = (s: { side: 'Prefix' | 'Suffix' }): Side => (s.side === 'Prefix' ? 0 : 1)
 
 /** Modifiers as series of tiers, best first. Those above the item level are kept apart. */
-export function series(mods: RawMod[], tags: Set<string>, ilvl: number, source: Series['source'] = 'normal'): Series[] {
+export function series(mods: RawMod[], tags: Set<string>, ilvl: number, source: Series['source'] = 'normal', before?: Set<string>): Series[] {
   const out = new Map<string, Series>()
   for (const m of mods) {
     const weight = spawnWeight(m, tags)
     if (weight <= 0) continue
     const key = keyOf(m) + (source === 'normal' || source === 'essence' ? '' : `|${source}`)
     if (!out.has(key)) out.set(key, { key, side: m.type, group: m.group, tags: m.tags ?? [], source, tiers: [], above: [] })
-    const s = out.get(key)!, tier = { id: m.id, level: m.level, affix: m.affix, text: m.text, weight }
+    const s = out.get(key)!, tier: Tier = { id: m.id, level: m.level, affix: m.affix, text: m.text, weight }
+    if (before) tier.before = spawnWeight(m, before)
     ;(m.level <= ilvl ? s.tiers : s.above).push(tier)
   }
   for (const s of out.values()) { s.tiers.sort((a, b) => b.level - a.level); s.above.sort((a, b) => b.level - a.level) }
@@ -53,33 +61,69 @@ export function weigh(list: Series[], weights: Weights) {
   }
 }
 
-const INFLUENCES = ['shaper', 'elder', 'crusader', 'basilisk', 'eyrie', 'adjudicator']
-export interface Target { g: Game; base: RawBase; tags: Set<string>; ilvl: number; influenced: boolean; list: Series[]; data: CraftData; fossils: Fossil[]; costs: BenchCosts; weights: CraftPool['weights'] }
-const essenceMod = (data: CraftData, e: CraftData['essences'][number], type: string) => data.mods.find(m => m.source === 'Item' && m.id === e.mods[type])
+/** The six influences, with the orb that adds each one. */
+export const INFLUENCES: Record<string, string> = { shaper: "Shaper's Exalted Orb", elder: "Elder's Exalted Orb", crusader: "Crusader's Exalted Orb", basilisk: "Hunter's Exalted Orb", eyrie: "Redeemer's Exalted Orb", adjudicator: "Warlord's Exalted Orb" }
+const LORDS = ['amanamu', 'kurgal', 'ulaman']
+export interface Target {
+  g: Game; base: RawBase; tags: Set<string>; ilvl: number; list: Series[]; data: CraftData; fossils: Fossil[]; alloys: Alloy[]; costs: BenchCosts; weights: CraftPool['weights']
+  /** at most two; `later`: the base does not have them yet */
+  influences: string[]; later: boolean
+}
+export const essenceMod = (data: CraftData, e: CraftData['essences'][number], type: string) => data.mods.find(m => m.source === 'Item' && m.id === e.mods[type])
 
-export function buildTarget(g: Game, data: CraftData, base: RawBase, ilvl: number, o: { influence?: string; fossils?: Fossil[]; costs?: BenchCosts; estimate?: { url: string; weights: Weights } | null } = {}): Target {
+export interface TargetOptions { influences?: string[]; later?: boolean; fossils?: Fossil[]; alloys?: Alloy[]; costs?: BenchCosts; estimate?: { url: string; weights: Weights } | null }
+export function buildTarget(g: Game, data: CraftData, base: RawBase, ilvl: number, o: TargetOptions = {}): Target {
   // some PoE 2 bases carry the tags of the Genesis Tree, whose modifiers no orb can roll
   const own = base.tags.filter(t => !t.startsWith('genesis_tree')), tags = new Set(own)
-  const influence = INFLUENCES.includes(o.influence ?? '') ? base.influence?.[o.influence!] : undefined
-  if (influence) tags.add(influence)
+  const influences = [...new Set(o.influences)].filter(x => INFLUENCES[x] && base.influence?.[x]).slice(0, 2), later = !!o.later && influences.length > 0
+  for (const x of influences) tags.add(base.influence![x])
   const rolled = (m: RawMod) => m.source === 'Item' && m.affix !== 'Subterranean' && m.affix !== 'of the Underground'
-  const list = series(data.mods.filter(rolled), tags, ilvl)
-  if (o.estimate) weigh(list, o.estimate.weights)
+  const list = series(data.mods.filter(rolled), tags, ilvl, 'normal', later ? new Set(own) : undefined)
   const have = new Set(list.map(s => s.key)), usable = (o.fossils ?? []).filter(f => !f.forbidden_tags.some(x => tags.has(x)) && (!f.allowed_tags.length || f.allowed_tags.some(x => tags.has(x))))
-  // modifiers that only an essence or a fossil can give
+  // modifiers that only an essence, a fossil, an alloy or the unveiling can give
   const added = new Map<string, string[]>()
   for (const f of usable) for (const id of f.added_mods) added.set(id, [...added.get(id) ?? [], f.name])
-  for (const s of series(data.mods.filter(m => added.has(m.id)), tags, ilvl, 'fossil')) list.push({ ...s, fossils: [...new Set(s.tiers.flatMap(x => added.get(x.id)!))] })
-  const special = data.essences.map(e => essenceMod(data, e, base.type)).filter(m => m !== undefined && !have.has(keyOf(m))) as RawMod[]
-  list.push(...series([...new Set(special)].map(m => ({ ...m, level: 1, keys: ['*'], weights: [1], mulKeys: [], muls: [] })), new Set(['*']), ilvl, 'essence').map(s => ({ ...s, tiers: s.tiers.map(x => ({ ...x, weight: 0 })) })))
-  if (g === 'poe2') {
-    list.push(...series(data.mods.filter(m => m.source === 'Desecrated'), tags, ilvl, 'desecrated'))
-    if (own.length < base.tags.length) {
-      const only = new Set(base.tags.filter(t => t.startsWith('genesis_tree')))
-      list.push(...series(data.mods.filter(m => rolled(m) && !spawnWeight(m, tags)), only, ilvl, 'genesis'))
+  for (const s of series(data.mods.filter(m => added.has(m.id)), tags, ilvl, 'fossil')) list.push({ ...s, by: [...new Set(s.tiers.flatMap(x => added.get(x.id)!))] })
+  const given = (source: 'essence' | 'alloy', all: { name: string; mod?: RawMod }[]) => {
+    const mods = [...new Set(all.map(x => x.mod))].filter((m): m is RawMod => !!m && !have.has(keyOf(m)))
+    const any = series(mods.map(m => ({ ...m, level: 1, keys: ['*'], weights: [1], mulKeys: [], muls: [] })), new Set(['*']), ilvl, source)
+    list.push(...any.map(s => ({ ...s, tiers: s.tiers.map(x => ({ ...x, weight: 0 })), by: [...new Set(all.filter(x => s.tiers.some(t => t.id === x.mod?.id)).map(x => x.name))] })))
+  }
+  given('essence', data.essences.map(e => ({ name: e.name, mod: essenceMod(data, e, base.type) })))
+  if (g === 'poe1') {
+    list.push(...series(data.mods.filter(m => m.source === 'Veiled'), tags, ilvl, 'veiled'))
+    list.push(...elevated(data.mods, influences.map(x => base.influence![x]), ilvl))
+  } else {
+    given('alloy', (o.alloys ?? []).map(a => ({ name: a.name, mod: alloyMod(data.mods, a, base) })))
+    const abyss = data.mods.filter(m => m.source === 'Desecrated'), wider = new Set([...tags, 'breach_desecration']), lord = (list: Series[]) => list.map(s => {
+      const m = abyss.find(x => x.id === (s.tiers[0] ?? s.above[0]).id)!, by = LORDS.filter(l => m.keys.includes(`${l}_mod`))
+      return by.length ? { ...s, by } : s
+    })
+    list.push(...lord(series(abyss, tags, ilvl, 'desecrated')))
+    if (['Amulet', 'Ring', 'Belt'].includes(base.type)) list.push(...series(abyss.filter(m => !spawnWeight(m, tags)), wider, ilvl, 'desecrated').map(s => ({ ...s, otherworldly: true })))
+  }
+  if (o.estimate) weigh(list.filter(s => s.source === 'normal' || s.source === 'desecrated'), o.estimate.weights)
+  if (g === 'poe2' && own.length < base.tags.length) {
+    const only = new Set(base.tags.filter(t => t.startsWith('genesis_tree')))
+    list.push(...series(data.mods.filter(m => rolled(m) && !spawnWeight(m, tags)), only, ilvl, 'genesis'))
+  }
+  return { g, base, tags, ilvl, influences, later, list, data, fossils: usable, alloys: o.alloys ?? [], costs: o.costs ?? {}, weights: g === 'poe1' ? { kind: 'game' } : o.estimate ? { kind: 'estimate', url: o.estimate.url } : { kind: 'equal' } }
+}
+
+/** Elevated modifiers whose ordinary version can roll on the base: the two share their internal name. */
+function elevated(mods: RawMod[], tags: string[], ilvl: number): Series[] {
+  const stem = (id: string) => id.replace(/_+$/, '').replace(/Maven$/, '').replace(/\d+$/, '').replace(/_+$/, ''), out: Series[] = []
+  for (const tag of tags) {
+    const mine = mods.filter(m => m.source === 'Item' && m.keys.includes(tag))
+    for (const e of mine) {
+      if (!/Elevated/.test(e.affix)) continue
+      const from = mine.filter(m => m.type === e.type && m.weights[m.keys.indexOf(tag)] > 0 && stem(m.id) === stem(e.id)).sort((a, b) => b.level - a.level)[0]
+      if (!from || out.some(s => s.from === from.id)) continue
+      const tier: Tier = { id: e.id, level: from.level, affix: e.affix, text: e.text, weight: 0 }, on = from.level <= ilvl
+      if (on) out.push({ key: `${keyOf(e)}|elevated`, side: e.type, group: e.group, tags: e.tags ?? [], source: 'elevated', tiers: [tier], above: [], from: from.id })
     }
   }
-  return { g, base, tags, ilvl, influenced: !!influence, list, data, fossils: usable, costs: o.costs ?? {}, weights: g === 'poe1' ? { kind: 'game' } : o.estimate ? { kind: 'estimate', url: o.estimate.url } : { kind: 'equal' } }
+  return out
 }
 
 export async function target(b: any): Promise<Target> {
@@ -88,25 +132,33 @@ export async function target(b: any): Promise<Target> {
   if (!base) throw new BadRequest('Scegli una base.')
   const ilvl = Number(b.ilvl)
   if (!(ilvl >= 1 && ilvl <= 100)) throw new BadRequest('Il livello item va da 1 a 100.')
-  const [f, costs, estimate] = g === 'poe1' ? await Promise.all([fossils(data.version), benchCosts(data.version), null]) : [[], {}, await poe2Weights(base, data.version)]
-  return buildTarget(g, data, base, ilvl, { influence: b.influence, fossils: f, costs, estimate })
+  const o: TargetOptions = {}
+  if (g === 'poe1') {
+    [o.fossils, o.costs] = await Promise.all([fossils(data.version), benchCosts(data.version)])
+    o.influences = (Array.isArray(b.influences) ? b.influences : []).map(String); o.later = !!b.later
+  } else [o.estimate, o.alloys] = await Promise.all([poe2Weights(base, data.version), alloys(data.version)])
+  return buildTarget(g, data, base, ilvl, o)
 }
 
 export type Price = (name: string) => number | null
-export function priceList(g: Game): Price {
-  const prices = pricesByName(g), base = g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
-  return name => (name === base ? 1 : prices.get(name)?.price ?? null)
+/** What the exchange trades, by name. */
+export type PriceTable = Record<string, number>
+/** Prices of the exchange; `own` are the ones typed by the user for what is not traded there. */
+export function priceList(g: Game, table: PriceTable, own: unknown = {}): Price {
+  const mine = own && typeof own === 'object' ? own as Record<string, unknown> : {}, typed = (n: string) => { const x = Object.hasOwn(mine, n) ? mine[n] : null; return typeof x === 'number' && x >= 0 && x < 1e9 ? x : null }
+  const base = g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
+  return name => (name === base ? 1 : table[name] ?? typed(name))
 }
-const priced = (cost: Cost, price: Price): CraftPart[] => cost.map(([name, qty]) => ({ name, qty, price: price(name) }))
-const benchOf = (t: Target) => t.data.bench.filter(m => m.types.includes(t.base.type))
+export const priced = (cost: Cost, price: Price): CraftPart[] => cost.map(([name, qty]) => ({ name, qty, price: price(name) }))
+export const benchOf = (t: Target) => t.data.bench.filter(m => m.types.includes(t.base.type))
 
-export async function craftPool(b: any): Promise<CraftPool> {
-  const t = await target(b), price = priceList(t.g)
+export async function craftPool(b: any, table: PriceTable): Promise<CraftPool> {
+  const t = await target(b), price = priceList(t.g, table)
   const bench = benchOf(t).map(m => { const cost = benchCost(t.costs, m, t.base.type); return { side: m.type as 'Prefix' | 'Suffix', group: m.group, text: m.text.join(' / '), cost: cost && priced(cost, price) } })
   return {
-    list: t.list.map(({ fossils: _, ...s }) => {
+    list: t.list.map(({ otherworldly, from: _, ...s }) => {
       const line = bench.filter(m => m.side === s.side && m.group === s.group).at(-1)
-      return { ...s, tiers: s.tiers.map(({ id: _, ...x }) => x), above: s.above.map(({ id: _, ...x }) => x), bench: line ? { text: line.text, cost: line.cost } : null }
+      return { ...s, ...(otherworldly ? { by: ['Altered Collarbone'] } : {}), tiers: s.tiers.map(({ id: _, before: __, ...x }) => x), above: s.above.map(({ id: _, before: __, ...x }) => x), bench: line ? { text: line.text, cost: line.cost } : null }
     }),
     bench: bench.map(({ group: _, ...m }) => m),
     essences: t.data.essences.flatMap(e => { const m = essenceMod(t.data, e, t.base.type); return m ? [{ name: e.name, side: m.type, text: m.text.join(' / '), price: price(e.name) }] : [] }).sort((a, b2) => a.side.localeCompare(b2.side) || a.name.localeCompare(b2.name)),
@@ -116,300 +168,57 @@ export async function craftPool(b: any): Promise<CraftPool> {
 
 // ---------------------------------------------------------------- weights of one draw
 
-/** How an orb bends the weights: a minimum level, only some types, or fossils. */
-export interface Spec { min?: number; types?: string[]; fossils?: Fossil[] }
+/** How an orb bends the weights. */
+export interface Spec {
+  /** only modifiers of this level or more */
+  min?: number
+  /** only modifiers of these types */
+  types?: string[]
+  /** modifiers of these types are more likely, thanks to the quality of catalysts */
+  boost?: string[]
+  fossils?: Fossil[]
+  /** the options of the unveiling */
+  veiled?: boolean
+  /** what the Well of Souls offers: modifiers of the Abyss, alone or together with the ordinary ones */
+  abyss?: 'only' | 'also'
+  lord?: string; altered?: boolean
+  /** only what the influence adds */
+  influence?: boolean
+}
+/** Catalysing Exaltation with 20% of quality: 1 + 0.2 for each point, the estimate of Craft of Exile. */
+export const CATALYSED = 5
 
 /** Tiers an orb with a minimum level can add. A type whose tiers are all below still shows up, with its best one. */
 export const fromLevel = <T extends { level: number }>(tiers: T[], min: number) => { const ok = tiers.filter(x => x.level >= min); return ok.length ? ok : tiers.slice(0, 1) }
 
-export function tierWeights(s: Series, spec: Spec): number[] {
-  if (s.source === 'desecrated' || s.source === 'genesis' || s.source === 'essence') return s.tiers.map(() => 0)
-  if (s.source === 'fossil' && !spec.fossils?.some(f => s.fossils!.includes(f.name))) return s.tiers.map(() => 0)
-  if (spec.types && !spec.types.some(x => s.tags.includes(x))) return s.tiers.map(() => 0)
-  const scale = (spec.fossils ?? []).reduce((k, f) => [...f.positive_mod_weights, ...f.negative_mod_weights].reduce((n, w) => (s.tags.includes(w.tag) ? n * w.weight / 100 : n), k), 1)
+export function tierWeights(s: Series, spec: Spec, before = false): number[] {
+  const none = () => s.tiers.map(() => 0), has = (types: string[]) => types.some(x => s.tags.includes(x))
+  if (spec.veiled) return s.source === 'veiled' ? s.tiers.map(x => x.weight) : none()
+  if (s.source === 'desecrated') return !spec.abyss || (spec.lord && !s.by?.includes(spec.lord)) || (s.otherworldly && !spec.altered) ? none() : s.tiers.map(x => x.weight)
+  if (spec.abyss === 'only' || !(s.source === 'normal' || (s.source === 'fossil' && spec.fossils?.some(f => s.by!.includes(f.name)))) || (spec.types && !has(spec.types))) return none()
+  const scale = (spec.fossils ?? []).reduce((k, f) => [...f.positive_mod_weights, ...f.negative_mod_weights].reduce((n, w) => (s.tags.includes(w.tag) ? n * w.weight / 100 : n), k), 1) * (spec.boost && has(spec.boost) ? CATALYSED : 1)
   const open = spec.min ? new Set(fromLevel(s.tiers, spec.min)) : null
-  return s.tiers.map(x => (!open || open.has(x) ? x.weight * scale : 0))
+  return s.tiers.map(x => (open && !open.has(x) ? 0 : (before ? x.before ?? x.weight : spec.influence && x.before ? 0 : x.weight) * scale))
 }
-const sum = (list: number[]) => list.reduce((n, x) => n + x, 0)
+export const sum = (list: number[]) => list.reduce((n, x) => n + x, 0)
 
-export function drawFor(list: Series[], wants: Want[], spec: Spec): Draw {
+export function drawFor(list: Series[], wants: Want[], spec: Spec, before = false): Draw {
   const found = wants.map(w => list.find(s => s.key === w.key)!)
   const good = wants.map(() => 0), bad = wants.map(() => 0), others = [new Map<string, number>(), new Map<string, number>()]
   for (const s of list) {
-    const w = tierWeights(s, spec), all = sum(w)
+    const w = tierWeights(s, spec, before), all = sum(w)
     if (!all) continue
     const i = found.findIndex(f => f === s || (f.group === s.group && f.side === s.side))
     if (i < 0) others[sideOf(s)].set(s.group, (others[sideOf(s)].get(s.group) ?? 0) + all)
     else if (found[i] === s) { const g = sum(w.slice(0, wants[i].tier)); good[i] += g; bad[i] += all - g } else bad[i] += all
   }
-  return { good, bad, junk: [junkLeft([...others[0].values()]), junkLeft([...others[1].values()])] }
+  return { good, bad, junk: [junkLeft([...others[0].values()]), junkLeft([...others[1].values()])], ...(spec.influence || spec.veiled || spec.abyss === 'only' ? { apart: true } : {}) }
 }
 
-function levelsFor(list: Series[], wants: Want[], spec: Spec): Levels {
+export function levelsFor(list: Series[], wants: Want[], spec: Spec): Levels {
+  // what no orb rolls keeps the level it has: it still counts when the lowest one goes
   const pmf = (parts: [number, number][]) => { const a = new Float64Array(101); let all = 0; for (const [l, w] of parts) { a[Math.min(100, l)] += w; all += w } if (!all) a[1] = all = 1; return a.map(x => x / all) }
-  const of = (s: Series, from: number, to?: number): [number, number][] => { const w = tierWeights(s, spec); return s.tiers.map((x, i): [number, number] => [x.level, w[i]]).slice(from, to) }
+  const of = (s: Series, from: number, to?: number): [number, number][] => { const now = tierWeights(s, spec), w = sum(now) ? now : s.tiers.map(() => 1); return s.tiers.map((x, i): [number, number] => [x.level, w[i]]).slice(from, to) }
   const found = wants.map(w => list.find(s => s.key === w.key)!), free = list.filter(s => !found.some(f => f.group === s.group))
-  return { good: found.map((s, i) => pmf(of(s, 0, wants[i].tier))), bad: found.map((s, i) => pmf(of(s, wants[i].tier))), junk: [pmf(free.filter(s => !sideOf(s)).flatMap(s => of(s, 0))), pmf(free.filter(s => sideOf(s)).flatMap(s => of(s, 0)))] }
+  return { good: found.map((s, i) => pmf(of(s, 0, wants[i].tier))), bad: found.map((s, i) => pmf(of(s, wants[i].tier))), junk: [pmf(free.filter(s => !sideOf(s) && s.source === 'normal').flatMap(s => of(s, 0))), pmf(free.filter(s => sideOf(s) && s.source === 'normal').flatMap(s => of(s, 0)))] }
 }
-
-// ---------------------------------------------------------------- the ways to change an item
-
-/** `kinds` name what a strategy can do without; `extra` ways exist only in the simulator. */
-export interface Way { id: string; family: string; label: string; parts: Cost; needs: Needs; ops: Op[]; kinds: string[]; extra?: boolean; note?: string; last?: boolean; /** takes everything back to the start */ reset?: boolean }
-export const FRESH = 'base'
-
-/** Rares rolled by an orb have 4, 5 or 6 modifiers in proportion 8 : 3 : 1; half of the magic items have two. */
-const RARE: [number, number][] = [[4, 8 / 12], [5, 3 / 12], [6, 1 / 12]], MAGIC: [number, number][] = [[1, 0.5], [2, 0.5]]
-const HARVEST: [string, string[], string, number][] = [
-  ['Fire', ['fire'], 'Wild', 50], ['Cold', ['cold'], 'Vivid', 50], ['Lightning', ['lightning'], 'Primal', 50], ['Physical', ['physical'], 'Vivid', 50],
-  ['Life', ['life'], 'Wild', 75], ['Defence', ['defences', 'defence'], 'Primal', 75], ['Attack', ['attack'], 'Wild', 75], ['Caster', ['caster'], 'Primal', 75],
-  ['Chaos', ['chaos'], 'Vivid', 100], ['Speed', ['speed'], 'Vivid', 150], ['Critical', ['critical'], 'Primal', 150],
-]
-const RESONATORS = ['Primitive Chaotic Resonator', 'Potent Chaotic Resonator', 'Powerful Chaotic Resonator']
-const SIDE_NAMES = ['prefissi', 'suffissi']
-
-/** Middle of the first range in a line: enough to compare an essence or the bench with a tier. */
-const size = (text: string[]) => { const n = (text[0].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number); return n.length > 1 ? (Math.abs(n[0]) + Math.abs(n[1])) / 2 : Math.abs(n[0] ?? 0) }
-
-export class Workshop {
-  readonly t: Target
-  readonly wants: Want[]
-  readonly specs: Spec[] = []
-  readonly draws: Draw[] = []
-  readonly ways: Way[]
-  readonly model: Model
-  readonly mods = new Map<string, RawMod | { id: string; type: 'Prefix' | 'Suffix'; text: string[]; group: string }>()
-  private price: Price
-  constructor(t: Target, wants: Want[], price: Price, basePrice: number) {
-    this.t = t; this.wants = wants; this.price = name => (name === FRESH ? basePrice : price(name))
-    const levels = t.g === 'poe2' ? levelsFor(t.list, wants, { min: t.ilvl >= 50 ? 50 : t.ilvl >= 35 ? 35 : 0 }) : null
-    this.model = new Model(wants.map(w => sideOf(this.series(w))), this.draws, levels)
-    this.ways = [{ id: FRESH, family: 'Base', label: 'Base nuova', parts: [[FRESH, 1]], needs: { rarity: [0, 1, 2] }, ops: [], kinds: [], reset: true }, ...(t.g === 'poe1' ? this.poe1() : this.poe2())]
-  }
-  series = (w: Want) => this.t.list.find(s => s.key === w.key)!
-  cost(w: Way): number | null { return w.parts.reduce<number | null>((n, [name, qty]) => { const p = this.price(name); return n === null || p === null ? null : n + p * qty }, 0) }
-  parts = (cost: Cost) => priced(cost, this.price)
-  private spec(s: Spec) {
-    const same = this.specs.findIndex(x => x.min === s.min && x.types === s.types && x.fossils === s.fossils)
-    if (same >= 0) return same
-    this.draws.push(drawFor(this.t.list, this.wants, s))
-    return this.specs.push(s) - 1
-  }
-  private pools: { s: Series; side: Side; i: number; w: number }[][] = []
-  /** Every tier a draw can give, one by one, for the simulator. */
-  pool(draw: number) { return this.pools[draw] ??= this.t.list.flatMap(s => tierWeights(s, this.specs[draw]).map((w, i) => ({ s, side: sideOf(s), i, w }))).filter(x => x.w > 0) }
-  /** The operation that adds a known modifier. */
-  private give(m: RawMod): Extract<Op, { do: 'give' }> {
-    this.mods.set(m.id, m)
-    const i = this.wants.findIndex(w => { const s = this.series(w); return s.group === m.group && s.side === m.type })
-    return { do: 'give', want: i, good: i >= 0 && this.reaches(m, i), side: m.type === 'Prefix' ? 0 : 1, mod: m.id }
-  }
-  /** Whether a modifier from outside the pool is at least as good as the tier asked for. */
-  private reaches(m: Pick<RawMod, 'id' | 'text' | 'group' | 'type'> & { stats?: string }, i: number) {
-    const s = this.series(this.wants[i]), at = s.tiers.findIndex(x => x.id === m.id)
-    if (at >= 0) return at < this.wants[i].tier
-    const shape = (text: string[]) => text.join('/').replace(/[+-]?\(?[\d.]+(?:-[\d.]+)?\)?/g, '#')
-    return (m.stats === undefined ? shape(m.text) === shape(s.tiers[0].text) : s.key.startsWith(keyOf(m as RawMod))) && size(m.text) >= size(s.tiers[this.wants[i].tier - 1].text)
-  }
-  /** Ways that do the same to the goal: only the cheapest is worth planning with. */
-  private cheapest(list: Way[]): Way[] {
-    const best = new Map<string, Way>(), unknown = new Set<Way>()
-    for (const w of list) {
-      const g = w.ops.find(o => o.do === 'give')!, key = g.want < 0 || !g.good ? '' : `${g.want}`
-      if (!key) continue
-      // kept so that the plan can say it had to do without
-      if (this.cost(w) === null) unknown.add(w)
-      else if (!best.has(key) || this.cost(w)! < this.cost(best.get(key)!)!) best.set(key, w)
-    }
-    return list.map(w => (unknown.has(w) || [...best.values()].includes(w) ? w : { ...w, extra: true }))
-  }
-
-  // -------------------------------------------------------------- PoE 1
-  private poe1(): Way[] {
-    const plain = this.spec({}), rare: Op = { do: 'fill', draw: plain, totals: RARE }, magic: Op = { do: 'fill', draw: plain, totals: MAGIC }, add: Op = { do: 'add', draw: plain }
-    const up: Op = { do: 'rarity', to: 2 }, out: Way[] = []
-    const orb = (name: string, rarity: Needs['rarity'], ops: Op[], kinds: string[] = [], note?: string) => out.push({ id: name, family: 'Orb', label: name, parts: [[name, 1]], needs: { rarity }, ops, kinds, note })
-    orb('Orb of Transmutation', [0], [{ do: 'rarity', to: 1 }, magic])
-    orb('Orb of Alteration', [1], [{ do: 'clear' }, magic], ['alter'])
-    orb('Orb of Augmentation', [1], [add])
-    orb('Regal Orb', [1], [up, add])
-    orb('Orb of Alchemy', [0], [up, rare], ['chaos'])
-    orb('Chaos Orb', [2], [{ do: 'clear' }, rare], ['chaos'])
-    orb('Orb of Scouring', [1, 2], [{ do: 'clear' }, { do: 'rarity', to: 0 }])
-    out.at(-1)!.reset = true
-    orb('Exalted Orb', [2], [add])
-    orb('Orb of Annulment', [1, 2], [{ do: 'remove' }])
-    if (!this.t.influenced) out.push({ id: 'Fracturing Orb', family: 'Orb', label: 'Fracturing Orb', parts: [['Fracturing Orb', 1]], needs: { rarity: [2], min: 4, unfractured: true }, ops: [{ do: 'fracture' }], kinds: ['fracture'], note: 'Blocca per sempre un mod a caso' })
-    if (!this.t.influenced && ['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(this.t.base.type)) for (const side of [0, 1] as const) {
-      const set = side ? 'Lesser Eldritch Ichor' : 'Lesser Eldritch Ember', who = `${side ? 'Eater of Worlds' : 'Searing Exarch'} dominante: tocca solo i ${SIDE_NAMES[side]}`
-      out.push({ id: `eldritch-ex-${side}`, family: 'Eldritch', label: `Eldritch Exalted Orb (${SIDE_NAMES[side]})`, parts: [['Eldritch Exalted Orb', 1], [set, 1]], needs: { rarity: [2], room: side }, ops: [{ ...add, side }], kinds: ['eldritch'], note: who })
-      out.push({ id: `eldritch-an-${side}`, family: 'Eldritch', label: `Eldritch Orb of Annulment (${SIDE_NAMES[side]})`, parts: [['Eldritch Orb of Annulment', 1], [set, 1]], needs: { rarity: [1, 2] }, ops: [{ do: 'remove', side }], kinds: ['eldritch'], note: who })
-    }
-
-    const wanted = this.wants.map(this.series)
-    const harvest = HARVEST.map(([name, types, colour, amount]) => {
-      const first = this.spec({ types }), useful = wanted.some(s => s.tags.some(x => types.includes(x)))
-      return { name, cost: [`${colour} Crystallised Lifeforce`, amount] as [string, number], ops: [{ do: 'add', draw: first }, rare] as Op[], useful, types }
-    })
-    for (const h of harvest) out.push({ id: `harvest-${h.name}`, family: 'Harvest', label: `Reforge ${h.name}`, parts: [h.cost], needs: { rarity: [2] }, ops: [{ do: 'clear' }, ...h.ops], kinds: ['harvest'], extra: !h.useful, note: `Rifà tutto, con almeno un mod ${h.name}` })
-
-    out.push(...this.cheapest(this.t.data.essences.flatMap((e): Way[] => {
-      const mod = essenceMod(this.t.data, e, this.t.base.type)
-      return mod ? [{ id: e.name, family: 'Essenze', label: e.name, parts: [[e.name, 1]], needs: { rarity: /^(Whispering|Muttering|Weeping|Wailing)/.test(e.name) ? [0] : [0, 2] }, ops: [up, { do: 'clear' }, this.give(mod), rare], kinds: ['essence'], note: `Rifà tutto, con ${mod.text.join(' / ')}` }] : []
-    })))
-    out.push(...this.fossilWays())
-
-    // the bench: finishing touches, and locks that protect a side
-    const bench = benchOf(this.t).map((m, i) => ({ ...m, i, cost: benchCost(this.t.costs, m, this.t.base.type) })), named = (text: string) => bench.find(m => m.text[0] === text && m.cost)
-    const crafts = this.wants.map((_, i) => {
-      const s = wanted[i], fits = bench.filter(m => m.cost && m.type === s.side && m.group === s.group && this.reaches({ ...m, id: '' } as never, i))
-      return fits.map(m => ({ m, each: this.cost({ parts: m.cost! } as Way) })).filter(x => x.each !== null).sort((a, b) => a.each! - b.each!)[0]?.m
-    })
-    const multi = named('Can have up to 3 Crafted Modifiers')
-    crafts.forEach((m, i) => {
-      if (!m) return
-      out.push({ id: `craft-${i}`, family: 'Banco', label: `Al banco: ${m.text.join(' / ')}`, parts: m.cost!, needs: { rarity: [2] }, ops: [{ do: 'craft', wants: [i], texts: [m.text.join(' / ')] }], kinds: ['bench'], last: true })
-      if (multi) crafts.forEach((n, j) => { if (n && j > i) out.push({ id: `craft-${i}-${j}`, family: 'Banco', label: `Al banco: più mod craftati, ${m.text.join(' / ')} e ${n.text.join(' / ')}`, parts: merge([...multi.cost!, ...m.cost!, ...n.cost!]), needs: { rarity: [2] }, ops: [{ do: 'craft', wants: [i, j], texts: [m.text.join(' / '), n.text.join(' / ')], meta: multi.text[0] }], kinds: ['bench'], last: true }) })
-    })
-    for (const keep of [0, 1] as const) {
-      const what = keep ? 'Suffix' : 'Prefix', other = (1 - keep) as Side, useful = wanted.some(s => sideOf(s) === keep)
-      for (const n of [1, 2, 3]) {
-        const lock = named(n === 3 ? `${what} Modifiers cannot be changed` : n === 1 ? `1 ${what} Modifier cannot be changed` : `2 ${what} Modifiers cannot be changed`)
-        if (!lock) continue
-        const needs: Needs = { rarity: [2], count: [keep, n], room: other }, name = `Blocca i ${SIDE_NAMES[keep]} al banco (${n})`, base = { family: 'Blocchi', needs, kinds: ['lock'], extra: !useful, note: `I ${n} ${SIDE_NAMES[keep]} restano, il resto cambia` }
-        out.push({ ...base, id: `lock-${keep}-${n}-scour`, label: `${name}, poi Orb of Scouring`, parts: [...lock.cost!, ['Orb of Scouring', 1]], ops: [{ do: 'clear', keep }] })
-        out.push({ ...base, id: `lock-${keep}-${n}-chaos`, label: `${name}, poi Chaos Orb`, parts: merge([...lock.cost!, ['Chaos Orb', 1]]), ops: [{ do: 'clear', keep }, rare] })
-        for (const h of harvest) if (h.useful && wanted.some(s => sideOf(s) === other && s.tags.some(x => h.types.includes(x)))) out.push({ ...base, id: `lock-${keep}-${n}-${h.name}`, label: `${name}, poi Harvest ${h.name}`, parts: [...lock.cost!, h.cost], ops: [{ do: 'clear', keep }, ...h.ops] })
-      }
-    }
-    return out
-  }
-
-  private fossilWays(): Way[] {
-    const usable = this.t.fossils, make = (set: Fossil[], extra: boolean): Way => ({
-      id: `fossil-${set.map(f => f.name).join('+')}`, family: 'Fossili', label: set.map(f => f.name).join(' + '), parts: [...set.map((f): [string, number] => [f.name, 1]), [RESONATORS[set.length - 1], 1]],
-      needs: { rarity: [2] }, ops: [{ do: 'clear' }, { do: 'fill', draw: this.spec({ fossils: set }), totals: RARE }], kinds: ['fossil'], extra, note: 'Rifà tutto, con i pesi dei fossili' })
-    if (!usable.length) return []
-    // how often each wanted modifier, and all of them together, come out of one use
-    const blank = this.model.code({ rarity: 2, fractured: 0, status: this.wants.map(() => 0), junk: [0, 0] })
-    const score = (set: Fossil[]) => {
-      const draw = drawFor(this.t.list, this.wants, { fossils: set }), m = new Model(this.model.sides, [draw]), hits = this.wants.map(() => 0)
-      let all = 0
-      for (const [c, p] of m.run([{ do: 'fill', draw: 0, totals: RARE }], blank)!) if (c === GOAL) { all += p; hits.forEach((_, i) => { hits[i] += p }) } else if (c >= 0) m.state(c).status.forEach((x, i) => { if (x === 1) hits[i] += p })
-      const price = this.cost({ parts: [...set.map((f): [string, number] => [f.name, 1]), [RESONATORS[set.length - 1], 1]] } as unknown as Way)
-      return { set, all, hits, price }
-    }
-    const plain = score([]), single = usable.map(f => score([f]))
-    const helps = (x: ReturnType<typeof score>) => x.all > plain.all * 1.05 || x.hits.some((h, i) => h > plain.hits[i] * 1.3)
-    const useful = single.filter(helps).sort((a, b) => b.all - a.all).slice(0, 7).map(x => x.set[0])
-    const pairs = useful.flatMap((a, i) => useful.slice(i + 1).map(b => score([a, b]))), triples = useful.slice(0, 5).flatMap((a, i, h) => h.slice(i + 1).flatMap((b, j) => h.slice(i + j + 2).map(c => score([a, b, c]))))
-    const list = [...single.filter(helps), ...pairs, ...triples].filter(x => x.price !== null)
-    const picked = new Set(list.filter(x => x.all > 0).sort((a, b) => a.price! / a.all - b.price! / b.all).slice(0, 3))
-    this.wants.forEach((_, i) => { const best = list.filter(x => x.hits[i] > 0).sort((a, b) => a.price! / a.hits[i] - b.price! / b.hits[i])[0]; if (best) picked.add(best) })
-    const plan = [...picked].map(x => make(x.set, false)), ids = new Set(plan.map(w => w.id))
-    const unknown = new Set(single.filter(x => x.price === null && helps(x)).map(x => x.set[0]))
-    return [...plan, ...usable.map(f => make([f], !unknown.has(f))).filter(w => !ids.has(w.id))]
-  }
-
-  // -------------------------------------------------------------- PoE 2
-  private poe2(): Way[] {
-    const out: Way[] = [], up: Op = { do: 'rarity', to: 2 }, ilvl = this.t.ilvl
-    const levels = (list: [string, number][]) => list.filter(([, min]) => min <= ilvl).map(([size2, min]) => ({ size: size2, draw: this.spec(min ? { min } : {}), min, kinds: size2 ? ['better'] : [] }))
-    const orb = (family: string, size2: string, omens: string[], needs: Needs, ops: Op[], kinds: string[], note?: string) => {
-      const name = size2 + family
-      out.push({ id: [name, ...omens].join(' + '), family, label: [name, ...omens].join(' + '), parts: [[name, 1], ...omens.map((o): [string, number] => [o, 1])], needs, ops, kinds: omens.length ? [...kinds, 'omen'] : kinds, note })
-    }
-    const sided = (what: string): [string[], Side | undefined][] => [[[], undefined], [[`Omen of Sinistral ${what}`], 0], [[`Omen of Dextral ${what}`], 1]]
-    const small = levels([['', 0], ['Greater ', 44], ['Perfect ', 70]]), big = levels([['', 0], ['Greater ', 35], ['Perfect ', 50]]), at = (min: number) => (min ? `Mod di livello ${min} o più` : undefined)
-    for (const l of small) orb('Orb of Transmutation', l.size, [], { rarity: [0] }, [{ do: 'rarity', to: 1 }, { do: 'add', draw: l.draw }], l.kinds, at(l.min))
-    for (const l of small) orb('Orb of Augmentation', l.size, [], { rarity: [1] }, [{ do: 'add', draw: l.draw }], l.kinds, at(l.min))
-    for (const l of big) for (const [omens, side] of sided('Coronation')) orb('Regal Orb', l.size, omens, { rarity: [1] }, [up, { do: 'add', draw: l.draw, side }], l.kinds, at(l.min))
-    const plain = this.spec({}), four = (side?: Side): Op[] => (side === undefined ? [{ do: 'fill', draw: plain, totals: [[4, 1]] }] : [0, 1, 2, 3].map((i): Op => ({ do: 'add', draw: plain, side: i < 3 ? side : (1 - side) as Side })))
-    for (const [omens, side] of sided('Alchemy')) orb('Orb of Alchemy', '', omens, { rarity: [0] }, [up, ...four(side)], [], side === undefined ? undefined : `3 ${SIDE_NAMES[side]} e 1 dell'altro lato`)
-    for (const l of big) for (const [omens, side] of sided('Exaltation')) {
-      const add: Op = { do: 'add', draw: l.draw, side }
-      orb('Exalted Orb', l.size, omens, { rarity: [2] }, [add], l.kinds, at(l.min))
-      orb('Exalted Orb', l.size, [...omens, 'Omen of Greater Exaltation'], { rarity: [2] }, [add, add], l.kinds, ['Due mod', at(l.min)].filter(Boolean).join(', '))
-    }
-    for (const l of big) {
-      const add: Op = { do: 'add', draw: l.draw }
-      for (const [omens, side] of sided('Erasure')) orb('Chaos Orb', l.size, omens, { rarity: [2] }, [{ do: 'remove', side }, add], [...l.kinds, 'chaos'], at(l.min))
-      orb('Chaos Orb', l.size, ['Omen of Whittling'], { rarity: [2] }, [{ do: 'remove', lowest: true }, add], [...l.kinds, 'chaos'], ['Toglie il mod di livello più basso', at(l.min)].filter(Boolean).join('. '))
-    }
-    for (const [omens, side] of sided('Annulment')) orb('Orb of Annulment', '', omens, { rarity: [1, 2] }, [{ do: 'remove', side }], ['annul'])
-    orb('Fracturing Orb', '', [], { rarity: [2], min: 4, unfractured: true }, [{ do: 'fracture' }], ['fracture'], 'Blocca per sempre un mod a caso')
-
-    const essence = (names: (n: string) => boolean, omens: string[], side: Side | undefined, perfect: boolean) => this.cheapest(this.t.data.essences.filter(e => names(e.name)).flatMap((e): Way[] => {
-      const mod = essenceMod(this.t.data, e, this.t.base.type)
-      if (!mod) return []
-      const give = this.give(mod), name = [e.name, ...omens].join(' + ')
-      return [{ id: name, family: 'Essenze', label: name, parts: [[e.name, 1], ...omens.map((o): [string, number] => [o, 1])], needs: { rarity: [perfect ? 2 : 1] }, ops: perfect ? [{ do: 'remove', side, room: give.side }, give] : [up, give], kinds: ['essence', ...(omens.length ? ['omen'] : [])], note: `${perfect ? 'Toglie un mod, poi aggiunge' : 'Da magico a raro, con'} ${mod.text.join(' / ')}` }]
-    }))
-    // the essence of the Breach gives a fractured modifier and the one of the Abyss a mark: neither is an ordinary one
-    const special = (n: string) => /the (Abyss|Breach)$/.test(n), removes = (n: string) => !special(n) && /^Perfect|Hysteria|Delirium|Horror|Insanity/.test(n)
-    out.push(...essence(n => !special(n) && !removes(n), [], undefined, false))
-    for (const [omens, side] of sided('Crystallisation')) out.push(...essence(removes, omens, side, true))
-    return out
-  }
-}
-export const merge = (cost: Cost): Cost => [...cost.reduce((m, [n, q]) => m.set(n, (m.get(n) ?? 0) + q), new Map<string, number>())]
-
-// ---------------------------------------------------------------- a real item, in the simulator
-
-/** The state of an item with respect to the goal. */
-export function readItem(shop: Workshop, item: CraftItem): number {
-  const found = shop.wants.map(shop.series), status = found.map(() => 0), junk: [number, number] = [0, 0]
-  let fractured = 0
-  for (const m of item.mods) {
-    const i = found.findIndex(s => s.group === m.group && s.side === m.side)
-    if (i >= 0) status[i] = m.key === found[i].key && m.tier > 0 && m.tier <= shop.wants[i].tier ? 1 : 2
-    else junk[sideOf(m)] = Math.min(3, junk[sideOf(m)] + 1)
-    if (m.fractured) fractured = i >= 0 ? i + 1 : shop.wants.length + 1 + sideOf(m)
-  }
-  return shop.model.code({ rarity: item.rarity, fractured, status, junk })
-}
-
-/** Does to a real item what the orb does in the game; null when the game would refuse. */
-export function play(shop: Workshop, way: Way, item: CraftItem, rnd: () => number): CraftItem | null {
-  let { rarity, mods } = item
-  const { list } = shop.t, count = (side: Side) => mods.filter(m => sideOf(m) === side).length, cap = () => (rarity === 2 ? 3 : rarity)
-  if (!shop.model.fits(way.needs, readItem(shop, item))) return null
-  if (way.id === FRESH) return { rarity: 0, mods: [] }
-  const pick = <T>(all: T[], weight: (x: T) => number) => { let x = rnd() * all.reduce((n, y) => n + weight(y), 0); return all.find(y => (x -= weight(y)) < 0) ?? all.at(-1) }
-  const add = (draw: number, side?: Side) => {
-    const room = [0, 1].map(x => count(x as Side) < cap() && (side === undefined || side === x)), taken = new Set(mods.map(m => m.group))
-    const hit = pick(shop.pool(draw).filter(x => room[x.side] && !taken.has(x.s.group)), x => x.w)
-    if (!hit) return false
-    mods = [...mods, onItem(hit.s, hit.i)]
-    return true
-  }
-  for (const op of way.ops) {
-    if (op.do === 'rarity') rarity = op.to === 0 && mods.length ? 1 : op.to
-    else if (op.do === 'clear') mods = mods.filter(m => m.fractured || sideOf(m) === op.keep)
-    else if (op.do === 'add') { if (!add(op.draw, op.side)) return null }
-    else if (op.do === 'fill') { let x = rnd(); const total = (op.totals.find(([, p]) => (x -= p) < 0) ?? op.totals.at(-1)!)[0]; while (mods.length < total && add(op.draw)); }
-    else if (op.do === 'remove') {
-      const forced = op.room !== undefined && count(op.room) >= 3 ? op.room : undefined, only = op.side ?? forced
-      if (forced !== undefined && op.side !== undefined && op.side !== forced) return null
-      let loose = mods.filter(m => !m.fractured && (only === undefined || only === sideOf(m)))
-      if (op.lowest) { const min = Math.min(...loose.map(m => m.level)); loose = loose.filter(m => m.level === min) }
-      const gone = pick(loose, () => 1)
-      if (!gone) return null
-      mods = mods.filter(m => m !== gone)
-    } else if (op.do === 'fracture') { const m = pick(mods, () => 1)!; mods = mods.map(x => (x === m ? { ...x, fractured: true } : x)) }
-    else if (op.do === 'give') {
-      const raw = shop.mods.get(op.mod) as RawMod
-      if (count(op.side) >= cap() || mods.some(m => m.group === raw.group)) return null
-      const s = list.find(x => x.tiers.some(y => y.id === raw.id))
-      mods = [...mods, s ? onItem(s, s.tiers.findIndex(y => y.id === raw.id)) : { key: op.good ? shop.wants[op.want].key : keyOf(raw), side: raw.type, group: raw.group, tier: op.good ? shop.wants[op.want].tier : 0, level: raw.level, affix: raw.affix, text: raw.text }]
-    } else {
-      if (mods.some(m => m.crafted)) return null
-      const made = op.wants.map((w, i): CraftMod => { const s = shop.series(shop.wants[w]); return { key: s.key, side: s.side, group: s.group, tier: shop.wants[w].tier, level: 1, affix: 'al banco', text: [op.texts[i]], crafted: true } })
-      if (op.meta) made.push({ key: 'multi', side: 'Suffix', group: 'multi', tier: 0, level: 1, affix: 'al banco', text: [op.meta], crafted: true })
-      mods = [...mods, ...made]
-      if (count(0) > 3 || count(1) > 3) return null
-    }
-  }
-  return { rarity, mods }
-}
-const onItem = (s: Series, i: number): CraftMod => ({ key: s.key, side: s.side, group: s.group, tier: i + 1, level: s.tiers[i].level, affix: s.tiers[i].affix, text: s.tiers[i].text })

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { BuildSummary, EngineInfo, Game } from '../shared/types.ts'
 import { ROOT } from './config.ts'
-import { BadRequest } from './farming.ts'
+import { BadRequest } from './errors.ts'
 
 const DIR = path.join(ROOT, 'engine')
 const WINDOWS = process.platform === 'win32'

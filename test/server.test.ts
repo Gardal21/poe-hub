@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { DAY, DIVINE, HOUR, registry } from '../server/config.ts'
 import { isNewPublicLeague, priceHour, wantedHours } from '../server/exchange.ts'
-import { BadRequest, listStrategies, remove, saveSession, saveStrategy, totals } from '../server/farming.ts'
+import { BadRequest } from '../server/errors.ts'
+import { listStrategies, remove, saveSession, saveStrategy, totals } from '../server/farming.ts'
 import { around, median, outlook, regulars } from '../server/market.ts'
 
 const m = (a: string, qa: number, b: string, qb: number, league = 'L') => ({ league, market_pair: [a, b] as [string, string], volume_traded: { [a]: qa, [b]: qb } })

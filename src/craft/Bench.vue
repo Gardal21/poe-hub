@@ -6,7 +6,7 @@ import Art from '../ui/Art.vue'
 import { odds } from './words.ts'
 
 /** Crafts a pretend item, one orb at a time or following the strategy, and counts what it costs. */
-const props = defineProps<{ game: Game; base: string; request: Record<string, unknown>; start: CraftItem; route: string; money: (n: number | null) => string }>()
+const props = defineProps<{ game: Game; base: string; request: Record<string, unknown>; start: CraftItem; route: string; /** the actions of that strategy: the bench may have never seen it */ steps?: string[]; money: (n: number | null) => string }>()
 interface Shot { play: CraftPlay; spent: Map<string, { qty: number; price: number | null }>; used: number; log: CraftPlay['log'] }
 const now = ref<Shot | null>(null), past = ref<Shot[]>([]), error = ref(''), busy = ref(false), choice = ref<Record<string, string>>({})
 let ticket = 0
@@ -14,7 +14,7 @@ async function ask(action?: string) {
   const mine = ++ticket, from = action ? now.value : null
   busy.value = true
   try {
-    const play = await api<CraftPlay>('/craft/play', { ...props.request, route: props.route, item: from?.play.item ?? props.start, action }, { quiet: !action || action !== 'auto' })
+    const play = await api<CraftPlay>('/craft/play', { ...props.request, route: props.route, steps: props.steps, item: from?.play.item ?? props.start, action }, { quiet: !action || action !== 'auto' })
     if (mine !== ticket) return
     const spent = new Map(from?.spent ?? [])
     for (const p of play.spent) spent.set(p.name, { qty: (spent.get(p.name)?.qty ?? 0) + p.qty, price: p.price })
@@ -29,7 +29,7 @@ const undo = () => { ticket++; busy.value = false; now.value = past.value.at(-1)
 async function refresh() {
   if (!now.value) return ask()
   const mine = ++ticket
-  try { const play = await api<CraftPlay>('/craft/play', { ...props.request, route: props.route, item: now.value.play.item }, { quiet: true }); if (mine === ticket && now.value) now.value = { ...now.value, play } } catch (e) { if (mine === ticket) error.value = (e as Error).message }
+  try { const play = await api<CraftPlay>('/craft/play', { ...props.request, route: props.route, steps: props.steps, item: now.value.play.item }, { quiet: true }); if (mine === ticket && now.value) now.value = { ...now.value, play } } catch (e) { if (mine === ticket) error.value = (e as Error).message }
 }
 watch(() => JSON.stringify([props.request, props.start]), restart, { immediate: true })
 watch(() => props.route, refresh)
@@ -46,13 +46,13 @@ const RARITY = ['Bianco', 'Magico', 'Raro'], EDGE = ['', 'b-MAGIC', 'b-RARE'], l
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <template v-if="now">
       <div class="target" :class="EDGE[now.play.item.rarity]">
-        <div class="row"><Art :game="game" :base="base" :size="50" /><div><p class="name">{{ base }}</p><p class="muted small">{{ RARITY[now.play.item.rarity] }}, {{ mods.length === 1 ? '1 mod' : `${mods.length} mod` }}</p></div></div>
-        <TransitionGroup tag="ul" name="rows" class="list"><li v-for="m in mods" :key="m.key + m.tier"><span class="small muted">{{ m.side === 'Prefix' ? 'P' : 'S' }}{{ m.tier && !m.crafted ? ` T${m.tier}` : '' }}</span><span class="mod">{{ m.text.join(' / ') }}</span><span v-if="m.fractured || m.crafted" class="tag">{{ m.fractured ? 'fratturato' : 'banco' }}</span></li></TransitionGroup>
+        <div class="row"><Art :game="game" :base="base" :size="50" /><div><p class="name">{{ base }}</p><p class="muted small">{{ RARITY[now.play.item.rarity] }}, {{ mods.length === 1 ? '1 mod' : `${mods.length} mod` }}{{ now.play.item.influenced ? ', con l\'influenza' : '' }}{{ now.play.item.corrupted ? ', corrotto' : '' }}</p></div></div>
+        <TransitionGroup tag="ul" name="rows" class="list"><li v-for="m in mods" :key="m.key + m.tier"><span class="small muted">{{ m.side === 'Prefix' ? 'P' : 'S' }}{{ m.tier && !m.crafted ? ` T${m.tier}` : '' }}</span><span class="mod">{{ m.text.join(' / ') }}</span><span v-if="m.fractured || m.crafted || m.special" class="tag">{{ m.fractured ? 'fratturato' : m.crafted ? 'banco' : game === 'poe2' ? 'dissacrato' : 'svelato' }}</span></li></TransitionGroup>
       </div>
       <p v-if="now.play.done" class="notice ok" role="status">Fatto: ha tutti i mod che vuoi.</p>
       <div v-else-if="now.play.advice" class="advice">
         <Art :game="game" v-bind="now.play.advice.way.id === 'base' ? { base } : { name: now.play.advice.way.parts[0].name }" :size="38" />
-        <div class="grow"><p class="muted small">Adesso conviene</p><b>{{ now.play.advice.way.label }}</b><p class="small muted">{{ odds(now.play.advice.chance) === 'sicuro' ? 'Esito sicuro' : `Ti avvicina: ${odds(now.play.advice.chance)}` }}. Da qui servono in media {{ money(now.play.advice.left) }}.</p></div>
+        <div class="grow"><p class="muted small">Adesso conviene</p><b>{{ now.play.advice.way.label }}</b><p v-if="now.play.advice.way.apart !== undefined" class="small muted">Con un item preparato a parte: circa {{ money(now.play.advice.way.apart) }}.</p><p class="small muted">{{ odds(now.play.advice.chance) === 'sicuro' ? 'Esito sicuro' : `Ti avvicina: ${odds(now.play.advice.chance)}` }}. Da qui servono in media {{ money(now.play.advice.left) }}.</p></div>
         <button class="primary" :disabled="busy" @click="ask(now.play.advice.way.id)">Usa</button>
       </div>
       <div class="row">
@@ -68,7 +68,7 @@ const RARITY = ['Bianco', 'Magico', 'Raro'], EDGE = ['', 'b-MAGIC', 'b-RARE'], l
           <button :disabled="busy" :aria-label="`Usa ${picked(f).label}`" @click="ask(picked(f).id)">Usa</button>
         </div>
       </div>
-      <details v-if="now.log.length" class="small"><summary>Ultimi usi</summary><ul class="list log"><li v-for="(l, i) in now.log" :key="i"><b>{{ l.name }}</b><span v-for="a in l.added" :key="a" class="up block">+ {{ a }}</span><span v-for="r in l.removed" :key="r" class="down block">− {{ r }}</span></li></ul></details>
+      <details v-if="now.log.length" class="small"><summary>Ultimi usi</summary><ul class="list log"><li v-for="(l, i) in now.log" :key="i"><b>{{ l.name }}</b><span v-for="(o, j) in l.offered" :key="`o${j}`" class="muted block">{{ j ? 'poi' : 'scelta fra' }}: {{ o.join('; ') }}</span><span v-for="a in l.added" :key="a" class="up block">+ {{ a }}</span><span v-for="r in l.removed" :key="r" class="down block">− {{ r }}</span></li></ul></details>
     </template>
     <p v-else-if="!error" class="muted" role="status">Preparo il banco…</p>
   </div>

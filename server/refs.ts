@@ -3,7 +3,7 @@ import type { Game, RefBuild, RefItem, RefsState, SlotHabits } from '../shared/t
 import { type Row, buildSummary, checkXml, fromText, getBuild } from './builds.ts'
 import { db } from './db.ts'
 import { study } from './engine.ts'
-import { BadRequest } from './farming.ts'
+import { BadRequest } from './errors.ts'
 
 /** What the engine tells about somebody else's build. */
 export interface Study {
