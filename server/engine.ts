@@ -14,8 +14,8 @@ const IDLE = 15 * 60_000, LIMIT = 120_000
 type Answer = { ok?: any; error?: string; ready?: boolean; progress?: number; text?: string }
 interface Running { proc: ChildProcess; waiting: ((a: Answer) => void)[]; loaded: string; summary: BuildSummary | null; idle?: NodeJS.Timeout; log: string; onProgress?: (a: Answer) => void }
 const running: Partial<Record<Game, Running>> = {}
-/** Requests waiting for their turn; the quiet ones, asked ahead of need, only go when nobody else is waiting. */
-interface Job { quiet: boolean; signal?: AbortSignal; go: () => Promise<void>; drop: () => void }
+/** Requests waiting for their turn: first the quick ones somebody looks at, then a bit of the long ones, last those asked ahead of need. */
+interface Job { after: number; signal?: AbortSignal; go: () => Promise<void>; drop: () => void }
 const queue: Record<Game, Job[]> = { poe1: [], poe2: [] }
 const busy: Partial<Record<Game, boolean>> = {}
 
@@ -95,11 +95,11 @@ export async function solve(g: Game, b: Loaded, q: { cmd: string }, onProgress: 
   } finally { clearTimeout(limit); stop.removeEventListener('abort', kill); kill() }
 }
 
-export interface Turn { quiet?: boolean; signal?: AbortSignal }
+export interface Turn { quiet?: boolean; long?: boolean; signal?: AbortSignal }
 /** One request at a time per game: the engine holds a single build. Those nobody waits for any more are dropped. */
 function inTurn<T>(g: Game, job: () => Promise<T>, t: Turn = {}): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    queue[g].push({ quiet: !!t.quiet, signal: t.signal, go: () => job().then(resolve, reject), drop: () => reject(new BadRequest('richiesta superata')) })
+    queue[g].push({ after: t.quiet ? 2 : t.long ? 1 : 0, signal: t.signal, go: () => job().then(resolve, reject), drop: () => reject(new BadRequest('richiesta superata')) })
     void work(g)
   })
 }
@@ -109,7 +109,7 @@ async function work(g: Game) {
   for (;;) {
     for (const j of queue[g].filter(j => j.signal?.aborted)) j.drop()
     queue[g] = queue[g].filter(j => !j.signal?.aborted)
-    const next = queue[g].find(j => !j.quiet) ?? queue[g][0]
+    const next = [0, 1, 2].map(n => queue[g].find(j => j.after === n)).find(Boolean)
     if (!next) break
     queue[g].splice(queue[g].indexOf(next), 1)
     await next.go()

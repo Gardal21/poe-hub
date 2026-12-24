@@ -2,12 +2,12 @@ import fs from 'node:fs'
 import zlib from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { forget } from '../server/answers.ts'
-import { addBuild, buildSummary as summaryOf, getBuild, loaded, convert, deleteBuild, deleteUpgrade, editBuild, listBuilds, listGear, listUpgrades, run, saveUpgrade } from '../server/builds.ts'
+import { addBuild, buildSummary as summaryOf, getBuild, loaded, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, listBuilds, listGear, listUpgrades, run, saveUpgrade } from '../server/builds.ts'
 import { change, changedCode, editDiary, listDiary, restore } from '../server/diary.ts'
 import { askBuild, engineInfo, stopEngine, study } from '../server/engine.ts'
 import { type Study, metaFor, refsState, saveStudies } from '../server/refs.ts'
 import { treeOf } from '../server/tree.ts'
-import type { Game, Target } from '../shared/types.ts'
+import type { Change, Game, NodeResult, Target, TreeDraft, TreeEdit, TreeNode } from '../shared/types.ts'
 import { RING_POE1, RING_POE2 } from './items.ts'
 
 export const xml = (g: Game) => fs.readFileSync(new URL(`fixtures/${g}.xml`, import.meta.url), 'utf8')
@@ -200,7 +200,56 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     const t = await treeOf(id), known = new Set(t.nodes.map(n => n.id))
     expect(t.nodes.length).toBeGreaterThan(1500)
     expect(t.links.every(([a, b]) => known.has(a) && known.has(b))).toBe(true)
-    expect((await buildSummary(id)).nodes.filter(n => !known.has(n.id))).toEqual([])
-    deleteBuild(id)
+    // what grows from a cluster jewel is not part of the tree
+    expect((await buildSummary(id)).nodes.filter(n => !known.has(n.id) && n.id < 65536)).toEqual([])
   }, 60_000)
+  it.skipIf(!has)('tries changes of the tree on a draft, then makes them', async () => {
+    const s = await buildSummary(id), tree = await treeOf(id)
+    const draft = async (...edits: TreeEdit[]) => await run({ id, cmd: 'draft', params: { edits } }) as TreeDraft
+    const ids = (d: { nodes: { id: number }[] | number[] }) => d.nodes.map(n => (typeof n === 'number' ? n : n.id)).sort((a, b) => a - b)
+    const start = await draft()
+    expect(ids(start)).toEqual(ids(s))
+    expect([start.used, start.points]).toEqual([s.passives, s.points])
+    // what a node does is what the suggestions said, and costs the points they said
+    const { add, drop } = await run({ id, cmd: 'nodes', params: { distance: 5 } }) as { add: NodeResult[]; drop: NodeResult[] }
+    const take: TreeEdit = { act: 'take', id: add[0].id }, leave: TreeEdit = { act: 'drop', id: drop.find(d => !d.path.some(n => add[0].path.includes(n)))!.id }
+    const one = await draft(take)
+    expect(one.used).toBe(start.used + add[0].points)
+    expect(one.total!.dps).toBeCloseTo(add[0].dps, 1)
+    expect(one.total!.ehp).toBeCloseTo(add[0].ehp, 1)
+    // going back leaves nothing behind, and what cannot be done is said
+    expect(ids(await draft(leave))).not.toContain(leave.id)
+    const again = await draft()
+    expect(ids(again)).toEqual(ids(start))
+    expect(again.own).toEqual(start.own)
+    expect((await draft(take, { act: 'take', id: add[0].id })).skipped).toEqual([1])
+    // a node with a choice: a mastery next to a notable taken in PoE 1, an attribute already taken in PoE 2
+    const has = new Set(start.nodes), beside = (n: TreeNode) => tree.links.some(([a, b]) => (a === n.id && has.has(b)) || (b === n.id && has.has(a)))
+    const node = tree.nodes.find(n => n.options && (g === 'poe1' ? n.type === 'Mastery' && !has.has(n.id) && beside(n) : has.has(n.id) && start.own?.[n.id]?.pick))!
+    const option = node.options!.find(o => o.value !== start.own?.[node.id]?.pick)!, pick: TreeEdit = { act: g === 'poe1' ? 'take' : 'choose', id: node.id, value: option.value }
+    const picked = await draft(take, pick)
+    expect(picked.skipped).toBeUndefined()
+    expect(picked.own![node.id]).toMatchObject({ pick: option.value, lines: option.lines })
+    const values = (await run({ id, cmd: 'draft', params: { edits: [take, pick], options: node.options!.map(o => o.value) } })).list as (Change | false)[]
+    expect((values[node.options!.indexOf(option)] as Change).score).toBeCloseTo(picked.step!.score, 3)
+    // the ascendancy can change, and an empty tree can be filled again
+    const other = start.ascendancies.find(a => a.id !== start.ascendancy)!
+    expect(await draft({ act: 'ascend', value: other.id })).toMatchObject({ ascendancy: other.id, ascendancyUsed: 0, used: start.used })
+    const near = tree.nodes.find(n => n.id === add[0].id)!
+    const empty = await draft({ act: 'clear' }), refilled = await draft({ act: 'clear' }, { act: 'take', id: near.id })
+    expect(empty.nodes).toEqual([])
+    expect(refilled.nodes).toContain(near.id)
+    // the build saved is the one that was promised, in a copy and in place
+    const edits = [take, leave, pick], end = await draft(...edits)
+    const copy = (await copyWith({ id, edits })).id
+    for (const at of [copy, id]) {
+      if (at === id) { editBuild({ id, active: true }); expect((await buildSummary(id)).profile).toEqual(s.profile); await change({ id, edits }) }
+      const now = await buildSummary(at)
+      expect(ids(now)).toEqual(ids(end))
+      expect((now.profile.DPS / s.profile.DPS - 1) * 100).toBeCloseTo(end.total!.dps, 1)
+      expect((now.profile.TotalEHP / s.profile.TotalEHP - 1) * 100).toBeCloseTo(end.total!.ehp, 1)
+    }
+    deleteBuild(copy)
+    deleteBuild(id)
+  }, 90_000)
 })

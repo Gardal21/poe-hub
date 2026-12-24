@@ -77,6 +77,8 @@ export interface BuildSummary {
   /** points spent on the tree, and those the character has at this level with every quest done */
   passives: number; points: number
   profile: Profile
+  /** changes with the build */
+  key: string
   nodes: { id: number; name: string; kind: string; ascendancy?: boolean; lines?: string[] }[]
   stats: { label: string; value: number | 'inf'; percent: boolean }[]
   slots: { slot: string; label: string; item?: BuildItem }[]
@@ -136,8 +138,34 @@ export interface BuildPath { steps: PathStep[]; has: string[]; rest: string[]; s
 
 export interface TreeData {
   version: string
-  nodes: { id: number; x: number; y: number; type: string; name: string; lines?: string[]; ascendancy?: string }[]
+  nodes: TreeNode[]
   links: [number, number][]
+}
+export interface TreeNode {
+  id: number; x: number; y: number; type: string; name: string; lines?: string[]; ascendancy?: string
+  /** what the node asks to choose: the effect of a mastery, the attribute of a travel node, the variant of an ascendancy node */
+  options?: { value: number | string; name: string; lines: string[] }[]
+  /** PoE 2: can only be taken for a weapon set */
+  weaponSet?: boolean
+}
+/** One change of the passive tree, as a click would do it. `attribute` is for the travel nodes on the way, `set` a weapon set. */
+export interface TreeEdit { act: 'take' | 'drop' | 'choose' | 'ascend' | 'second' | 'clear'; id?: number; value?: number | string; set?: number; attribute?: string }
+/** The tree of a build after some changes that have not been saved. */
+export interface TreeDraft {
+  nodes: number[]
+  /** the weapon set of the nodes taken for one */
+  sets?: Record<string, number>
+  /** nodes that are not what the tree says: a choice made, a tattoo, a timeless jewel */
+  own?: Record<string, { name: string; lines: string[]; pick?: number | string }>
+  /** nodes grown by cluster jewels */
+  grown?: { nodes: TreeNode[]; links: [number, number][] }
+  /** every point spent, ascendancy and both weapon sets included */
+  spent: number; used: number; points: number; ascendancyUsed: number; ascendancyPoints: number; secondUsed?: number; setUsed?: number[]; setPoints?: number
+  class: string; /** the node the class starts from */ start?: number; ascendancy: number; ascendancies: { id: number; name: string }[]; second: number; seconds: { id: number; name: string }[]
+  /** what all the changes do together, and what the last one adds */
+  total?: TwoWay; step?: TwoWay
+  /** changes that could not be done, by their place in the list */
+  skipped?: number[]
 }
 
 export interface BuildState {

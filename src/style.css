@@ -82,6 +82,8 @@ dl { margin: 0; } summary { cursor: pointer; }
 
 /* motion: things arrive from where they belong, quickly, and never make anyone wait */
 :root { interpolate-size: allow-keywords; }
+/* panels fill up at different times: the page must not scroll by itself under the mouse */
+:root { overflow-anchor: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes pop { from { opacity: 0; transform: scale(.86); } }
 .pop-in { animation: pop .22s cubic-bezier(.2, .9, .3, 1.2); }

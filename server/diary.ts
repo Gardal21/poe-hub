@@ -105,15 +105,15 @@ export async function change(b: any) {
   const row = getBuild(b.id)
   if (row.file) throw new BadRequest('Questa build è un file di Path of Building: fai lì il cambio e salva, il diario lo registra da solo.')
   await askBuild(row.game, loaded(row), null).then(s => record(row, loaded(row), s))
-  const { items, gem, groups, alloc, dealloc, anoint } = b
-  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, gem, groups, alloc, dealloc, anoint } as { cmd: string })
+  const { items, gem, groups, alloc, dealloc, anoint, edits } = b
+  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, gem, groups, alloc, dealloc, anoint, edits } as { cmd: string })
   return replace(row, after.xml, items?.length ? 'item' : gem || groups?.length ? 'gemme' : 'albero')
 }
 
 /** The build with some changes made, as a code for Path of Building; the one in the hub stays as it is. */
 export async function changedCode(b: any) {
-  const row = getBuild(b.id), { items, groups } = b
-  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, groups } as { cmd: string })
+  const row = getBuild(b.id), { items, groups, edits } = b
+  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, groups, edits } as { cmd: string })
   return { code: encode(after.xml) }
 }
 
