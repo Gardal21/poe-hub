@@ -7,6 +7,7 @@ import { odds } from './words.ts'
 
 /** Crafts a pretend item, one orb at a time or following the strategy, and counts what it costs. */
 const props = defineProps<{ game: Game; base: string; request: Record<string, unknown>; start: CraftItem; route: string; /** the actions of that strategy: the bench may have never seen it */ steps?: string[]; money: (n: number | null) => string }>()
+const emit = defineEmits<{ redo: [item: CraftItem] }>()
 interface Shot { play: CraftPlay; spent: Map<string, { qty: number; price: number | null }>; used: number; log: CraftPlay['log'] }
 const now = ref<Shot | null>(null), past = ref<Shot[]>([]), error = ref(''), busy = ref(false), choice = ref<Record<string, string>>({})
 let ticket = 0
@@ -60,6 +61,7 @@ const RARITY = ['Bianco', 'Magico', 'Raro'], EDGE = ['', 'b-MAGIC', 'b-RARE'], l
         <button v-if="now.play.advice" :disabled="busy" @click="ask('auto')">{{ busy ? 'Un momento…' : 'Segui la strategia fino in fondo' }}</button>
         <button class="quiet" :disabled="!past.length || busy" @click="undo">Annulla</button>
         <button class="quiet" :disabled="busy" @click="restart">Ricomincia</button>
+        <button v-if="mods.some(m => m.tier || m.crafted)" :disabled="busy" @click="emit('redo', now.play.item)">Come rifarlo al meglio</button>
       </div>
       <div class="small"><b>{{ short(now.used) }}</b> {{ now.used === 1 ? 'uso' : 'usi' }}, spesi <b>{{ money(total) }}</b><details v-if="now.spent.size" class="spent"><summary>Dettaglio</summary><ul class="list"><li v-for="[n, s] in [...now.spent].sort((a, b) => b[1].qty - a[1].qty)" :key="n"><span>{{ label(n) }}</span><span class="num">{{ num(s.qty) }}×</span></li></ul></details></div>
       <div class="ways"><h4>Usa altro</h4>

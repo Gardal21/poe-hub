@@ -9,6 +9,25 @@ const values = (text: string) => (text.match(NUMBER) ?? []).map(x => Math.abs(Nu
 /** Whether every value of a line falls in the range of its tier. */
 export const within = (tier: string[], lines: string[]) => { const got = values(lines.join('/')); return ranges(tier.join('/')).every(([lo, hi], i) => got[i] >= lo && got[i] <= hi) }
 
+/** Sources that give an item one modifier at most. */
+export const ONE: Partial<Record<CraftSeries['source'], string>> = { veiled: 'Un item può avere un solo mod svelato', bloodforged: 'Un item può avere un solo mod Bloodforged', emotion: 'Un jewel può avere un solo mod dato da una Liquid Emotion' }
+/** An item to make again: its modifiers become the wanted ones, each with its tier. `lost`: those that cannot be asked for. */
+export function wantsOf(mods: CraftMod[], list: CraftSeries[]): { wants: Map<string, number>; lost: string[] } {
+  const wants = new Map<string, number>(), lost: string[] = [], taken: CraftSeries[] = [], middle = (text: string) => { const r = ranges(text)[0]; return r ? r[0] + r[1] : 0 }
+  for (const m of mods) {
+    let s = m.tier ? list.find(x => x.key === m.key && x.source !== 'genesis') : undefined, tier = m.tier
+    if (!s && m.crafted) {
+      // what the bench gave: the best tier it is still worth, or the last one
+      const text = m.text.join(' / ')
+      s = list.find(x => x.side === m.side && x.bench && skeleton(x.bench.text) === skeleton(text))
+      if (s) tier = (s.tiers.findIndex(t => middle(t.text[0]) <= middle(text)) + 1) || s.tiers.length
+    }
+    if (!s || taken.some(x => (x.side === s.side && x.group === s.group) || (ONE[s.source] && x.source === s.source))) { lost.push(m.text.join(' / ') || m.affix || 'un mod che non riconosco'); continue }
+    taken.push(s); wants.set(s.key, tier)
+  }
+  return { wants, lost }
+}
+
 type Line = GearItem['mods'][number]
 interface Option { s: CraftSeries; at: number; lines: { i: number; ranges: [number, number][] }[] }
 
