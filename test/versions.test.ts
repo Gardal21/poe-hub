@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { readTreeLink, writeTreeLink } from '../shared/treelink.ts'
-import { goesWith, keep, treeText, using, versionsOf, withGroup, withKept } from '../server/versions.ts'
+import { goesWith, keep, treeText, using, versionsOf, withGroup, withKept, withOthers } from '../server/versions.ts'
 import { severalTrees, xml } from './engine-suite.ts'
 
 const GUIDE = `<PathOfBuilding>
 <Build level="90" mainSocketGroup="1"><PlayerStat stat="Life" value="1"/></Build>
 <Config activeConfigSet="2"><ConfigSet id="1" title="Leveling"/><ConfigSet id="2" title="Endgame"/></Config>
-<Items activeItemSet="7"><Item id="1">Titolo &lt;ItemSet id="99"&gt;</Item><ItemSet id="7" title="Boss {2,3}"></ItemSet><ItemSet id="4" title="leveling"></ItemSet></Items>
-<Skills activeSkillSet="1"><SkillSet id="1" title="Tutto"></SkillSet></Skills>
+<Items activeItemSet="7"><Item id="1">Titolo &lt;ItemSet id="99"&gt;</Item><ItemSet id="7" title="Boss {2,3}"><Slot itemId="1" name="Belt"/></ItemSet><ItemSet id="4" title="leveling"><Slot name="Belt" itemId="0"/><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
+<Skills activeSkillSet="1"><SkillSet id="1" title="Tutto"><Skill><Gem level="1"/></Skill></SkillSet></Skills>
 <Tree activeSpec="3">
 <Spec title="^2Leveling" ascendClassId="0" classId="1" nodes="5,6,7" treeVersion="3_29"><URL>x</URL></Spec>
 <Spec title="^x33FF77Mappe &amp; boss {2}" ascendClassId="1" classId="1" nodes="5,6,7,8" treeVersion="3_29_ruthless"></Spec>
@@ -20,6 +20,7 @@ describe('the trees of one code', () => {
     expect(v.tree).toEqual([{ id: 1, name: 'Leveling', nodes: 2, tree: '3.29' }, { id: 2, name: 'Mappe & boss', nodes: 2, tree: '3.29' }, { id: 3, name: 'Senza nome 3', nodes: 0, tree: '3.30' }])
     expect(v.items).toEqual([{ id: 7, name: 'Boss' }, { id: 4, name: 'leveling' }])
     expect(v.gems).toEqual([{ id: 1, name: 'Tutto' }])
+    expect(v.options.map(x => x.name)).toEqual(['Leveling', 'Endgame'])
     expect(v.now).toEqual({ tree: 3, items: 7, gems: 1, options: 2 })
     expect(v.apart).toBeUndefined()
     for (const g of ['poe1', 'poe2'] as const) expect(versionsOf(xml(g)).tree).toHaveLength(1)
@@ -28,7 +29,18 @@ describe('the trees of one code', () => {
     expect(goesWith(GUIDE, 1)).toEqual({ items: 4, options: 1 })
     expect(goesWith(GUIDE, 2)).toEqual({ items: 7 })
     expect(goesWith(GUIDE, 3)).toEqual({})
-    expect(versionsOf(using(GUIDE, { tree: 1 })).apart).toEqual(['items'])
+    expect(versionsOf(using(GUIDE, { tree: 1 })).apart).toEqual(['items', 'options'])
+  })
+  it('leaves alone a set that is only a name', () => {
+    const bare = GUIDE.replace('<Slot name="Ring 1" itemId="1"/>', '')
+    expect(versionsOf(bare).items).toEqual([{ id: 7, name: 'Boss' }, { id: 4, name: 'leveling', empty: true }])
+    expect(goesWith(bare, 1)).toEqual({ options: 1 })
+  })
+  it('puts back the trees that a change had nothing to do with', () => {
+    const saved = GUIDE.replaceAll('5,6,7', '5')
+    expect(withOthers(GUIDE, saved)).toBe(GUIDE)
+    expect(withOthers(using(GUIDE, { tree: 1 }), using(saved, { tree: 1 }))).toBe(using(GUIDE, { tree: 1 }).replace('nodes="5,6,7"', 'nodes="5"'))
+    expect(withOthers(xml('poe1'), GUIDE)).toBe(GUIDE)
   })
   it('changes which ones are in use, and nothing else', () => {
     const now = using(GUIDE, { tree: 1, items: 4, options: 1 })

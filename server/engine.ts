@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { BuildSummary, EngineInfo, Game } from '../shared/types.ts'
-import { ROOT } from './config.ts'
+import { GAMES, ROOT } from './config.ts'
 import { BadRequest } from './errors.ts'
+import { get } from './web.ts'
 
 const DIR = path.join(ROOT, 'engine')
 const WINDOWS = process.platform === 'win32'
@@ -23,6 +24,22 @@ export function engineInfo(g: Game): EngineInfo | null {
   const file = path.join(DIR, 'versions.json')
   if (!fs.existsSync(file) || !fs.existsSync(HOST)) return null
   return JSON.parse(fs.readFileSync(file, 'utf8'))[g] ?? null
+}
+
+const PUBLISHED = 'https://raw.githubusercontent.com/PathOfBuildingCommunity', REPOS = { poe1: 'PathOfBuilding', poe2: 'PathOfBuilding-PoE2' }, EVERY = 6 * 3600_000
+const published: Partial<Record<Game, string>> = {}
+let askedAt = 0
+/** Reads which version Path of Building has published: a patch in the middle of a league changes nodes and modifiers, and only a new version brings them here. */
+export async function checkEngine(now = false) {
+  if (!now && Date.now() - askedAt < EVERY) return
+  await Promise.all(GAMES.map(async g => { published[g] = (await (await get(`${PUBLISHED}/${REPOS[g]}/master/manifest.xml`)).text()).match(/<Version number="([\d.]+)"/)?.[1] ?? published[g] }))
+  askedAt = Date.now()
+}
+/** The first is a later version than the second. */
+export const later = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) > 0
+export function newerEngine(g: Game): string | null {
+  const mine = engineInfo(g)?.version, theirs = published[g]
+  return mine && theirs && later(theirs, mine) ? theirs : null
 }
 
 function launch(g: Game, gone: (r: Running) => void): Promise<Running> {

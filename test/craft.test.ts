@@ -173,6 +173,18 @@ describe('rules', () => {
     expect(s.mods.map(m => m.key)).toEqual([kept[0].key])
     expect(s.rarity).toBe(1)
   })
+  it('PoE 2 Alchemy starts a magic item over, PoE 1 Alchemy refuses it', () => {
+    const magic = item(1, 'Mana1', 'Cold1'), seen = Array.from({ length: 40 }, (_, i) => play(shop2, shop2.ways.find(w => w.id === 'Orb of Alchemy')!, magic, random(i + 1))!)
+    for (const x of seen) expect([x.rarity, x.mods.length]).toEqual([2, 4])
+    expect(seen.some(x => !x.mods.some(m => m.key === magic.mods[0].key))).toBe(true)
+    expect(use(shop1, 'Orb of Alchemy', magic)).toBeNull()
+  })
+  it('PoE 2 Fracturing Orb does not count a desecrated modifier', () => {
+    const it4 = item(2, 'Mana1', 'Es1', 'Cold1', 'Str1'), marked = (x: CraftItem): CraftItem => ({ ...x, mods: x.mods.map((m, i) => (i ? m : { ...m, special: true })) })
+    expect(use(shop2, 'Fracturing Orb', it4)!.mods.filter(m => m.fractured)).toHaveLength(1)
+    expect(use(shop2, 'Fracturing Orb', marked(it4))).toBeNull()
+    expect(use(shop2, 'Fracturing Orb', marked(item(2, 'Mana1', 'Es1', 'Cold1', 'Str1', 'Dex1')))!.mods.find(m => m.fractured)!.special).toBeUndefined()
+  })
   it('PoE 2 Chaos swaps one modifier, PoE 1 Chaos rerolls all of them', () => {
     const it = item(2, 'Mana1', 'Es1', 'Cold1', 'Str1'), after = use(shop2, 'Chaos Orb', it)!
     expect(after.mods).toHaveLength(4)

@@ -41,9 +41,21 @@ const setWeight = (v: number) => b.edit({ weight: v })
 const remove = () => { if (confirm(`Togliere «${entry.value!.name}» dall'hub, con il suo diario?${entry.value!.fromPob ? ' Il file di Path of Building resta dov\'è.' : ''}`)) void b.run(async () => { said.value = ''; await api('/builds/delete', { id: entry.value!.id }); await b.reload() }) }
 const rename = () => { const n = prompt('Nuovo nome della build', entry.value!.name); if (n?.trim()) void b.edit({ name: n }) }
 const convert = () => b.run(async () => {
-  const { lost } = await api<{ lost: number }>('/builds/convert', { id: entry.value!.id })
+  const { lost, of, added, addedElsewhere } = await api<{ lost: number; of: number; added: number; addedElsewhere: number }>('/builds/convert', { id: entry.value!.id })
   await b.reload()
-  said.value = `Creata una copia sull'albero nuovo. ${lost > 0 ? `${lost} punti si sono staccati perché l'albero è cambiato: risistemali in Path of Building.` : 'Tutti i punti sono rimasti presi.'}`
+  const here = of > 1 ? 'In quello che vedi ' : '', nodes = (n: number) => (n === 1 ? '1 nodo' : `${n} nodi`)
+  said.value = [
+    of > 1 ? `Creata una copia con tutti i ${of} alberi sulla versione nuova.` : 'Creata una copia sull\'albero nuovo.',
+    added ? `${here}${here ? 'l\'hub' : 'L\'hub'} ha aggiunto ${nodes(added)} di passaggio, dove l'albero è cambiato, per non perdere i punti che vengono dopo.` : '',
+    lost > 0 ? `${here && !added ? here : ''}${lost === 1 ? '1 punto non c\'è' : `${lost} punti non ci sono`} più: controlla nella scheda Albero.` : added ? '' : 'Tutti i punti sono rimasti presi.',
+    addedElsewhere ? `Negli altri alberi i nodi aggiunti sono ${addedElsewhere}.` : '',
+  ].filter(Boolean).join(' ')
+})
+/** a guide can miss a node on the way: closing the gap is a change to try, like any other */
+const mend = () => b.run(async () => {
+  const { value } = await api<{ value: string }>('/build/tree-from', { id: entry.value!.id, own: true })
+  await b.draft.add({ act: 'import', value }, after => `Albero ricollegato con ${after.joined?.map(j => `«${j.name}»`).join(', ')}, ${after.used} punti`)
+  location.hash = `#${props.game}/build/albero`
 })
 const old = computed(() => summary.value && summary.value.tree !== summary.value.latestTree.replace(/_[a-z].*$/, ''))
 const version = (v: string) => v.replace('_', '.').replace(/_.*/, '')
@@ -93,6 +105,7 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
         </div>
       </div>
       <p v-if="old && summary" class="notice row spread"><span>L'albero è della {{ version(summary.tree) }}, quello attuale è della {{ version(summary.latestTree) }}.</span><button :disabled="busy" @click="convert">Crea una copia aggiornata</button></p>
+      <p v-if="summary?.cut && !b.draft.steps.value.length" class="notice row spread"><span>In questo albero manca un nodo di passaggio, «{{ summary.cut.by }}»: {{ summary.cut.back }} nodi restano staccati e Path of Building non li conta.</span><button :disabled="busy" @click="mend">Prova a ricollegarli</button></p>
       <KeepAlive :max="8"><component :is="tab.c" v-if="summary" :key="`${entry.id}/${tab.id}`" /></KeepAlive>
       <TrialBar v-if="live && summary" :here="tab.id === 'prova'" />
       <p v-if="summary" class="muted small" :class="{ room: b.trial.size.value }">Numeri di Path of Building Community {{ state.engine?.version }}, con le condizioni impostate nella build. Dove Path of Building non calcola una riga, l'hub lo scrive.</p>

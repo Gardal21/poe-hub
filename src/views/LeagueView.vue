@@ -40,9 +40,9 @@ const checks = computed(() => [
     text: props.state.parser ? `Versione del ${date(props.state.parser.date)}. ${older(props.state.parser.date) ? 'È precedente alla lega: aggiornalo con npm run vendor.' : 'Successiva all\'inizio della lega.'}` : 'Mancante: esegui npm run vendor.',
   },
   {
-    name: 'Motore di Path of Building', ok: !!props.state.engine && !props.app.engineUpdate.error && !older(props.state.engine.date), engine: true,
+    name: 'Motore di Path of Building', ok: !!props.state.engine && !props.app.engineUpdate.error && !older(props.state.engine.date) && !props.state.engineNewer, engine: true,
     text: props.app.engineUpdate.running ? 'Lo sto scaricando da GitHub, ci vuole circa un minuto.'
-      : props.app.engineUpdate.error ?? (props.state.engine ? `Versione ${props.state.engine.version} del ${date(props.state.engine.date)}. Serve a Build e Crafting.${older(props.state.engine.date) ? ' È precedente alla lega: aggiornalo.' : ''}` : 'Non installato. Serve a Build e Crafting e occupa circa 600 MB.'),
+      : props.app.engineUpdate.error ?? (props.state.engine ? `Versione ${props.state.engine.version} del ${date(props.state.engine.date)}. Serve a Build e Crafting.${props.state.engineNewer ? ` È uscita la ${props.state.engineNewer}: aggiornalo per avere i nodi e i mod dell'ultima patch.` : older(props.state.engine.date) ? ' È precedente alla lega: aggiornalo.' : ''}` : 'Non installato. Serve a Build e Crafting e occupa circa 600 MB.'),
   },
   {
     name: 'Strategie di farming', ok: !stale.value.length,

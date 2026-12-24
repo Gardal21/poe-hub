@@ -10,7 +10,7 @@ import { craftBases } from './craft.ts'
 import { planFor, playFor, poolFor } from './craftjobs.ts'
 import { db } from './db.ts'
 import { change, changedCode, diaryXml, editDiary, listDiary, restore } from './diary.ts'
-import { engineInfo, update, updateEngine } from './engine.ts'
+import { checkEngine, engineInfo, newerEngine, update, updateEngine } from './engine.ts'
 import { BadRequest, asGame } from './errors.ts'
 import { forgetHoursSince, missing, runSync, sync } from './exchange.ts'
 import { listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
@@ -38,7 +38,7 @@ function state(): AppState {
       unknownLeagues: (db.prepare('SELECT * FROM unknown_leagues WHERE game = ? ORDER BY first_seen DESC').all(g) as { id: string; markets: number; first_seen: number }[])
         .map(u => ({ id: u.id, markets: u.markets, firstSeen: new Date(u.first_seen * 1000).toISOString() })),
       parser: versions[g === 'poe1' ? 'apt' : 'ee2'] ?? null,
-      engine: engineInfo(g),
+      engine: engineInfo(g), engineNewer: newerEngine(g),
     }
   }
   return { policyCheckedOn: registry.policyCheckedOn, syncing: sync.running, syncError: sync.error, engineUpdate: update, games: { poe1: one('poe1'), poe2: one('poe2') } }
@@ -107,7 +107,7 @@ const routes: Record<string, Handler> = {
   'POST /api/craft/plan': (_, b, signal) => planFor(b, signal),
   'POST /api/craft/play': (_, b) => playFor(b),
   'POST /api/engine/update': () => { updateEngine(); return { ok: true } },
-  'POST /api/refresh': async () => { await refreshGameData(); void runSync(); return { ok: true } },
+  'POST /api/refresh': async () => { await Promise.all([refreshGameData(), checkEngine(true)]); void runSync(); return { ok: true } },
 }
 
 const TYPES: Record<string, string> = {
@@ -160,7 +160,7 @@ server.on('error', (e: NodeJS.ErrnoException) => {
 })
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`PoE Hub: http://localhost:${PORT}`)
-  const tick = () => { refreshGameData().catch(e => console.error('dati di gioco:', e.message)); void runSync() }
+  const tick = () => { refreshGameData().catch(e => console.error('dati di gioco:', e.message)); checkEngine().catch(e => console.error('versione di Path of Building:', e.message)); void runSync() }
   tick()
   setInterval(tick, HOUR * 1000 / 4)
 })

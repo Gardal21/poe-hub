@@ -474,6 +474,11 @@ end
 
 local function treeVersion() return (build.spec.treeVersion:gsub("_%a.*$", "")) end
 
+-- points spent, counted as Path of Building does: campaign rewards are free, a weapon set point pays for a node in each set
+local function spent(spec)
+	local used, _, _, _, w1, w2, w3 = spec:CountAllocNodes()
+	return w1 and used - (w1 + w2 + w3 - m_max(w1, w2, w3)) or used
+end
 local function summary()
 	runCallback("OnFrame")
 	local _, before = calculator()
@@ -517,9 +522,7 @@ local function summary()
 		if #gems > 0 then t_insert(groups, { index = i, slot = g.slot, on = g.enabled, source = g.source and g.source:match("^%a+"), gems = gems }) end
 	end
 	local skill = build.calcsTab.mainEnv.player.mainSkill
-	-- points spent, counted as Path of Building does: campaign rewards are free, a weapon set point pays for a node in each set
-	local used, _, _, _, w1, w2, w3 = build.spec:CountAllocNodes()
-	if w1 then used = used - (w1 + w2 + w3 - m_max(w1, w2, w3)) end
+	local used = spent(build.spec)
 	local passives = {}
 	for id, n in pairs(build.spec.allocNodes) do
 		if n.type ~= "ClassStart" and n.type ~= "AscendClassStart" then
@@ -527,7 +530,7 @@ local function summary()
 		end
 	end
 	return {
-		class = build.spec.curClassName, ascendancy = build.spec.curAscendClassName, level = build.characterLevel,
+		class = build.spec.curClassName, ascendancy = build.spec.curAscendClassName, level = build.characterLevel, autoLevel = build.characterLevelAutoMode or nil,
 		skill = skill and skill.activeEffect.grantedEffect.name, mainGroup = build.mainSocketGroup, fullDps = num(o.FullDPS) > 0,
 		tree = treeVersion(), latestTree = latestTreeVersion, passives = used, points = build.characterLevel - 1 + (isPoe2 and 24 or 23) + num(o.ExtraPoints), nodes = passives,
 		profile = before, stats = stats, slots = slots, groups = groups,
@@ -535,6 +538,57 @@ local function summary()
 end
 
 local draft -- the tree being tried, see below
+-- The trees of the build as they are written: what Path of Building leaves out when it reads them is only there.
+local written = {}
+local function treesIn(xml)
+	local list = {}
+	for at, tag in xml:gmatch("()(<Spec%s[^>]*>)") do
+		local _, to = xml:find("</Spec>", at, true)
+		t_insert(list, tag:sub(-2) == "/>" and tag or xml:sub(at, to))
+	end
+	return list
+end
+local function idsIn(tree)
+	local ids = {}
+	for id in ((tree or ""):match('^<Spec[^>]-%snodes="([^"]*)"') or ""):gmatch("%d+") do t_insert(ids, tonumber(id)) end
+	return ids
+end
+-- which weapon set the points are for (PoE 2)
+local function setsIn(tree)
+	local sets = {}
+	for set, list in (tree or ""):gmatch('<WeaponSet(%d)[^>]-%snodes="([^"]*)"') do for id in list:gmatch("%d+") do sets[tonumber(id)] = tonumber(set) end end
+	return sets
+end
+-- Guides can have a gap, and a new league makes some: a node on the way is not taken, and Path of Building drops all those past it.
+-- Gives how many of the nodes asked for are cut off like that, the node that brings back the most of them, and how many it does.
+-- `barred` are nodes already found not to help.
+local function gapIn(spec, wanted, sets, barred)
+	local cut, count, best, most, tried = {}, 0, nil, 2, {}
+	local function start(n) return n.type == "ClassStart" or n.type == "AscendClassStart" end
+	for _, id in ipairs(wanted) do
+		local n = spec.nodes[id]
+		if n and not n.alloc and not start(n) and n.type ~= "Mastery" and not cut[id] then cut[id] = n; count = count + 1 end
+	end
+	for _, n in pairs(cut) do
+		for _, way in ipairs(n.linked or {}) do
+			if not tried[way.id] and not cut[way.id] and not way.alloc and not start(way) and way.type ~= "Mastery" and not (barred and barred[way.id]) then
+				tried[way.id] = true
+				-- points of a weapon set hold up only others of that set
+				local joined, back, open, found = false, {}, { way }, 0
+				for _, o in ipairs(way.linked) do if o.alloc and o.type ~= "Mastery" and (o.allocMode or 0) == 0 then joined = true end end
+				while joined and #open > 0 do
+					local from = table.remove(open)
+					for _, o in ipairs(from.linked or {}) do
+						if cut[o.id] and not back[o.id] and (not sets[from.id] or sets[from.id] == sets[o.id]) then back[o.id] = true; found = found + 1; t_insert(open, o) end
+					end
+				end
+				if found > most or found == most and best and way.id < best.id then best, most = way, found end
+			end
+		end
+	end
+	return count, best, best and most or 0
+end
+
 function commands.load(q)
 	current, original, draft = nil, nil, nil
 	loadBuildFromXML(q.xml, "hub")
@@ -547,7 +601,12 @@ function commands.load(q)
 	if q.group and build.skillsTab and build.skillsTab.socketGroupList[q.group] then build.mainSocketGroup = q.group; build.buildFlag = true end
 	if not (build.calcsTab and build.calcsTab.mainOutput and build.spec) then error("build non valida") end
 	current = true
-	return summary()
+	written = treesIn(q.xml)
+	local out = summary()
+	local tree = written[build.treeTab.activeSpec]
+	local cut, by, back = gapIn(build.spec, idsIn(tree), setsIn(tree))
+	if by then out.cut = { nodes = cut, by = by.dn, back = back } end
+	return out
 end
 
 -- The group of gems that hits hardest, for a set where nobody has said which is the main one.
@@ -565,16 +624,6 @@ function commands.strongest()
 		end
 	end
 	return { group = best or 1 }
-end
-
-function commands.convert()
-	local before = summary()
-	build.treeTab:ConvertToVersion(latestTreeVersion, true, false)
-	build.buildFlag = true
-	local after = summary()
-	after.lost = before.passives - after.passives
-	after.xml = build:SaveDB("code")
-	return after
 end
 
 -- a gem as it would be socketed
@@ -787,6 +836,9 @@ local function import(spec, value, attribute)
 		if other:Load(xml[1], "hub") then return false end
 		state = stateOf(other)
 		state.classId, state.ascendClassId, state.secondaryAscendClassId = whose(spec, wanted, state.classId, state.ascendClassId, state.secondaryAscendClassId)
+		-- what is past a gap was dropped with its choices
+		for id, effect in (has.masteryEffects or ""):gmatch("{(%d+),(%d+)}") do state.masteryEffects[tonumber(id)] = tonumber(effect) end
+		state.weaponSets = setsIn(value)
 	else
 		local b, at = common.base64.decode((value:gsub("-", "+"):gsub("_", "/"))), 4
 		local function byte() at = at + 1; return b:byte(at) or error("link incompleto") end
@@ -812,9 +864,24 @@ local function import(spec, value, attribute)
 			end
 		end
 	end
-	state.hashList = wanted
+	state.hashList = {}
+	for i, id in ipairs(wanted) do state.hashList[i] = id end
 	for id in pairs(state.hashOverrides) do if not spec.nodes[id] then state.hashOverrides[id] = nil end end
 	restore(spec, state)
+	local joined, barred = {}, {}
+	for _ = 1, 12 do
+		local cut, by = gapIn(spec, wanted, state.weaponSets, barred)
+		if not by then break end
+		t_insert(state.hashList, by.id)
+		restore(spec, state)
+		local back = cut - gapIn(spec, wanted, state.weaponSets, barred)
+		if back > 1 then t_insert(joined, { name = by.dn, nodes = back })
+		else
+			barred[by.id] = true
+			table.remove(state.hashList)
+			restore(spec, state)
+		end
+	end
 	local lost, grown = 0, 0
 	for _, id in ipairs(wanted) do
 		local node = spec.allocNodes[id]
@@ -824,7 +891,28 @@ local function import(spec, value, attribute)
 		elseif node.isAttribute and not spec.hashOverrides[id] then choose(spec, node, attribute) end
 	end
 	refresh(spec)
-	return #wanted > 0 and (lost - grown) * 2 < #wanted, lost, grown
+	return #wanted > 0 and (lost - grown) * 2 < #wanted, lost, grown, joined
+end
+-- All the trees of the build on the newest version. Where a node on the way has changed, the one that takes its place is added:
+-- Path of Building alone would drop all that comes after.
+function commands.convert()
+	local _, today = calculator()
+	local tab, shown, before, here, other, gone = build.treeTab, build.treeTab.activeSpec, spent(build.spec), 0, 0, nil
+	tab:ConvertAllToVersion(latestTreeVersion)
+	if tab.activeSpec ~= shown then tab:SetActiveSpec(shown) end
+	for i, spec in ipairs(tab.specList) do
+		local _, by = gapIn(spec, idsIn(written[i]), setsIn(written[i]))
+		if by then
+			local _, lost, _, joined = import(spec, written[i], attributeFor(today))
+			if i == shown then here, gone = #joined, lost else other = other + #joined end
+		end
+	end
+	build.buildFlag = true
+	local after = summary()
+	after.lost = gone or before - after.passives
+	after.added, after.addedElsewhere = here, other
+	after.xml = build:SaveDB("code")
+	return after
 end
 -- One change of the tree, done the way a click in Path of Building does it; false when it cannot be done.
 -- { act = "take" | "drop" | "choose" | "ascend" | "second" | "clear" | "import", id, value, set, attribute }; `attribute` is for the travel nodes on the way
@@ -881,7 +969,7 @@ local function draftTo(edits, count, attribute)
 			local slot = build.itemsTab.slots[name]
 			if slot.nodeId then spec.jewels[slot.nodeId] = id end
 		end
-		draft = { spec = spec, jewels = spec.jewels, edits = {}, done = {}, lost = {}, states = { [0] = stateOf(build.spec) }, seen = {} }
+		draft = { spec = spec, jewels = spec.jewels, edits = {}, done = {}, lost = {}, joined = {}, states = { [0] = stateOf(build.spec) }, seen = {} }
 	end
 	local d, shared = draft, 0
 	d.spec.jewels = d.jewels
@@ -890,13 +978,14 @@ local function draftTo(edits, count, attribute)
 	for i = shared + 1, count do
 		if not same(d.edits[i], edits[i]) then for k = i, m_max(#d.edits, i) do d.edits[k], d.states[k], d.seen[k] = nil, nil, nil end end
 		d.at = nil
-		local ok, done, lost, grown = pcall(perform, d.spec, edits[i], attribute)
+		local ok, done, lost, grown, joined = pcall(perform, d.spec, edits[i], attribute)
 		if not ok or not done then
 			if not ok then io.stderr:write(tostring(done), "\n") end
 			restore(d.spec, d.states[i - 1])
 		end
 		d.edits[i], d.done[i], d.states[i], d.seen[i], d.at = edits[i], ok and done or false, stateOf(d.spec), {}, i
 		d.lost[i] = ok and done and num(lost) > 0 and { lost, grown } or nil
+		d.joined[i] = ok and done and joined and #joined > 0 and joined or nil
 	end
 	return d
 end
@@ -984,6 +1073,7 @@ function commands.draft(q)
 	local out, skipped = draftView(d.spec), {}
 	for i = 1, count do if not d.done[i] then t_insert(skipped, i - 1) end end
 	out.skipped = #skipped > 0 and skipped or nil
+	out.joined = d.joined[count]
 	if d.lost[count] then out.lost, out.lostGrown = unpack(d.lost[count]) end
 	if count > 0 then
 		out.total = finish(before, change(before, r, q.weight))

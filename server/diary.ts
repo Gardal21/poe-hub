@@ -3,7 +3,7 @@ import { type Row, encode, getBuild, loaded } from './builds.ts'
 import { db } from './db.ts'
 import { askBuild, type Loaded } from './engine.ts'
 import { BadRequest } from './errors.ts'
-import { versionsOf, withGroup } from './versions.ts'
+import { versionsOf, withGroup, withOthers } from './versions.ts'
 
 interface Saved { id: number; build_id: number; at: string; kind: DiaryEntry['kind']; title: string; note: string; state: string; changes: string; xml: string; key: string }
 
@@ -114,16 +114,16 @@ export async function change(b: any) {
   const row = getBuild(b.id)
   if (row.file) throw new BadRequest('Questa build è un file di Path of Building: fai lì il cambio e salva, il diario lo registra da solo.')
   await askBuild(row.game, loaded(row), null).then(s => record(row, loaded(row), s))
-  const { items, gem, groups, alloc, dealloc, anoint, edits } = b
-  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, gem, groups, alloc, dealloc, anoint, edits } as { cmd: string })
-  return replace(row, after.xml, items?.length ? 'item' : gem || groups?.length ? 'gemme' : 'albero')
+  const { items, gem, groups, alloc, dealloc, anoint, edits } = b, l = loaded(row)
+  const after = await askBuild(row.game, l, { cmd: 'apply', items, gem, groups, alloc, dealloc, anoint, edits } as { cmd: string })
+  return replace(row, withOthers(l.xml, after.xml), items?.length ? 'item' : gem || groups?.length ? 'gemme' : 'albero')
 }
 
 /** The build with some changes made, as a code for Path of Building; the one in the hub stays as it is. */
 export async function changedCode(b: any) {
-  const row = getBuild(b.id), { items, groups, edits } = b
-  const after = await askBuild(row.game, loaded(row), { cmd: 'apply', items, groups, edits } as { cmd: string })
-  return { code: encode(after.xml) }
+  const row = getBuild(b.id), l = loaded(row), { items, groups, edits } = b
+  const after = await askBuild(row.game, l, { cmd: 'apply', items, groups, edits } as { cmd: string })
+  return { code: encode(withOthers(l.xml, after.xml)) }
 }
 
 /** Goes back to an earlier line; that too is written in the diary. */
