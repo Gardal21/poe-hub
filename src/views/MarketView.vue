@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import type { AppState, Game, GameState, HistorySeries, Market, MarketRow } from '../../shared/types.ts'
 import LineChart, { type Line } from '../LineChart.vue'
 import { api, num, pct, short, tone } from '../lib.ts'
@@ -10,7 +10,7 @@ const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
 const DIVINE = 'Metadata/Items/Currency/CurrencyModValues'
 const baseLabel = props.state.config.base.label
 
-const market = ref<Market | null>(null)
+const market = shallowRef<Market | null>(null)
 const error = ref('')
 const query = ref('')
 const category = ref('')

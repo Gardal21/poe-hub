@@ -51,7 +51,7 @@ const wanted = computed(() => (tab.value === 'raro' ? rare.data.value && { type:
 const affixes = (m: RareMod[]) => m.filter((x): x is RareMod & { tier: number; tiers: number } => /^(Prefix|Suffix)$/.test(x.type) && !!x.tier)
 const search = shallowRef<Item | null>(null)
 watch(wanted, async w => { search.value = null; if (w) search.value = await parseItem(game, gameText(game, { type: w.type, base: w.base, ilvl: ilvl.value, mods: affixes(w.mods) })).catch(() => null) }, { immediate: true })
-const craftable = computed(() => wanted.value && !/Jewel/.test(props.slot) && affixes(wanted.value.mods).some(m => m.key))
+const craftable = computed(() => wanted.value && (game === 'poe2' || !/Jewel/.test(props.slot)) && affixes(wanted.value.mods).some(m => m.key))
 function craft() {
   const w = wanted.value!
   craftRequest.value = { game, type: w.type, base: w.base, ilvl: ilvl.value, slot: props.slot, wants: affixes(w.mods).filter(m => m.key).map(m => ({ key: m.key!, tier: m.tier })) }

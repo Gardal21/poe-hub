@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { CraftItem, CraftSeries, Want } from '../shared/types.ts'
 import { buildTarget, essencesOf, fromLevel, series, spawnWeight, weigh, type TargetOptions } from '../server/craft.ts'
 import { benchCost, classNow, readWeights, weightKey, weightPage, type CraftData, type Fossil, type RawBase, type RawMod } from '../server/craftdata.ts'
-import { GOAL, Space, junkLeft, random } from '../server/craftmath.ts'
+import { Dropped, GOAL, Space, junkLeft, random, work } from '../server/craftmath.ts'
 import { Planner, checkItem, checkWants } from '../server/craftplan.ts'
 import { play, readItem, type Witness } from '../server/craftsim.ts'
 import { FRESH, RECOMBINE, Workshop } from '../server/craftways.ts'
-import { explain } from '../src/craft/affixes.ts'
+import { explain, wantsOf } from '../src/craft/affixes.ts'
 
 const mod = (id: string, type: 'Prefix' | 'Suffix', group: string, level: number, weight: number, extra: Partial<RawMod> = {}): RawMod =>
   ({ id, source: 'Item', type, affix: id, text: [`+(${level}-${level + 5}) ${group}`], level, group, stats: group, keys: ['ring', 'default'], weights: [weight, 0], ...extra })
@@ -88,12 +88,13 @@ describe('what a patch changed before the data did', () => {
     const t = buildTarget('poe2', { ...data, essences: [{ name: 'Essence of X', mods: { TowerShield: 'Life3' } }] }, { ...base, type: 'Tower Shield' }, 84)
     expect(new Workshop(t, [want('Life3')], prices({}), 1).ways.some(w => w.id.startsWith('Essence of X'))).toBe(true)
   })
-  it('an essence shown with a choice gives one of those the base can have, at random', () => {
+  // with all three, two of them are the same thing to the goal: a suffix that is not needed
+  it.each([[0, ['Strength', 'Dexterity']], [1000, ['Strength', 'Dexterity', 'Intelligence']]] as const)('an essence shown with a choice gives one of those the base can have, at random (%s)', (third, gives) => {
     const attribute = (name: string, on: number) => mod(name, 'Suffix', name, 44, on, { text: [`+(25-27) to ${name}`] })
     // with as many suffixes as in the game: the plan does not know whether the other attribute is on the item already
     const rest = Array.from({ length: 16 }, (_, i) => mod(`Rest${i}`, 'Suffix', `rest${i}`, 1, 1000))
-    const from = { ...data, mods: [...mods, ...rest, attribute('Strength', 1000), attribute('Dexterity', 1000), attribute('Intelligence', 0)], essences: [{ name: 'Greater Essence of the Infinite', mods: { Ring: 'EssenceDisplayAttributes3' } }] }, t = buildTarget('poe2', from, base, 84)
-    expect(essencesOf(t).map(e => e.mods.map(m => m.id))).toEqual([['Strength', 'Dexterity']])
+    const from = { ...data, mods: [...mods, ...rest, attribute('Strength', 1000), attribute('Dexterity', 1000), attribute('Intelligence', third)], essences: [{ name: 'Greater Essence of the Infinite', mods: { Ring: 'EssenceDisplayAttributes3' } }] }, t = buildTarget('poe2', from, base, 84)
+    expect(essencesOf(t).map(e => e.mods.map(m => m.id))).toEqual([gives])
     const shop = new Workshop(t, [{ key: t.list.find(s => s.group === 'Dexterity')!.key, tier: 1 }], prices({ ...MONEY, 'Greater Essence of the Infinite': 0.2 }), 2), p = new Planner(shop), r = p.best(readItem(shop, white))!, { mean, error } = follow(p, shop, 700)
     expect(r.steps.some(s => s.id === 'Greater Essence of the Infinite')).toBe(true)
     expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.02)
@@ -139,6 +140,9 @@ describe('arithmetic', () => {
 const MONEY = { 'Orb of Transmutation': 0.1, 'Orb of Alteration': 0.1, 'Orb of Augmentation': 0.1, 'Regal Orb': 0.5, 'Orb of Alchemy': 0.3, 'Chaos Orb': 1, 'Orb of Scouring': 0.5, 'Exalted Orb': 4, 'Orb of Annulment': 5, 'Fracturing Orb': 20, 'Greater Exalted Orb': 8, 'Perfect Exalted Orb': 20, 'Greater Orb of Transmutation': 1, 'Greater Orb of Augmentation': 1, 'Greater Regal Orb': 3, 'Omen of Sinistral Exaltation': 3, 'Omen of Whittling': 6, 'Omen of Greater Exaltation': 2 }
 /** Crafts real items by the rules of the simulator, which knows every modifier, following the strategy made on the simplified states. */
 function follow(p: Planner, shop: Workshop, runs: number, start = white, id = 'best') {
+  // whatever is done to an item, something comes out: the chances of every action add up to one
+  const { cut, p: odds } = (p as unknown as { full: { space: Space } }).full.space.share()
+  for (let d = 0; d < cut.length - 1; d++) expect(Math.abs(odds.subarray(cut[d], cut[d + 1]).reduce((n, x) => n + x, 0) - 1)).toBeLessThan(1e-9)
   const rnd = random(7)
   let sum = 0, square = 0
   for (let n = 0; n < runs; n++) {
@@ -158,12 +162,23 @@ function follow(p: Planner, shop: Workshop, runs: number, start = white, id = 'b
 describe('strategy against simulation', () => {
   it('finds the same costs starting from an earlier answer as from nothing', () => {
     const shop = new Workshop(goal('poe1'), [want('Life3'), want('Mana1'), want('Fire2')], prices(MONEY), 2), ways = shop.ways.filter(w => shop.cost(w) !== null)
-    const space = new Space(shop.model, ways.map(w => ({ ops: w.ops, needs: w.needs, cost: shop.cost(w)!, last: w.last })), 0), start = space.reach(readItem(shop, white)), all = space.solve({ start })
+    const rules = ways.map(w => ({ ops: w.ops, needs: w.needs, cost: shop.cost(w)!, last: w.last })), space = new Space(shop.model, rules, 0), start = space.reach(readItem(shop, white)), all = space.solve({ start })
     for (const without of ways.slice(1)) {
       const allowed = (a: number) => ways[a] !== without, cold = space.solve({ allowed, start }), warm = space.solve({ allowed, start, from: all })
       expect(Math.abs(warm.cost[start] / cold.cost[start] - 1)).toBeLessThan(1e-5)
       expect(cold.cost[start]).toBeGreaterThanOrEqual(all.cost[start] * (1 - 1e-6))
+      // the same question on a map with only those actions, taken from the whole one or explored from nothing
+      const some = rules.flatMap((_, a) => (allowed(a) ? [a] : [])), cut = space.part(some, start, all, false), part = new Space(shop.model, some.map(a => rules[a]), 0, false, undefined, cut.atlas), fresh = new Space(shop.model, some.map(a => rules[a]), 0), at = fresh.reach(readItem(shop, white))
+      expect(part.reach(readItem(shop, white))).toBe(cut.at)
+      expect(Math.abs(part.solve({ start: cut.at, from: cut.sol }).cost[cut.at] / cold.cost[start] - 1)).toBeLessThan(1e-5)
+      expect(Math.abs(fresh.solve({ start: at }).cost[at] / cold.cost[start] - 1)).toBeLessThan(1e-5)
     }
+  })
+  it('stops when nobody waits for the answer, and can start again', () => {
+    const { shop, p } = plan('poe2', [want('Life3'), want('Fire2')], MONEY, 2), code = readItem(shop, white)
+    work.dropped = () => true
+    try { expect(() => p.best(code)).toThrow(Dropped) } finally { work.dropped = () => false }
+    expect(p.best(code)!.cost).toBeCloseTo(plan('poe2', [want('Life3'), want('Fire2')], MONEY, 2).p.best(code)!.cost, 6)
   })
   it.each([['poe1', 2], ['poe2', 2]] as const)('%s: costs on average what the plan says', (g, tier) => {
     const { shop, p } = plan(g, [want('Life3', tier), want('Fire2')], MONEY, 2), r = p.best(readItem(shop, white))!, { mean, error } = follow(p, shop, 1500)
@@ -390,6 +405,19 @@ describe('starting from an item already owned', () => {
   })
   it('takes apart the lines that add up two modifiers', () => {
     expect(read('+42 to maximum Energy Shield', '+22 to maximum Mana').sort()).toEqual([['P', 1, 'Es'], ['P', 1, 'EsMana']])
+  })
+  it('turns an item into the modifiers to ask for, and names the ones it cannot', () => {
+    const mods = explain([{ text: '+15 to maximum Energy Shield' }, { text: '+24% to Fire Resistance' }, { text: 'Grants something nobody wrote down' }], list), { wants, lost } = wantsOf(mods, list)
+    expect([...wants].map(([k, t]) => [k.split('|')[1], t])).toEqual(mods.filter(x => x.tier).map(x => [x.key.split('|')[1], x.tier]))
+    expect(wants.size).toBe(2)
+    expect(lost).toEqual(['Grants something nobody wrote down'])
+    // what the bench gave has values of its own: it asks for the best tier not above them
+    const benched = list.map(s => (s.group.startsWith('Es') && !s.group.startsWith('EsMana') ? { ...s, bench: { text: '+(18-26) to maximum Energy Shield', cost: null } } : s))
+    const made = { key: 'altro-0', side: 'Prefix' as const, group: 'altro-0', tier: 0, level: 1, affix: '', text: ['+22 to maximum Energy Shield'], crafted: true }
+    expect([...wantsOf([made], benched).wants.values()]).toEqual([2])
+    // never two of a source that gives one only
+    const veiled = list.map(s => ({ ...s, source: 'veiled' as const }))
+    expect(wantsOf(mods, veiled)).toMatchObject({ lost: [mods[1].text[0], mods[2].text[0]] })
   })
   it('keeps what it does not know, on the side with room', () => {
     const mods = explain([{ text: '+35 to maximum Energy Shield' }, { text: 'Grants something nobody wrote down' }, { text: '+99% to Fire Resistance', fractured: true }], list)

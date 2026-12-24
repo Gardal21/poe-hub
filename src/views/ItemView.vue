@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onUnmounted, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onUnmounted, ref, shallowRef } from 'vue'
 import type { AppState, BuildEntry, Compared, Game, GameState, Market, Target } from '../../shared/types.ts'
 import TradeSearch from '../TradeSearch.vue'
 import { api, num, roll } from '../lib.ts'
@@ -7,6 +7,7 @@ import Art from '../ui/Art.vue'
 import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
 import Versus, { type Pasted } from '../ui/Versus.vue'
+import { craftRequest } from '../ui/request.ts'
 import { tryOn, type Tried } from '../ui/tryon.ts'
 import { lineReason, mend, slotName } from '../why.ts'
 import { externalLinks, parseItem, type Item, type ItemMod } from '../parsers/index.ts'
@@ -15,7 +16,7 @@ const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
 const text = ref('')
 const item = ref<Item | null>(null)
 const error = ref('')
-const market = ref<Market | null>(null)
+const market = shallowRef<Market | null>(null)
 const build = ref<BuildEntry | null>(null)
 const compared = ref<Compared | null>(null)
 const buildError = ref('')
@@ -107,6 +108,9 @@ const groups = computed(() => {
 const isRare = computed(() => item.value?.rarity === 'Rare' && !item.value.needsAdvanced)
 const free = (n: number) => { const f = 3 - n; return f > 0 ? `${f} ${f === 1 ? 'libero' : 'liberi'}` : 'pieni' }
 const count = (side: string) => item.value!.mods.filter(m => m.side === side).length
+/** Whether the crafting page can say how to make it. */
+const again = computed(() => !!props.state.engine && !!item.value && ['Magic', 'Rare'].includes(item.value.rarity) && !item.value.needsAdvanced && !item.value.unidentified && item.value.mods.some(m => m.side))
+function redo() { craftRequest.value = { game: props.game, text: item.value!.rawText }; location.hash = `${props.game}/crafting` }
 /** Only the usual three-prefix, three-suffix rares; jewels and similar have other limits. */
 const sixMods = computed(() => isRare.value && !/Jewel|Ruby|Emerald|Sapphire|Diamond|Charm|Flask|Map|Waystone|Tablet|Relic|Contract|Blueprint|Logbook/i.test(item.value!.base + ' ' + item.value!.rawText.split('\n')[0]))
 const listed = computed(() => market.value?.rows.find(r => r.name === item.value?.name))
@@ -143,6 +147,7 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
             </div>
           </div>
         </div>
+        <div v-if="again" class="row"><button @click="redo">Come rifarlo al meglio</button></div>
         <div v-if="item.unknown.length"><h4>Righe non riconosciute</h4><p v-for="u in item.unknown" :key="u" class="muted">{{ u }}</p></div>
       </div>
     </template>

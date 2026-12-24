@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onUnmounted, reactive, ref } from 'vue'
+import { computed, onActivated, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import type { AppState, Entry, Game, GameState, LeagueDiff, Market, SavedAtlas, Strategy } from '../../shared/types.ts'
 import AtlasTab from '../farming/AtlasTab.vue'
 import { api, farmStats, num, tone, when } from '../lib.ts'
@@ -14,7 +14,7 @@ const trees = ref<SavedAtlas[]>([])
 /** "atlas", or "atlas-3" to open one of the saved trees */
 const atlas = computed(() => props.sub.startsWith('atlas'))
 const treeOf = (s: Strategy) => trees.value.find(t => t.id === s.atlas)
-const market = ref<Market | null>(null)
+const market = shallowRef<Market | null>(null)
 const gone = ref(new Set<string>())
 const error = ref('')
 const openId = ref<number | null>(null)

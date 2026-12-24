@@ -51,7 +51,7 @@ class Road {
   /** what costs more is not worth following */
   private limit?: number
   /** `keep`: always the same base, unless it is lost; `known`: the same road, already explored by another worker */
-  constructor(shop: Workshop, ways: Way[], keep = false, known?: Known, limit?: number) {
+  constructor(shop: Workshop, ways: Way[], keep = false, known?: Omit<Known, 'key'>, limit?: number) {
     this.shop = shop; this.ways = ways; this.keep = keep; this.limit = limit
     if (known) this.whole = { at: known.at, sol: known.sol }
     // a free action would let a strategy go round in circles
@@ -64,10 +64,12 @@ class Road {
   /** The place of an item on this road; an item never met before widens it. */
   at(code: number) {
     const s = this.space.reach(code), size = this.space.codes.length
-    if (!this.sol || this.size !== size) { this.sol = this.space.solve({ limit: this.limit, whom: s }); this.size = size }
+    if (!this.sol || this.size !== size) { this.sol = this.space.solve({ limit: this.limit, whom: s, from: this.whole?.sol.cost.length === size ? this.whole.sol : undefined }); this.size = size }
     const { sol, space, ways } = this
     return { s, sol, cost: sol.cost[s], get uses() { return [...new Set([...space.visits(sol, s)].flatMap(([x]) => { const a = space.action(sol, x); return a ? [ways[a.rule]] : [] }))] } }
   }
+  /** The same road with fewer actions, starting from what is known of this one. */
+  private only(ways: Way[], s: number, sol: Solution, keep: boolean) { return new Road(this.shop, ways, keep, this.space.part(ways.map(w => this.ways.indexOf(w)), s, sol, keep), sol.limit) }
   private spend(start: number, sol: Solution) {
     const out = new Map<Way, number>()
     for (const [s, n] of this.space.visits(sol, start)) { const a = this.space.action(sol, s); if (a) out.set(this.ways[a.rule], (out.get(this.ways[a.rule]) ?? 0) + n * this.space.rules[a.rule].cost) }
@@ -75,30 +77,27 @@ class Road {
   }
   /**
    * The cheapest way with only some actions, without those that barely help: a little dearer, but shorter to explain and to follow.
-   * It stops at every step, so that whoever is not in a hurry can let the rest of the hub work in between.
    */
-  *simpler(code: number, allowed: (w: Way) => boolean = () => true, keep = this.keep, tolerance = 0.03): Generator<void, Road | null> {
+  simpler(code: number, allowed: (w: Way) => boolean = () => true, keep = this.keep, tolerance = 0.03): Road | null {
     const s = this.space.reach(code), old = this.whole?.at === s && this.whole.sol.cost.length === this.space.codes.length ? this.whole.sol : undefined
     const sol = this.space.solve({ allowed: a => allowed(this.ways[a]), start: s, from: old, keep, limit: this.limit ?? this.most(s) })
     // the first question is about everything at once: its answer starts the others
     this.whole ??= { at: s, sol }
     if (!this.space.possible(sol, s)) return null
-    yield
     const spend = this.spend(s, sol), limit = sol.cost[s] * (1 + tolerance), fresh = this.ways.find(w => w.id === FRESH)!
-    const small = new Road(this.shop, [fresh, ...[...spend.keys()].filter(w => w !== fresh)], keep, undefined, sol.limit), at = small.space.reach(code), banned = new Set<Way>()
-    let now = small.space.solve({ start: at, limit: sol.limit })
+    const small = this.only([fresh, ...[...spend.keys()].filter(w => w !== fresh)], s, sol, keep), at = small.space.reach(code), banned = new Set<Way>()
+    let now = small.space.solve({ start: at, limit: sol.limit, from: small.whole!.sol })
     // first whole families, then one action at a time
     const tries = [...new Set(small.ways.flatMap(w => w.kinds))].map(kind => small.ways.filter(w => w.kinds.includes(kind)))
     for (const [w, cost] of [...spend].sort((a, b) => a[1] - b[1])) if (w !== fresh && cost < sol.cost[s] * 0.15) tries.push([w])
     for (const list of tries) {
       const add = list.filter(w => !banned.has(w))
       if (!add.length) continue
-      yield
       add.forEach(w => banned.add(w))
       const less = small.space.solve({ allowed: a => !banned.has(small.ways[a]), start: at, from: now, enough: limit, limit: sol.limit })
-      if (less.cost[at] > limit) add.forEach(w => banned.delete(w)); else now = less
+      if (less.cost[at] > limit || !small.space.possible(less, at)) add.forEach(w => banned.delete(w)); else now = less
     }
-    return banned.size ? new Road(this.shop, small.ways.filter(w => !banned.has(w)), keep, undefined, sol.limit) : small
+    return small.only(small.ways.filter(w => !banned.has(w)), at, now, keep)
   }
 }
 
@@ -134,9 +133,8 @@ export class Planner {
     return this.describe(id, code)
   }
   best(code: number) {
-    const work = this.full.simpler(code)
     // two desecrated modifiers come only from the omen that corrupts
-    for (;;) { const r = work.next(); if (r.done) return this.keep('best', code, r.value) ?? (this.ways.some(ROUTES.corrupt.allowed) ? this.route('corrupt', code) : null) }
+    return this.keep('best', code, this.full.simpler(code)) ?? (this.ways.some(ROUTES.corrupt.allowed) ? this.route('corrupt', code) : null)
   }
   /**
    * The ways that differ from the cheapest one, which takes `steps`: without one of its main tools, or built around another.
@@ -148,15 +146,13 @@ export class Planner {
       // the best one already does without: it would come out again
       && !used.every(r.allowed)).map(([id, r]) => ({ id, name: r.name }))
   }
-  /** One of them. It stops at every step: hard goals take seconds, and by then the page may have moved on. */
-  route(id: string, code: number, stop: () => boolean = () => false): CraftRoute | null {
+  /** One of them. */
+  route(id: string, code: number): CraftRoute | null {
     const { allowed, core, keep } = ROUTES[id], blank = keep && !(id === 'mine' && this.state(code).fractured.length), fits = (w: Way) => allowed(w) && !(blank && w.id === 'Orb of Scouring'), mine = this.ways.filter(fits)
-    const work = this.everything && mine.every(ROUTES.best.allowed) ? this.full.simpler(code, fits, keep) : new Road(this.shop, mine, keep, undefined, this.everything?.most(this.everything.space.reach(code))).simpler(code)
-    let step = work.next()
-    while (!step.done) { if (stop()) return null; step = work.next() }
+    const road = this.everything && mine.every(ROUTES.best.allowed) ? this.full.simpler(code, fits, keep) : new Road(this.shop, mine, keep, undefined, this.everything?.most(this.everything.space.reach(code))).simpler(code)
     // one built around a tool that ends up not using it is another one
-    if (!step.value || (core && !step.value.at(code).uses.some(w => w.kinds.includes(id)))) return null
-    return this.keep(id, code, step.value)
+    if (!road || (core && !road.at(code).uses.some(w => w.kinds.includes(id)))) return null
+    return this.keep(id, code, road)
   }
 
   private state(code: number): CraftState {
@@ -287,11 +283,11 @@ export async function planner(b: any, table: PriceTable, known: Known[] = []): P
 }
 
 /** The cheapest strategy and the names of the others or, with `route`, one of the others. `known`: maps made by other workers; `tell` gets the one made here. */
-export async function craftPlan(b: any, table: PriceTable, stop: () => boolean = () => false, known: Known[] = [], tell?: (k: Known) => void): Promise<CraftPlan> {
+export async function craftPlan(b: any, table: PriceTable, known: Known[] = [], tell?: (k: Known) => void): Promise<CraftPlan> {
   if (!Array.isArray(b.wants) || !b.wants.length) throw new BadRequest('Scegli almeno un mod.')
   const p = await planner(b, table, known), item = checkItem(p.shop.t, b.item), code = readItem(p.shop, item), done = p.done(item), one = b.route === undefined ? 'best' : String(b.route)
   if (!Object.hasOwn(ROUTES, one)) throw new BadRequest('Strategia sconosciuta.')
-  const r = done ? null : one === 'best' ? p.best(code) : p.route(one, code, stop), base = p.shop.t.g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
+  const r = done ? null : one === 'best' ? p.best(code) : p.route(one, code), base = p.shop.t.g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
   if (r && one === 'best' && tell) { const map = p.share(p.key!); if (map) tell(map) }
   return { routes: r ? [r] : [], more: r && one === 'best' ? p.others(r.steps.map(s => s.id), item.mods.length > 0) : [], divPrice: table['Divine Orb'] ?? null, manual: p.manual(n => n === base || table[n] !== undefined), done }
 }

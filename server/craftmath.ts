@@ -356,8 +356,10 @@ export class Model {
     for (const h of this.drawn(all, s.junk, n >> 1)) {
       const rest = { wants: all.filter(i => !h.wants.includes(i)), junk: [s.junk[0] - h.junk[0], s.junk[1] - h.junk[1]] as [number, number] }
       const best = worth(h.wants, h.junk[0] + h.junk[1]) >= worth(rest.wants, rest.junk[0] + rest.junk[1]) ? h : rest
-      const c = this.code({ ...s, status: s.status.map((x, i) => (best.wants.includes(i) ? x : 0)), junk: best.junk })
-      out.set(c, (out.get(c) ?? 0) + h.p)
+      const status = s.status.map((x, i) => (best.wants.includes(i) ? x : 0)), at = s.mark - this.k - 1
+      // the special one may be in the half that goes
+      const stays = !s.mark ? 0 : at < 0 ? Number(best.wants.includes(s.mark - 1)) : best.junk[at] / s.junk[at]
+      for (const [mark, p] of [[s.mark, stays], [0, 1 - stays]]) if (p > 0) { const c = this.code({ ...s, status, junk: best.junk, mark }); out.set(c, (out.get(c) ?? 0) + h.p * p) }
     }
     return out
   }
@@ -447,7 +449,11 @@ export class Model {
         put(aside, code, 1 - op.odds)
       } else if (op.do === 'flux') next = null
       else if (op.do === 'reforge') next = each(c => this.reforge(c, op))
-      else if (op.do === 'either') next = each(c => { const all = op.of.map(o => this.sure(o, c)).filter(t => typeof t === 'number'); return all.length ? new Map(all.map(t => [t, 1 / all.length])) : null })
+      else if (op.do === 'either') next = each(c => { const all = op.of.map(o => this.sure(o, c)).filter(t => typeof t === 'number'), out = new Map<number, number>()
+        // two of them may be the same to the goal
+        for (const t of all) put(out, t, 1 / all.length)
+        return all.length ? out : null
+      })
       else if (op.do === 'fracture') next = each(c => {
         // a desecrated modifier can never be the one
         const s = this.state(c), out = new Map<number, number>(), n = s.count[0] + s.count[1] - (s.mark ? 1 : 0)
@@ -614,6 +620,11 @@ const shared = <T extends Int32Array | Float64Array>(x: T): T => { const out = n
 
 interface Ask { allowed?: (rule: number) => boolean; start?: number; from?: Solution; enough?: number; keep?: boolean; limit?: number; whom?: number }
 
+/** Whoever runs long work can say here that nobody waits for it any more: it stops within moments, wherever it is. */
+export const work = { dropped: () => false }
+export class Dropped extends Error {}
+const check = () => { if (work.dropped()) throw new Dropped('Richiesta annullata.') }
+
 /** Every state that can be met and what each action does there; strategies with fewer actions reuse it. */
 export class Space {
   readonly model: Model
@@ -660,6 +671,41 @@ export class Space {
     const all = <T extends Int32Array | Float64Array>(x: Pile<T>) => shared(x.data.subarray(0, x.size) as T)
     return { codes: shared(Int32Array.from(this.codes)), to: all(this.to), p: all(this.p), cut: all(this.cut), of: all(this.of), rule: all(this.rule), then: all(this.then), first: all(this.first) }
   }
+  /**
+   * What a strategy with only some of the actions (`rules`, in their new order) can meet from a state, and what is known of its
+   * costs: taken from here, where everything has been explored already.
+   */
+  part(rules: number[], start: number, sol: Solution, keep: boolean): { atlas: Atlas; at: number; sol: Solution } {
+    const T = this.to.data, P = this.p.data, C = this.cut.data, O = this.of.data, R = this.rule.data, F = this.first.data, D = this.then.data
+    const number = new Int32Array(this.rules.length).fill(-1), place = new Int32Array(this.codes.length).fill(-1), index = new Int32Array(this.of.size).fill(-1), states: number[] = []
+    rules.forEach((r, i) => { number[r] = i })
+    const meet = (s: number) => { if (place[s] < 0) { place[s] = states.length; states.push(s) } return place[s] }
+    const to = ints(), p: Pile<Float64Array> = new Pile<Float64Array>(new Float64Array(0)), cut = ints(0), of = ints(), rule = ints(), then = ints(), first = ints(0), pick: number[] = []
+    const local = (d: number): number => {
+      if (index[d] < 0) {
+        const next: number[] = []
+        for (let i = C[d]; i < C[d + 1]; i++) next.push(O[d] ? local(T[i]) : meet(T[i]))
+        next.forEach((t, i) => { to.push(t); p.push(P[C[d] + i]) })
+        cut.push(to.size); of.push(O[d]); index[d] = of.size - 1
+      }
+      return index[d]
+    }
+    // the finished item, the lost one and the white base have the first places everywhere
+    for (const s of [0, 1, 2, start]) meet(s)
+    for (let i = 0; i < states.length; i++) {
+      const s = states[i], row = rule.size
+      pick.push(-1)
+      for (let j = F[s]; j < F[s + 1]; j++) {
+        const r = number[R[j]]
+        if (r < 0 || (keep && s !== 1 && R[j] === this.fresh)) continue
+        if (j - F[s] === sol.pick[s]) pick[i] = rule.size - row
+        rule.push(r); then.push(local(D[j]))
+      }
+      first.push(rule.size)
+    }
+    const all = <T extends Int32Array | Float64Array>(x: Pile<T>) => x.data.subarray(0, x.size) as T
+    return { atlas: { codes: Int32Array.from(states, s => this.codes[s]), to: all(to), p: all(p), cut: all(cut), of: all(of), rule: all(rule), then: all(then), first: all(first) }, at: place[start], sol: { cost: Float64Array.from(states, s => sol.cost[s]), pick: Int32Array.from(pick), limit: sol.limit } }
+  }
   private id(code: number) { let i = this.at.get(code); if (i === undefined) { this.at.set(code, i = this.codes.length); this.codes.push(code) } return i }
   /** The index of a state, exploring everything that can follow it. */
   reach(code: number) { const i = this.id(this.model.finish(code)); this.grow(); return i }
@@ -688,6 +734,7 @@ export class Space {
   private grow() {
     for (let s = this.first.size - 1; s < this.codes.length; s++) {
       if (s > this.limit) throw new Error('troppi casi')
+      if (s % 256 === 0) check()
       const code = this.codes[s], add = (a: number, d: number) => { this.rule.push(a); this.then.push(d) }
       if (!this.keep) add(this.fresh, 0)
       for (let a = 0; a < this.rules.length; a++) {
@@ -736,12 +783,13 @@ export class Space {
       return sol.cost[who] < o.limit / 2 && !this.possible(sol, who) ? this.settle({ ...o, from: sol, limit: o.limit * 1e3 }) : sol
     }
     let from = o.from
-    for (const limit of LIMITS) { from = this.settle({ ...o, from, limit }); if (this.possible(from, who)) break }
+    // near the price of giving up, giving up looks as good as getting there
+    for (const limit of LIMITS) { from = this.settle({ ...o, from, limit }); if (this.possible(from, who) && from.cost[who] < limit / 2) break }
     return from!
   }
-  /** Whether a strategy always gets to the end from a state. */
+  /** Whether a strategy always gets to the end from a state, for less than the price of giving up. */
   possible(sol: Solution, s: number) {
-    if (sol.pick[s] < 0) return !s
+    if (sol.pick[s] < 0 || sol.cost[s] >= sol.limit) return !s
     if (!sol.lost) {
       const into = new Map<number, number[]>(), lost = sol.lost = new Uint8Array(sol.pick.length), queue: number[] = [], of = new Map<Outcomes, number[]>()
       for (let i = 1; i < lost.length; i++) { const a = this.action(sol, i); if (!a) { lost[i] = 1; queue.push(i) } else { const l = of.get(a.next); if (l) l.push(i); else of.set(a.next, [i]) } }
@@ -824,6 +872,7 @@ export class Space {
     }
     // rough at first: only clear gains, on costs known well enough to tell them; exact as soon as the start hardly moves
     for (let round = 0, exact = false, before = Infinity; round < 80; round++) {
+      check()
       let real = 0
       for (const v of V) real += v * v
       const b = new Float64Array(n), row = new Int32Array(n).fill(-1), used = new Set<number>()
@@ -875,10 +924,13 @@ export class Space {
     if (!start) return 0
     // a long road is a long series of independent attempts: its length has no memory
     if (steps * 300 > budget) return mean * Math.log(10)
+    let left = budget * 20
     const runs = Math.min(4000, Math.floor(budget / Math.max(1, steps))), costs = new Float64Array(runs), sums = new Map<Outcomes, Float64Array>()
     for (let r = 0; r < runs; r++) {
       let s = start, cost = 0
       while (s) {
+        // never seen, but a page that waits for ever is worse than a rough figure
+        if (!left--) return mean * Math.log(10)
         const a = this.action(sol, s)!, { to, p } = a.next
         cost += this.rules[a.rule].cost
         if (to.length === 1) { s = to[0]; continue }
