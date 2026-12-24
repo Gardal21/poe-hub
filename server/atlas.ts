@@ -2,6 +2,7 @@ import type { AtlasChoice, AtlasData, AtlasTree, Game, SavedAtlas, TreeNode } fr
 import { DAY, currentLeague } from './config.ts'
 import { db } from './db.ts'
 import { BadRequest, asGame } from './errors.ts'
+import { gameData } from './gamedata.ts'
 import { REPOE, get, kept } from './web.ts'
 
 /** Raise when the shape of what is kept changes. */
@@ -86,8 +87,9 @@ export function readDatamined(d: Datamined): AtlasTree[] {
   return trees.sort((a, b) => Number(b.id === 'atlas') - Number(a.id === 'atlas') || a.name.localeCompare(b.name))
 }
 
-/** Read again every week: patches in the middle of a league change it too. */
-const version = (g: Game) => `${currentLeague(g).id}/${FORMAT}/${Math.floor(Date.now() / 1000 / (7 * DAY))}`
+/** Patches in the middle of a league change nodes and choices: read again at every version of the game, and the tree every week anyway. */
+const patch = (g: Game) => `${currentLeague(g).id}/${FORMAT}/${gameData(g)?.version ?? ''}`
+const version = (g: Game) => `${patch(g)}/${Math.floor(Date.now() / 1000 / (7 * DAY))}`
 export async function atlasData(g: Game): Promise<AtlasData> {
   const d = await kept(`atlas-${g}`, version(g), async (): Promise<AtlasData> => ({
     trees: g === 'poe1' ? [readOfficial(await (await get(OFFICIAL, 40_000)).text())] : readDatamined(await (await get(DATAMINED, 40_000)).json() as Datamined),
@@ -112,7 +114,7 @@ export async function atlasChoice(g: Game, node: number): Promise<AtlasChoice> {
   const n = (await atlasData(g)).trees.flatMap(t => t.nodes).find(n => n.id === node)
   if (g !== 'poe2' || !n?.asks) throw new BadRequest('questo nodo non chiede di scegliere')
   const source = `https://poe2db.tw/us/${encodeURIComponent(n.name.replace(/['’]/g, '').replace(/ /g, '_'))}`
-  const c = await kept(`atlas-choice-${node}`, `${currentLeague(g).id}/${FORMAT}`, async () => readChoice(await (await get(source)).text(), node))
+  const c = await kept(`atlas-choice-${node}`, patch(g), async () => readChoice(await (await get(source)).text(), node))
   return { needs: c?.needs ?? [], options: c?.options ?? [], source }
 }
 

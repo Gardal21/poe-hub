@@ -320,7 +320,7 @@ export class Workshop {
     for (const l of small) orb('Orb of Augmentation', l.size, [], { rarity: [1] }, [{ do: 'add', draw: l.draw }], l.kinds, at(l.min))
     for (const l of big) for (const [omens, side] of sided('Coronation')) orb('Regal Orb', l.size, omens, { rarity: [1] }, [up, { do: 'add', draw: l.draw, side }], l.kinds, at(l.min))
     const plain = this.spec({}), four = (side?: Side): Op[] => (side === undefined ? [{ do: 'fill', draw: plain, totals: [[4, 1]] }] : [0, 1, 2, 3].map((i): Op => ({ do: 'add', draw: plain, side: i < 3 ? side : (1 - side) as Side })))
-    for (const [omens, side] of sided('Alchemy')) orb('Orb of Alchemy', '', omens, { rarity: [0] }, [up, ...four(side)], [], side === undefined ? undefined : `3 ${SIDE_NAMES[side]} e 1 dell'altro lato`)
+    for (const [omens, side] of sided('Alchemy')) orb('Orb of Alchemy', '', omens, { rarity: [0, 1] }, [{ do: 'clear' }, up, ...four(side)], [], side === undefined ? undefined : `3 ${SIDE_NAMES[side]} e 1 dell'altro lato`)
     for (const l of big) for (const [omens, side] of sided('Exaltation')) {
       const add: Op = { do: 'add', draw: l.draw, side }
       orb('Exalted Orb', l.size, omens, { rarity: [2] }, [add], l.kinds, at(l.min))
@@ -332,7 +332,7 @@ export class Workshop {
       orb('Chaos Orb', l.size, ['Omen of Whittling'], { rarity: [2] }, [{ do: 'remove', lowest: true }, add], [...l.kinds, 'chaos'], ['Toglie il mod di livello più basso', at(l.min)].filter(Boolean).join('. '))
     }
     for (const [omens, side] of sided('Annulment')) orb('Orb of Annulment', '', omens, { rarity: [1, 2] }, [{ do: 'remove', side }], ['annul'])
-    orb('Fracturing Orb', '', [], { rarity: [2], min: 4, unfractured: true }, [{ do: 'fracture' }], ['fracture'], 'Blocca per sempre un mod a caso')
+    orb('Fracturing Orb', '', [], { rarity: [2], loose: 4, unfractured: true }, [{ do: 'fracture' }], ['fracture'], 'Blocca per sempre un mod a caso')
 
     // the essence of the Breach leaves its modifier fractured
     const known = (family: string, kind: string, list: { name: string; mod?: RawMod }[], omens: string[], side: Side | undefined, perfect: boolean) => this.cheapest(list.flatMap(({ name: what, mod }): Way[] => {
@@ -342,7 +342,7 @@ export class Workshop {
     }))
     const essence = (names: (n: string) => boolean, omens: string[], side: Side | undefined, perfect: boolean) => known('Essenze', 'essence', this.t.data.essences.filter(e => names(e.name)).map(e => ({ name: e.name, mod: essenceMod(this.t.data, e, this.t.base.type) })), omens, side, perfect)
     // the one of the Abyss gives a mark for the bones, not a modifier
-    const mark = (n: string) => / the Abyss$/.test(n), removes = (n: string) => /^Perfect|Hysteria|Delirium|Horror|Insanity| the Breach$/.test(n)
+    const mark = (n: string) => / the Abyss$/.test(n), removes = (n: string) => /^Perfect|^Bloodbound|Hysteria|Delirium|Horror|Insanity| the (Breach|Sanguar)$/.test(n)
     out.push(...essence(n => !mark(n) && !removes(n), [], undefined, false))
     for (const [omens, side] of sided('Crystallisation')) out.push(...essence(removes, omens, side, true), ...known('Alloy', 'alloy', this.t.alloys.map(a => ({ name: a.name, mod: alloyMod(this.t.data.mods, a, this.t.base) })), omens, side, true))
     out.push(...this.bones(sided('Necromancy')), ...this.typed(big, sided('Exaltation'), up))

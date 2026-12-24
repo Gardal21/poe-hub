@@ -60,6 +60,8 @@ export interface GameState {
   unknownLeagues: { id: string; markets: number; firstSeen: string }[]
   parser: { repo: string; commit: string; date: string } | null
   engine: EngineInfo | null
+  /** a later version of Path of Building than the one installed */
+  engineNewer: string | null
 }
 export interface AppState { policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: { running: boolean; error: string | null }; games: Record<Game, GameState> }
 

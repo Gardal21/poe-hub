@@ -40,7 +40,7 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 - **Partire da un item che hai:** premi «Ho già un item» e sceglilo tra quelli addosso o da valutare, incollalo con Ctrl+Alt+C oppure scrivilo mod per mod. «Tieni» mette un suo mod tra quelli che vuoi. Se conviene ripartire da una base nuova la pagina lo dice, e mostra anche quanto costa continuare sul tuo. Negli item presi dalla build tier e mod sono ricavati dai valori: se uno è sbagliato, correggilo lì.
 - **Prezzi a mano:** bestie, alcuni omen e il Recombinator non si scambiano sul currency exchange. Sotto la strategia puoi scrivere quanto ti costano: senza prezzo non vengono usati. Il Recombinator parte da 0, perché consuma solo polvere e oro. I prezzi restano nel browser.
 - **Banco di prova:** usa le orb su un item finto e tiene il conto della spesa. "Adesso conviene" dice la mossa giusta per quell'item, qualunque cosa sia uscita.
-- **I pesi di PoE 2 sono stime.** GGG non li pubblica: l'hub usa quelle di [poe2db](https://poe2db.tw/us/), scaricate una volta per versione. Dove manca anche la stima c'è un peso tipico, segnato con "?". Se il sito non risponde, ogni tier conta uguale e la pagina lo dice. I pesi di PoE 1 vengono dai dati di gioco.
+- **I pesi di PoE 2 sono stime.** GGG non li pubblica: l'hub usa quelle di [poe2db](https://poe2db.tw/us/), scaricate una volta per patch. Dove manca anche la stima c'è un peso tipico, segnato con "?". Se il sito non risponde, ogni tier conta uguale e la pagina lo dice. I pesi di PoE 1 vengono dai dati di gioco.
 - In PoE 1 si assume che un raro abbia 4, 5 o 6 mod in rapporto 8:3:1 e che metà delle Alteration dia due mod. La seconda non ha una fonte. Ogni orb Eldritch conta anche un Lesser Ember o Ichor.
 - **Altre stime del crafting:**
   - Mod dell'Abyss (PoE 2): i pesi non sono pubblici, contano tutti uguali.
@@ -63,8 +63,8 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 
 1. Apri l'hub qualche ora dopo il lancio: se la lega compare nei dati GGG, premi "Rendila la lega attuale" nella sezione Lega.
 2. Aggiorna il lettore di item: `npm run vendor`, `npm test`, `npm run build`.
-3. Aspetta che Path of Building pubblichi la versione della lega, poi in Lega premi "Cerca aggiornamenti" e lancia `npm test`. In Build crea una copia sull'albero nuovo.
-4. Ricontrolla le regole di crafting scritte a mano in `server/craftways.ts`: costi Harvest (`HARVEST`), numero di mod dei rari (`RARE`) e dei magici (`MAGIC`), livelli minimi delle orb di PoE 2, omen e ossa (`poe2()`, `bones()`), blocchi al banco ed Eldritch (`poe1()`), influenze, Veiled, bestie e Recombinator. Se poe2db cambia pagine, i nomi sono in `weightPage` (`server/craftdata.ts`).
+3. Aspetta che Path of Building pubblichi la versione della lega, poi in Lega premi "Cerca aggiornamenti" e lancia `npm test`. Fallo anche dopo le patch di metà lega, che cambiano nodi e mod: la sezione Lega ti avvisa quando esce una versione nuova. In Build crea una copia sull'albero nuovo.
+4. Ricontrolla le regole di crafting scritte a mano in `server/craftways.ts` (e in `server/craft.ts` le classi di item che il gioco non ha ancora, come gli artigli di PoE 2): costi Harvest (`HARVEST`), numero di mod dei rari (`RARE`) e dei magici (`MAGIC`), livelli minimi delle orb di PoE 2, omen e ossa (`poe2()`, `bones()`), blocchi al banco ed Eldritch (`poe1()`), influenze, Veiled, bestie e Recombinator. Se poe2db cambia pagine, i nomi sono in `weightPage` (`server/craftdata.ts`).
 5. Rivedi `chase.json`: è la lista degli unici troppo cari per i livelli "Economico" e "Buono".
 6. In Build togli le build di confronto della lega passata e aggiungine di nuove, poi ricalcola il BiS.
 7. Nella sezione Lega guarda gli item spariti e nuovi, poi conferma o archivia le strategie.
@@ -81,8 +81,8 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 
 - Prezzi: [currency exchange API](https://www.pathofexile.com/developer/docs/reference) ufficiale GGG.
 - Nomi e immagini degli item, fossili e costi del banco: [RePoE](https://repoe-fork.github.io). Dati e immagini appartengono a Grinding Gear Games. Le immagini si scaricano quando servono e restano in `data/art`.
-- Albero dell'atlas: per PoE 1 la pagina del [sito ufficiale](https://www.pathofexile.com/fullscreen-atlas-skill-tree), per PoE 2 RePoE. Si scaricano una volta alla settimana e a ogni lega.
-- Pesi stimati dei mod, Alloy e scelte dei nodi dell'atlas di PoE 2: [poe2db](https://poe2db.tw/us/), contenuti con licenza [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). L'hub scarica una pagina per tipo di base, una volta per versione, e una per ogni nodo con una scelta che apri; le tiene in `data/`. Non è nel repository.
+- Albero dell'atlas: per PoE 1 la pagina del [sito ufficiale](https://www.pathofexile.com/fullscreen-atlas-skill-tree), per PoE 2 RePoE. Si scaricano una volta alla settimana e a ogni patch del gioco.
+- Pesi stimati dei mod, Alloy e scelte dei nodi dell'atlas di PoE 2: [poe2db](https://poe2db.tw/us/), contenuti con licenza [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). L'hub scarica una pagina per tipo di base, una volta per patch, e una per ogni nodo con una scelta che apri; le tiene in `data/`. Non è nel repository.
 - Lettore di item: [Awakened PoE Trade](https://github.com/SnosMe/awakened-poe-trade) e [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), licenza MIT. In `vendor/` ci sono copie non modificate: non vanno cambiate a mano.
 - Calcoli, mod e pesi: [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) e la versione [PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2), licenza MIT. In `engine/` ci sono copie non modificate; `engine-src/` contiene il programma che le fa girare senza finestra. Su Linux `engine/luajit` è [LuaJIT](https://luajit.org), licenza MIT, compilato dai sorgenti ufficiali.
 - Le tue strategie, sessioni, build e upgrade sono in `data/hub.db`: è il file da salvare in un backup.

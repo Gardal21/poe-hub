@@ -41,6 +41,8 @@ export type Op =
 
 export interface Needs {
   rarity: Rarity[]; min?: number; unfractured?: boolean
+  /** at least this many modifiers that a Fracturing Orb could pick: in PoE 2 a desecrated one does not count */
+  loose?: number
   /** exactly this many modifiers on a side */
   count?: [Side, number]
   /** a side with a free slot */
@@ -134,7 +136,7 @@ export class Model {
 
   fits(n: Needs, code: number) {
     const s = this.state(code)
-    return n.rarity.includes(s.rarity) && (!n.unfractured || !s.fractured) && s.count[0] + s.count[1] >= (n.min ?? 0)
+    return n.rarity.includes(s.rarity) && (!n.unfractured || !s.fractured) && s.count[0] + s.count[1] >= (n.min ?? 0) && s.count[0] + s.count[1] - (s.mark ? 1 : 0) >= (n.loose ?? 0)
       && (!n.count || s.count[n.count[0]] === n.count[1]) && (n.room === undefined || s.count[n.room] < 3)
       && (n.marked === undefined || n.marked === !!s.mark) && (n.zone === undefined || n.zone === s.zone)
       && (!n.lacks || n.lacks.every(i => !s.status[i])) && (!n.misses || n.misses.some(i => !s.status[i] && s.count[this.sides[i]] < this.cap(s))) && (!n.clean || (!s.junk[0] && !s.junk[1] && s.status.some(Boolean)))

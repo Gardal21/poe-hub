@@ -2,12 +2,15 @@ import type { CraftBase, CraftPart, CraftPool, CraftSeries, CraftTier, Game, Wan
 import { alloyMod, alloys, benchCost, benchCosts, craftData, fossils, poe2Weights, weightKey, type Alloy, type BenchCosts, type Cost, type CraftData, type Fossil, type RawBase, type RawMod, type Weights } from './craftdata.ts'
 import { junkLeft, type Draw, type Levels, type Side } from './craftmath.ts'
 import { BadRequest, asGame } from './errors.ts'
+import { gameData } from './gamedata.ts'
 
 const GEAR = new Set(['Amulet', 'Ring', 'Belt', 'Quiver', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Focus', 'Bow', 'Crossbow', 'Claw', 'Dagger', 'Wand', 'Sceptre', 'Staff', 'Spear', 'Flail', 'Talisman', 'Trap',
   'One Handed Axe', 'Two Handed Axe', 'One Handed Mace', 'Two Handed Mace', 'One Handed Sword', 'Two Handed Sword', 'One Hand Axe', 'Two Hand Axe', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword'])
+/** The files of PoE 2 have claws, the game does not: no skill uses them and nobody finds one. */
+const craftable = (g: Game, type: string) => GEAR.has(type) && !(g === 'poe2' && type === 'Claw')
 
 export async function craftBases(g: Game): Promise<CraftBase[]> {
-  return (await craftData(g)).bases.filter(b => GEAR.has(b.type)).map(b => ({ name: b.name, type: b.type, subType: b.subType, level: b.level, implicit: Array.isArray(b.implicit) ? b.implicit : [], quality: !!b.quality }))
+  return (await craftData(g)).bases.filter(b => craftable(g, b.type)).map(b => ({ name: b.name, type: b.type, subType: b.subType, level: b.level, implicit: Array.isArray(b.implicit) ? b.implicit : [], quality: !!b.quality }))
     .sort((a, b) => a.type.localeCompare(b.type) || b.level - a.level || a.name.localeCompare(b.name))
 }
 
@@ -128,15 +131,16 @@ function elevated(mods: RawMod[], tags: string[], ilvl: number): Series[] {
 
 export async function target(b: any): Promise<Target> {
   const g = asGame(b.game), data = await craftData(g)
-  const base = data.bases.find(x => x.name === b.base && GEAR.has(x.type))
+  const base = data.bases.find(x => x.name === b.base && craftable(g, x.type))
   if (!base) throw new BadRequest('Scegli una base.')
   const ilvl = Number(b.ilvl)
   if (!(ilvl >= 1 && ilvl <= 100)) throw new BadRequest('Il livello item va da 1 a 100.')
-  const o: TargetOptions = {}
+  // what comes from the web can change with a patch before Path of Building does
+  const o: TargetOptions = {}, version = `${data.version}/${gameData(g)?.version ?? ''}`
   if (g === 'poe1') {
-    [o.fossils, o.costs] = await Promise.all([fossils(data.version), benchCosts(data.version)])
+    [o.fossils, o.costs] = await Promise.all([fossils(version), benchCosts(version)])
     o.influences = (Array.isArray(b.influences) ? b.influences : []).map(String); o.later = !!b.later
-  } else [o.estimate, o.alloys] = await Promise.all([poe2Weights(base, data.version), alloys(data.version)])
+  } else [o.estimate, o.alloys] = await Promise.all([poe2Weights(base, version), alloys(version)])
   return buildTarget(g, data, base, ilvl, o)
 }
 
