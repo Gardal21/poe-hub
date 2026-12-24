@@ -322,7 +322,8 @@ export async function craftPlay(b: any, table: PriceTable, rnd: () => number = M
     if (!w || !act(w)) throw new BadRequest('Questa orb non si può usare sull\'item com\'è adesso.')
   }
   const code = readItem(shop, item), seen = new Set<string>()
-  const done = p.done(item), a = planned && !done ? p.advise(route, item) : null
+  // without a strategy to follow it would have to look for one, as long as the page does when asked
+  const done = p.done(item), a = planned && !done && (Array.isArray(b.steps) || b.action === 'auto') ? p.advise(route, item) : null
   return {
     item, done, advice: a && { way: a.way, chance: a.chance, left: a.left }, log, used, spent: shop.parts([...spent]),
     ways: shop.ways.filter(w => shop.model.fits(w.needs, code) && !seen.has(w.id) && seen.add(w.id)).map(w => p.show(w)),

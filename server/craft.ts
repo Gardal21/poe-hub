@@ -96,10 +96,20 @@ export const emotionsOf = (data: CraftData, base: RawBase) => (data.emotions ?? 
 })
 export const essenceMod = (data: CraftData, e: CraftData['essences'][number], type: string) => { const id = e.mods[ESSENCE_CLASS[type] ?? type] ?? e.mods[type]; return data.mods.find(m => m.source === 'Item' && m.id === id) }
 
-/** Every essence with what it adds to the base: those that Path of Building does not have yet are read from the web. */
-export const essencesOf = (t: Pick<Target, 'data' | 'base' | 'alloys'>): { name: string; mod: RawMod }[] => {
-  const known = t.data.essences.map(e => ({ name: e.name, mod: essenceMod(t.data, e, t.base.type) })), names = new Set(known.map(e => e.name))
-  return [...known, ...t.alloys.filter(a => isEssence(a.name) && !names.has(a.name)).map(a => ({ name: a.name, mod: alloyMod(t.data.mods, a, t.base) }))].filter((e): e is { name: string; mod: RawMod } => !!e.mod)
+/** What the game shows of the essences that give one of several modifiers, and which ones those are. */
+const SHOWN: Record<string, RegExp> = {
+  EssenceDisplayAttributes1: /^\+\(9-12\) to (Strength|Dexterity|Intelligence)$/, EssenceDisplayAttributes2: /^\+\(17-20\) to (Strength|Dexterity|Intelligence)$/, EssenceDisplayAttributes3: /^\+\(25-27\) to (Strength|Dexterity|Intelligence)$/,
+  EssenceDisplayAttributes5: /^\(7-10\)% increased (Strength|Dexterity|Intelligence)$/,
+  EssenceDisplayDefences1: /^\(27-42\)% increased (Armour|Evasion|Energy Shield)/, EssenceDisplayDefences2: /^\(56-67\)% increased (Armour|Evasion|Energy Shield)/, EssenceDisplayDefences3: /^\(68-79\)% increased (Armour|Evasion|Energy Shield)/,
+}
+/** Every essence with what it adds to the base, one of these at random when they are more. Those that Path of Building does not have yet are read from the web. */
+export const essencesOf = (t: Pick<Target, 'data' | 'base' | 'alloys' | 'tags'>): { name: string; mods: RawMod[] }[] => {
+  const several = (e: CraftData['essences'][number]) => {
+    const id = e.mods[ESSENCE_CLASS[t.base.type] ?? t.base.type] ?? '', shape = SHOWN[id], own = id.endsWith('5')
+    return shape ? t.data.mods.filter(m => m.source === 'Item' && m.text.length === 1 && shape.test(m.text[0]) && (own ? m.id.startsWith('Essence') : spawnWeight(m, t.tags) > 0)) : []
+  }
+  const known = t.data.essences.map(e => { const one = essenceMod(t.data, e, t.base.type); return { name: e.name, mods: one ? [one] : several(e) } }), names = new Set(known.map(e => e.name))
+  return [...known, ...t.alloys.filter(a => isEssence(a.name) && !names.has(a.name)).map(a => ({ name: a.name, mods: [alloyMod(t.data.mods, a, t.base)].filter(m => !!m) }))].filter(e => e.mods.length)
 }
 
 export interface TargetOptions { influences?: string[]; later?: boolean; fossils?: Fossil[]; alloys?: Alloy[]; costs?: BenchCosts; estimate?: { url: string; weights: Weights } | null }
@@ -120,7 +130,7 @@ export function buildTarget(g: Game, data: CraftData, base: RawBase, ilvl: numbe
     const any = series(mods.map(m => ({ ...m, level: 1, keys: ['*'], weights: [1], mulKeys: [], muls: [] })), new Set(['*']), ilvl, source)
     list.push(...any.map(s => ({ ...s, tiers: s.tiers.map(x => ({ ...x, weight: 0 })), by: [...new Set(all.filter(x => s.tiers.some(t => t.id === x.mod?.id)).map(x => x.name))] })))
   }
-  given('essence', essencesOf({ data, base, alloys: o.alloys ?? [] }))
+  given('essence', essencesOf({ data, base, tags, alloys: o.alloys ?? [] }).flatMap(e => e.mods.map(mod => ({ name: e.name, mod }))))
   if (g === 'poe1') {
     list.push(...series(data.mods.filter(m => m.source === 'Veiled'), tags, ilvl, 'veiled'))
     list.push(...elevated(data.mods, influences.map(x => base.influence![x]), ilvl))
@@ -196,7 +206,7 @@ export async function craftPool(b: any, table: PriceTable): Promise<CraftPool> {
       return { ...s, ...(otherworldly ? { by: ['Altered Collarbone'] } : {}), tiers: s.tiers.map(({ id: _, before: __, ...x }) => x), above: s.above.map(({ id: _, before: __, ...x }) => x), bench: line ? { text: line.text, cost: line.cost } : null }
     }),
     bench: bench.map(({ group: _, ...m }) => m),
-    essences: essencesOf(t).map(({ name, mod: m }) => ({ name, side: m.type, text: m.text.join(' / '), price: price(name) })).sort((a, b2) => a.side.localeCompare(b2.side) || a.name.localeCompare(b2.name)),
+    essences: essencesOf(t).map(({ name, mods }) => ({ name, side: mods[0].type, text: mods.map(m => m.text.join(' / ')).join(' oppure '), price: price(name) })).sort((a, b2) => a.side.localeCompare(b2.side) || a.name.localeCompare(b2.name)),
     weights: t.weights, most: t.base.type === 'Jewel' ? 2 : 3,
   }
 }

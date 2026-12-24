@@ -33,6 +33,10 @@ const CATALYSTS: [string, string[], string][] = [
 export const CATALYST_USES = 20
 const LORD_OMENS: Record<string, string> = { ulaman: 'Omen of the Sovereign', amanamu: 'Omen of the Liege', kurgal: 'Omen of the Blackblooded' }
 const RESONATORS = ['Primitive Chaotic Resonator', 'Potent Chaotic Resonator', 'Powerful Chaotic Resonator']
+/** The element each one gives. Lightning, Cold and Fire come from one another, Chaos from all three. */
+const FLUXES: Record<string, string> = { 'Blazing Flux': 'Fire', 'Chilling Flux': 'Cold', 'Crackling Flux': 'Lightning', 'Void Flux': 'Chaos' }
+/** The element of a modifier that gives one resistance, plain or maximum, when it is among these. */
+export const resists = (text: string[], among: string[]) => { const e = text.length === 1 ? text[0].match(/ to (?:Maximum )?(Fire|Cold|Lightning|Chaos) Resistance$/)?.[1] : undefined; return e && among.includes(e) ? e : undefined }
 /** What marks a modifier to be reforged: for weapons and quivers, for armour and belts, for amulets and rings. Plain, Greater and Perfect. */
 const MARKS = [['Crimson Iron', 'Sanguine Iron', 'Sovereign Iron'], ['Scarlet Hide', 'Incurable Hide', 'Undying Hide'], ['Vermilion Gold', 'Auric Gold', 'Eternal Gold']]
 const ARMOUR = new Set(['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Tower Shield', 'Crest Shield', 'Targe', 'Buckler', 'Focus'])
@@ -133,7 +137,7 @@ export class Workshop {
   private cheapest(list: Way[]): Way[] {
     const best = new Map<string, Way>(), unknown = new Set<Way>()
     for (const w of list) {
-      const g = w.ops.find(o => o.do === 'give')!, key = g.want < 0 || !g.good ? '' : `${g.want}`
+      const all = w.ops.flatMap(o => (o.do === 'give' ? [o] : o.do === 'either' ? o.of : [])), useful = all.filter(g => g.want >= 0 && g.good).map(g => g.want), key = useful.length ? [all.length, ...useful].join() : ''
       if (!key) continue
       // kept so that the plan can say it had to do without
       if (this.cost(w) === null) unknown.add(w)
@@ -341,17 +345,17 @@ export class Workshop {
     orb('Fracturing Orb', '', [], { rarity: [2], loose: 4, unfractured: true }, [{ do: 'fracture' }], ['fracture'], 'Blocca per sempre un mod a caso')
 
     // the essence of the Breach leaves its modifier fractured
-    const known = (family: string, kind: string, list: { name: string; mod?: RawMod }[], omens: string[], side: Side | undefined, perfect: boolean) => this.cheapest(list.flatMap(({ name: what, mod }): Way[] => {
-      if (!mod) return []
-      const breach = / the Breach$/.test(what), give = { ...this.give(mod), ...(breach ? { fractured: true } : {}) }, name = [what, ...omens].join(' + ')
-      return [{ id: name, family, label: name, parts: [[what, 1], ...omens.map((o): [string, number] => [o, 1])], needs: { rarity: [perfect ? 2 : 1], ...(breach ? { unfractured: true } : {}) }, ops: perfect ? [{ do: 'remove', side, room: give.side }, give] : [up, give], kinds: [kind, ...(omens.length ? ['omen'] : [])], note: `${perfect ? 'Toglie un mod, poi aggiunge' : 'Da magico a raro, con'} ${mod.text.join(' / ')}${breach ? ', fratturato' : ''}` }]
+    const known = (family: string, kind: string, list: { name: string; mods: RawMod[] }[], omens: string[], side: Side | undefined, perfect: boolean) => this.cheapest(list.map(({ name: what, mods }): Way => {
+      const breach = / the Breach$/.test(what), gives = mods.map(m => ({ ...this.give(m), ...(breach ? { fractured: true } : {}) })), give: Op = gives.length > 1 ? { do: 'either', of: gives } : gives[0], name = [what, ...omens].join(' + ')
+      return { id: name, family, label: name, parts: [[what, 1], ...omens.map((o): [string, number] => [o, 1])], needs: { rarity: [perfect ? 2 : 1], ...(breach ? { unfractured: true } : {}) }, ops: perfect ? [{ do: 'remove', side, room: gives[0].side }, give] : [up, give], kinds: [kind, ...(omens.length ? ['omen'] : [])], note: `${perfect ? 'Toglie un mod, poi aggiunge' : 'Da magico a raro, con'} ${mods.map(m => m.text.join(' / ')).join(' oppure ')}${breach ? ', fratturato' : ''}` }
     }))
     const all = essencesOf(this.t), essence = (names: (n: string) => boolean, omens: string[], side: Side | undefined, perfect: boolean) => known('Essenze', 'essence', all.filter(e => names(e.name)), omens, side, perfect)
     // the one of the Abyss gives a mark for the bones, not a modifier
     const mark = (n: string) => / the Abyss$/.test(n), removes = (n: string) => /^Perfect|^Bloodbound|Hysteria|Delirium|Horror|Insanity| the (Breach|Sanguar)$/.test(n)
     out.push(...essence(n => !mark(n) && !removes(n), [], undefined, false))
-    for (const [omens, side] of sided('Crystallisation')) out.push(...essence(removes, omens, side, true), ...known('Alloy', 'alloy', this.t.alloys.filter(a => !isEssence(a.name)).map(a => ({ name: a.name, mod: alloyMod(this.t.data.mods, a, this.t.base) })), omens, side, true))
+    for (const [omens, side] of sided('Crystallisation')) out.push(...essence(removes, omens, side, true), ...known('Alloy', 'alloy', this.t.alloys.filter(a => !isEssence(a.name)).map(a => ({ name: a.name, mods: [alloyMod(this.t.data.mods, a, this.t.base)].filter(m => !!m) })).filter(a => a.mods.length), omens, side, true))
     if (jewel) out.push(...this.emotions())
+    for (const [name, to] of Object.entries(FLUXES)) if (this.t.list.some(s => s.source === 'normal' && resists(s.tiers[0].text, [to]))) out.push({ id: name, family: 'Flux', label: name, parts: [[name, 1]], needs: { rarity: [1, 2], min: 1 }, ops: [{ do: 'flux', to }], kinds: ['flux'], extra: true, note: `Una resistenza ${to === 'Chaos' ? 'elementale' : 'a un altro elemento'} a caso diventa ${to} Resistance, dello stesso tier` })
     out.push(...this.forge(), ...this.bones(sided('Necromancy')), ...this.typed(big, sided('Exaltation'), up))
     return out
   }
@@ -384,8 +388,7 @@ export class Workshop {
       const gives = e.mods.map(m => ({ ...this.give(m), crafted: true }))
       return { id: e.name, family: 'Liquid Emotion', label: e.name, parts: [[e.name, 1]], needs: { rarity: [2], uncrafted: true }, ops: [{ do: 'remove', ...(gives.length > 1 ? {} : { room: gives[0].side }) }, ...(gives.length > 1 ? [{ do: 'either', of: gives } as Op] : gives)], kinds: ['emotion'], note: `Toglie un mod, poi aggiunge ${e.mods.map(m => m.text.join(' / ')).join(' oppure ')}. Il mod è Crafted: ce ne può essere uno solo` }
     })
-    const one = all.filter(w => w.ops[1].do === 'give'), two = all.filter(w => w.ops[1].do === 'either')
-    return [...this.cheapest(one), ...two.map(w => ({ ...w, extra: !(w.ops[1] as Extract<Op, { do: 'either' }>).of.some(o => o.want >= 0 && o.good) }))]
+    return this.cheapest(all)
   }
 
   /** Bones of the Abyss: they add a modifier to choose among three. */
@@ -418,7 +421,9 @@ export class Workshop {
   /** Exalted Orbs that look for a type: with catalysts on jewellery, or with a type already on the item. */
   private typed(sizes: { size: string; draw: number; min: number; kinds: string[] }[], sides: [string[], Side | undefined][], up: Op): Way[] {
     const out: Way[] = [], wanted = this.wants.map(this.series), cost = (names: string[], more: Cost = []): Cost => [...names.map((n): [string, number] => [n, 1]), ...more]
-    if (['Amulet', 'Ring'].includes(this.t.base.type)) for (const [name, types, catalyst] of CATALYSTS) {
+    const jewel = this.t.base.type === 'Jewel'
+    if (jewel || ['Amulet', 'Ring'].includes(this.t.base.type)) for (const [name, types, plain] of CATALYSTS) {
+      const catalyst = jewel ? `Refined ${plain}` : plain
       const helped = wanted.flatMap((s, i) => (s.source === 'normal' && s.tags.some(x => types.includes(x)) ? [i] : [])), on = (side?: Side) => helped.filter(i => side === undefined || sideOf(wanted[i]) === side)
       for (const l of sizes) for (const [omens, side] of sides) {
         const names = [`${l.size}Exalted Orb`, ...omens, 'Omen of Catalysing Exaltation']

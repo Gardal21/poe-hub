@@ -2,7 +2,7 @@ import type { CraftItem, CraftMod } from '../shared/types.ts'
 import { keyOf, sideOf, type Series } from './craft.ts'
 import type { Cost, RawMod } from './craftdata.ts'
 import { LOST, RECOMBINED, type Op, type Side } from './craftmath.ts'
-import { FRESH, type Spare, type Way, type Workshop } from './craftways.ts'
+import { FRESH, resists, type Spare, type Way, type Workshop } from './craftways.ts'
 
 /** The state of an item with respect to the goal. */
 export function readItem(shop: Workshop, item: CraftItem): number {
@@ -89,7 +89,16 @@ export function play(shop: Workshop, way: Way, item: CraftItem, rnd: () => numbe
       if (!gone) return null
       last = gone; mods = mods.filter(m => m !== gone)
     } else if (op.do === 'fracture') { const m = pick(mods.filter(x => !x.special), () => 1, rnd)!; mods = mods.map(x => (x === m ? { ...x, fractured: true } : x)) }
-    else if (op.do === 'reforge') {
+    else if (op.do === 'flux') {
+      const other = ['Fire', 'Cold', 'Lightning'].filter(e => e !== op.to), m = pick(mods.filter(x => !x.fractured && resists(x.text, other)), () => 1, rnd)
+      if (!m) return null
+      // chaos has fewer tiers, and lower ones
+      const low = (n: number) => (op.to === 'Chaos' ? [4, 8, 12, 16, 16, 20, 20, 24][Math.min(7, Math.floor((n - 6) / 5))] ?? 4 : n), text = m.text[0].replace(/(Fire|Cold|Lightning) Resistance$/, `${op.to} Resistance`)
+      const number = Number(text.match(/\d+/)![0]), least = /Maximum/.test(text) ? number : low(number)
+      const s = list.find(x => x.source === 'normal' && x.side === m.side && resists(x.tiers[0].text, [op.to]) && /Maximum/.test(x.tiers[0].text[0]) === /Maximum/.test(text)), i = s ? s.tiers.findIndex(y => Number(y.text[0].match(/\d+/)![0]) <= least) : -1
+      if (s && mods.some(x => x !== m && x.group === s.group)) return null
+      mods = mods.map(x => (x !== m ? x : s && i >= 0 ? onItem(s, i) : { ...m, key: `flux|${text}`, group: `flux|${text}`, tier: 0, text: [text] }))
+    } else if (op.do === 'reforge') {
       for (const side of [0, 1] as const) {
         const gone = mods.filter(m => sideOf(m) === side && !good(m) && !m.fractured).sort((a, b) => useless(b) - useless(a)).slice(0, op.marks[side])
         if (gone.length < op.marks[side]) return null

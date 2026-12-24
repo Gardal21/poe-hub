@@ -49,6 +49,18 @@ describe('PoE 2', () => {
     expect(i.mods[1].lines[0]).toMatchObject({ text: '9% increased Attack Speed', value: 9, min: 8, max: 10, quality: 0.5 })
     expect(externalLinks('poe2', i)[2].url).toBe('https://poe2db.tw/us/Rider_Bow')
   })
+  it('reads the modifiers of a base or a unique newer than its tables, and keeps their names', async () => {
+    const known = await parseItem('poe2', BOW_POE2), as = (change: (t: string) => string) => parseItem('poe2', change(BOW_POE2)), next = await as(t => t.replace('Rider Bow', 'Never Seen Bow'))
+    expect(next).toMatchObject({ base: 'Never Seen Bow', rarity: 'Rare', itemLevel: 80, unknown: [] })
+    expect(next.mods).toEqual(known.mods)
+    expect(next.tradeStats).toEqual(known.tradeStats)
+    expect(next.rawText).toContain('Never Seen Bow')
+    const magic = await parseItem('poe2', 'Item Class: Sceptres\nRarity: Magic\nVoid Moon Sceptre of the Newt\n--------\nItem Level: 80\n--------\n{ Suffix Modifier "of the Newt" (Tier: 1) }\n+10(5-12) to Strength')
+    expect(magic).toMatchObject({ base: 'Void Moon Sceptre', rarity: 'Magic' })
+    const unique = await parseItem('poe2', 'Item Class: Rings\nRarity: Unique\nNot Yet Known\nUnheard Ring\n--------\nItem Level: 80\n--------\n{ Unique Modifier }\n+10(5-12) to Strength')
+    expect(unique).toMatchObject({ name: 'Not Yet Known', base: 'Unheard Ring', rarity: 'Unique' })
+    await expect(parseItem('poe2', 'Item Class: Stackable Currency\nRarity: Currency\nNew Orb\n--------\nStack Size: 1/10')).rejects.toThrow('non riconosciuto')
+  })
 })
 
 it('rejects text that is not an item', async () => {

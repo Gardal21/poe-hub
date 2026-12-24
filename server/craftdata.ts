@@ -19,8 +19,15 @@ export function classNow(b: Pick<RawBase, 'type' | 'tags'>) {
   return b.tags.includes('buckler') ? 'Buckler' : b.tags.includes('str_dex_armour') ? 'Targe' : b.tags.includes('str_int_armour') ? 'Crest Shield' : 'Tower Shield'
 }
 
-/** Raise when engine.lua changes what craftdata returns. */
-const FORMAT = 7
+/** What a patch put in the pool and Path of Building does not have yet: patch 1.0.1, from the game data read by RePoE. */
+const LATE: RawMod[] = ([['PuppetMasterChance1', 'of Manipulation', 55, '(20-35)'], ['PuppetMasterChance2', 'of the Master', 75, '(36-50)']] as const).map(([id, affix, level, roll]) => ({
+  id, source: 'Item', type: 'Suffix', affix, level, text: [`${roll}% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill`],
+  group: 'MinionGainPuppetMasterOnCommand', stats: 'puppetmasterchance', keys: ['sceptre', 'default'], weights: [1, 0], tags: ['minion'],
+}))
+LATE.push({ id: 'EssenceGrantedPassive', source: 'Item', type: 'Prefix', affix: "Essence's", level: 1, text: ['Allocates a random Notable Passive Skill'], group: 'EssenceGrantedPassive', stats: 'essencegrantedpassive', keys: ['default'], weights: [0] })
+
+/** Raise when engine.lua changes what craftdata returns, or this file what it adds. */
+const FORMAT = 9
 const cache: Partial<Record<Game, CraftData>> = {}
 export async function craftData(g: Game): Promise<CraftData> {
   const info = engineInfo(g), version = `${info?.commit}/${FORMAT}`
@@ -32,7 +39,10 @@ export async function craftData(g: Game): Promise<CraftData> {
     if (d.version === version) return cache[g] = d
   }
   const d: CraftData = { ...await ask(g, { cmd: 'craftdata' }), version }
-  if (g === 'poe2') for (const b of d.bases) b.type = classNow(b)
+  if (g === 'poe2') {
+    for (const b of d.bases) b.type = classNow(b)
+    d.mods.push(...LATE.filter(m => !d.mods.some(x => x.source === m.source && x.id === m.id)))
+  }
   fs.writeFileSync(file, JSON.stringify(d))
   return cache[g] = d
 }

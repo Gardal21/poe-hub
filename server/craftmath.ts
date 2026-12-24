@@ -23,6 +23,8 @@ export type Op =
   /** one of two known modifiers, whichever finds a free slot on its side */
   | { do: 'either'; of: Extract<Op, { do: 'give' }>[] }
   | { do: 'fracture' }
+  /** a resistance to another element becomes one to this: which resistances an item has is known only to the simulator */
+  | { do: 'flux'; to: string }
   /** `marks` prefixes and suffixes chosen by the player become others of the same side, all fractured. The ones that go are those with a tier too low, then the others that are not wanted */
   | { do: 'reforge'; draw: number; marks: [number, number] }
   | { do: 'craft'; wants: number[]; texts: string[]; meta?: string }
@@ -443,7 +445,8 @@ export class Model {
       } else if (op.do === 'become') {
         next = new Map(this.spares[op.item].map(([c, p]) => [c, p * op.odds]))
         put(aside, code, 1 - op.odds)
-      } else if (op.do === 'reforge') next = each(c => this.reforge(c, op))
+      } else if (op.do === 'flux') next = null
+      else if (op.do === 'reforge') next = each(c => this.reforge(c, op))
       else if (op.do === 'either') next = each(c => { const all = op.of.map(o => this.sure(o, c)).filter(t => typeof t === 'number'); return all.length ? new Map(all.map(t => [t, 1 / all.length])) : null })
       else if (op.do === 'fracture') next = each(c => {
         // a desecrated modifier can never be the one

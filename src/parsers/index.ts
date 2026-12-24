@@ -44,10 +44,40 @@ export function rollQuality(r: { value: number; min: number; max: number } | und
   return Math.min(1, Math.max(0, better < 0 ? 1 - q : q))
 }
 
+/** By class, a base the parser of PoE 2 has always known. */
+const KNOWN: Record<string, string> = {
+  Amulets: 'Crimson Amulet', Belts: 'Rawhide Belt', Rings: 'Lazuli Ring', Quivers: 'Broadhead Quiver', Foci: 'Twig Focus', Helmets: 'Rusted Greathelm', 'Body Armours': 'Rusted Cuirass', Gloves: 'Stocky Mitts', Boots: 'Rough Greaves',
+  Shields: 'Splintered Tower Shield', 'Tower Shields': 'Splintered Tower Shield', 'Crest Shields': 'Blazon Crest Shield', Targes: 'Hardwood Targe', Bucklers: 'Leather Buckler', Wands: 'Withered Wand', Staves: 'Ashen Staff', Sceptres: 'Rattling Sceptre', Quarterstaves: 'Wrapped Quarterstaff', Bows: 'Crude Bow', Crossbows: 'Makeshift Crossbow', Spears: 'Hardwood Spear',
+  'One Hand Maces': 'Wooden Club', 'Two Hand Maces': 'Felled Greatclub', 'One Hand Swords': 'Shortsword', 'Two Hand Swords': 'Corroded Longsword', 'One Hand Axes': 'Dull Hatchet', 'Two Hand Axes': 'Splitting Greataxe', Daggers: 'Glass Shank', Flails: 'Splintered Flail', Talismans: 'Changeling Talisman', Traps: 'Basket Trap', Jewels: 'Ruby',
+}
+/**
+ * A patch brings bases and uniques that the parser does not know yet, and it refuses the whole item. Its modifiers are read
+ * in the place of a base of the same class, then the item gets its own names back.
+ */
+function disguise(text: string) {
+  const lines = text.split(/\r?\n/), at = lines.findIndex(l => l.startsWith('Rarity: ')), end = lines.findIndex(l => /^-{8}$/.test(l)), rarity = lines[at]?.slice(8), known = KNOWN[text.match(/^Item Class: (.+)$/m)?.[1].trim() ?? '']
+  if (at < 0 || !known || !['Normal', 'Magic', 'Rare', 'Unique'].includes(rarity) || end - at < 2 || end - at > 3) return null
+  const named = end - at === 3, affix = (side: string) => text.match(new RegExp(`^\\{ ${side} Modifier "([^"]+)"`, 'm'))?.[1] ?? ''
+  let base = lines[end - 1].replace(/^Superior /, '')
+  if (rarity === 'Magic') { const [p, s] = [affix('Prefix'), affix('Suffix')]; if (p && base.startsWith(`${p} `)) base = base.slice(p.length + 1); if (s && base.endsWith(` ${s}`)) base = base.slice(0, -s.length - 1) }
+  const out = [...lines]
+  out[end - 1] = lines[end - 1].replace(base, known)
+  if (rarity === 'Unique') out[at] = 'Rarity: Rare'
+  return { text: out.join('\n'), base, name: rarity === 'Unique' && named ? lines[at + 1] : base, rarity }
+}
+
 export async function parseItem(game: Game, text: string): Promise<Item> {
-  const res = (await parser(game)).parseClipboard(text.trim() + '\n')
-  if (!res.isOk()) throw new Error('Testo non riconosciuto. Copia l\'item dal gioco in inglese con Ctrl+Alt+C e incollalo qui.')
-  const it = res.value, lines = plainLines(it.rawText)
+  const { parseClipboard } = await parser(game), res = parseClipboard(text.trim() + '\n')
+  if (!res.isOk()) {
+    const as = game === 'poe2' ? disguise(text.trim()) : null, again = as && parseClipboard(as.text + '\n')
+    if (!as || !again?.isOk()) throw new Error('Testo non riconosciuto. Copia l\'item dal gioco in inglese con Ctrl+Alt+C e incollalo qui.')
+    return { ...toItem(again.value), name: as.name, base: as.base, rarity: as.rarity, rawText: text.trim() }
+  }
+  return toItem(res.value)
+}
+
+function toItem(it: VendorItem): Item {
+  const lines = plainLines(it.rawText)
 
   const mods = it.newMods.map((m): ItemMod => ({
     type: m.info.type,

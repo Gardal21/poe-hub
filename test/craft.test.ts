@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CraftItem, CraftSeries, Want } from '../shared/types.ts'
-import { buildTarget, fromLevel, series, spawnWeight, weigh, type TargetOptions } from '../server/craft.ts'
+import { buildTarget, essencesOf, fromLevel, series, spawnWeight, weigh, type TargetOptions } from '../server/craft.ts'
 import { benchCost, classNow, readWeights, weightKey, weightPage, type CraftData, type Fossil, type RawBase, type RawMod } from '../server/craftdata.ts'
 import { GOAL, Space, junkLeft, random } from '../server/craftmath.ts'
 import { Planner, checkItem, checkWants } from '../server/craftplan.ts'
@@ -87,6 +87,16 @@ describe('what a patch changed before the data did', () => {
     expect(made('Quarterstaff', 'Warstaff').id).toBe('Life3')
     const t = buildTarget('poe2', { ...data, essences: [{ name: 'Essence of X', mods: { TowerShield: 'Life3' } }] }, { ...base, type: 'Tower Shield' }, 84)
     expect(new Workshop(t, [want('Life3')], prices({}), 1).ways.some(w => w.id.startsWith('Essence of X'))).toBe(true)
+  })
+  it('an essence shown with a choice gives one of those the base can have, at random', () => {
+    const attribute = (name: string, on: number) => mod(name, 'Suffix', name, 44, on, { text: [`+(25-27) to ${name}`] })
+    // with as many suffixes as in the game: the plan does not know whether the other attribute is on the item already
+    const rest = Array.from({ length: 16 }, (_, i) => mod(`Rest${i}`, 'Suffix', `rest${i}`, 1, 1000))
+    const from = { ...data, mods: [...mods, ...rest, attribute('Strength', 1000), attribute('Dexterity', 1000), attribute('Intelligence', 0)], essences: [{ name: 'Greater Essence of the Infinite', mods: { Ring: 'EssenceDisplayAttributes3' } }] }, t = buildTarget('poe2', from, base, 84)
+    expect(essencesOf(t).map(e => e.mods.map(m => m.id))).toEqual([['Strength', 'Dexterity']])
+    const shop = new Workshop(t, [{ key: t.list.find(s => s.group === 'Dexterity')!.key, tier: 1 }], prices({ ...MONEY, 'Greater Essence of the Infinite': 0.2 }), 2), p = new Planner(shop), r = p.best(readItem(shop, white))!, { mean, error } = follow(p, shop, 700)
+    expect(r.steps.some(s => s.id === 'Greater Essence of the Infinite')).toBe(true)
+    expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.02)
   })
   it('corrects an estimate only while it is the one from before the patch', () => {
     const regen = (weight: number, type: string) => { const list = [{ side: 'Suffix', tiers: [{ affix: 'of X', level: 1, weight: 1, text: ['(1-2) Life Regeneration per second'] }], above: [] }] as any, patch = weigh(list, { [weightKey('Suffix', 'of X', 1)]: weight }, type); return [list[0].tiers[0].weight, patch] }
@@ -284,6 +294,18 @@ describe('special ways', () => {
     const { held, locked, fractured } = shop.model.state(readItem(shop, after))
     expect(held[0] + held[1] + locked.filter(Boolean).length).toBe(fractured)
     expect(fractured).toBe(3)
+  })
+  it('a flux changes the element of a resistance and keeps its tier, if the item does not have that one already', () => {
+    const rolls = [[6, 10], [11, 15], [16, 20], [21, 25], [26, 30]], res = (e: string, list: number[][]) => list.map(([lo, hi], i) => mod(`${e}Res${i}`, 'Suffix', `${e}Res`, i * 10 + 1, 1000, { text: [`+(${lo}-${hi})% to ${e} Resistance`] }))
+    const from = { ...data, mods: [...mods, ...res('Fire', rolls), ...res('Cold', rolls), ...res('Chaos', [[4, 7], [8, 11], [12, 15], [16, 19]])] }, t = buildTarget('poe2', from, base, 84), shop = new Workshop(t, [], prices(RICH), 1)
+    const have = (...ids: string[]) => checkItem(t, { rarity: 2, mods: ids.map(id => { const s = t.list.find(x => x.tiers.some(y => y.id === id))!; return { key: s.key, tier: s.tiers.findIndex(y => y.id === id) + 1 } }) })
+    const flux = (name: string, it: CraftItem) => play(shop, shop.ways.find(w => w.id === name)!, it, random(1))?.mods.map(m => m.text[0])
+    expect(flux('Blazing Flux', have('Mana1', 'ColdRes3'))).toEqual(['+(1-6) mana', '+(21-25)% to Fire Resistance'])
+    expect(flux('Void Flux', have('ColdRes4'))).toEqual(['+(16-19)% to Chaos Resistance'])
+    expect(flux('Blazing Flux', have('ColdRes3', 'FireRes1'))).toBeUndefined()
+    expect(flux('Blazing Flux', have('Mana1', 'ChaosRes1'))).toBeUndefined()
+    expect(shop.ways.some(w => w.id === 'Crackling Flux')).toBe(false)
+    expect(shop.ways.filter(w => w.family === 'Flux').every(w => w.extra)).toBe(true)
   })
   it('one Bloodforged modifier for each item, from its own vial', () => {
     const t = ready('poe2', [['Blood1', 1]]).shop.t, list = t.list.filter(s => s.source === 'bloodforged')

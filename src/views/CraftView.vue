@@ -180,6 +180,9 @@ function setPrice(name: string, text: string) {
 // ---- the strategy
 const wanted = computed(() => [...wants.value].map(([key, tier]) => ({ key, tier })))
 const request = computed(() => ({ ...setup.value, wants: wanted.value, basePrice: Number(basePrice.value) || 0 }))
+/** For the bench: a new base has to load before the choices made on the old one can be checked against it. */
+const settled = ref(request.value)
+watch([request, pool], () => { if (loaded === JSON.stringify(setup.value)) settled.value = request.value })
 /** Work for a goal that has changed is called off. */
 let work = new AbortController()
 watch([request, start], () => { work.abort(); looking.value = 0; plan.value = null; route.value = 'best'; target.value = null; effect.value = null; said.value = '' }, { deep: true })
@@ -315,7 +318,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
         </details>
       </div></template>
 
-      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :request="asked && plan ? asked.request : request" :start="asked && plan ? asked.start : start" :route="plan ? current?.id ?? 'best' : 'best'" :steps="plan ? current?.steps.map(s => s.id) : undefined" :money="cost" /></template>
+      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :request="asked && plan ? asked.request : settled" :start="asked && plan ? asked.start : start" :route="plan ? current?.id ?? 'best' : 'best'" :steps="plan ? current?.steps.map(s => s.id) : undefined" :money="cost" /></template>
 
       <template #build>
         <p v-if="!build" class="empty">Importa una build per vedere cosa cambia con questo item.</p>

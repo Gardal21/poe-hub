@@ -32,7 +32,7 @@ async function refresh() {
   try { const play = await api<CraftPlay>('/craft/play', { ...props.request, route: props.route, steps: props.steps, item: now.value.play.item }, { quiet: true }); if (mine === ticket && now.value) now.value = { ...now.value, play } } catch (e) { if (mine === ticket) error.value = (e as Error).message }
 }
 watch(() => JSON.stringify([props.request, props.start]), restart, { immediate: true })
-watch(() => props.route, refresh)
+watch(() => [props.route, props.steps?.join('|')].join('|'), refresh)
 
 const families = computed(() => { const m = new Map<string, CraftWay[]>(); for (const w of now.value?.play.ways ?? []) m.set(w.family, [...m.get(w.family) ?? [], w]); return [...m].map(([name, ways]) => ({ name, ways })) })
 const picked = (f: { name: string; ways: CraftWay[] }) => f.ways.find(w => w.id === choice.value[f.name]) ?? f.ways[0]
@@ -47,7 +47,7 @@ const RARITY = ['Bianco', 'Magico', 'Raro'], EDGE = ['', 'b-MAGIC', 'b-RARE'], l
     <template v-if="now">
       <div class="target" :class="EDGE[now.play.item.rarity]">
         <div class="row"><Art :game="game" :base="base" :size="50" /><div><p class="name">{{ base }}</p><p class="muted small">{{ RARITY[now.play.item.rarity] }}, {{ mods.length === 1 ? '1 mod' : `${mods.length} mod` }}{{ now.play.item.influenced ? ', con l\'influenza' : '' }}{{ now.play.item.corrupted ? ', corrotto' : '' }}</p></div></div>
-        <TransitionGroup tag="ul" name="rows" class="list"><li v-for="m in mods" :key="m.key + m.tier"><span class="small muted">{{ m.side === 'Prefix' ? 'P' : 'S' }}{{ m.tier && !m.crafted ? ` T${m.tier}` : '' }}</span><span class="mod">{{ m.text.join(' / ') }}</span><span v-if="m.fractured || m.crafted || m.special" class="tag">{{ m.fractured ? 'fratturato' : m.crafted ? 'banco' : game === 'poe2' ? 'dissacrato' : 'svelato' }}</span></li></TransitionGroup>
+        <TransitionGroup tag="ul" name="rows" class="list"><li v-for="m in mods" :key="m.key + m.tier"><span class="small muted">{{ m.side === 'Prefix' ? 'P' : 'S' }}{{ m.tier && !m.crafted ? ` T${m.tier}` : '' }}</span><span class="mod">{{ m.text.join(' / ') }}</span><span v-if="m.fractured || m.crafted || m.special" class="tag">{{ m.fractured ? 'fratturato' : m.crafted ? (game === 'poe2' ? 'Crafted' : 'banco') : game === 'poe2' ? 'dissacrato' : 'svelato' }}</span></li></TransitionGroup>
       </div>
       <p v-if="now.play.done" class="notice ok" role="status">Fatto: ha tutti i mod che vuoi.</p>
       <div v-else-if="now.play.advice" class="advice">
@@ -55,6 +55,7 @@ const RARITY = ['Bianco', 'Magico', 'Raro'], EDGE = ['', 'b-MAGIC', 'b-RARE'], l
         <div class="grow"><p class="muted small">Adesso conviene</p><b>{{ now.play.advice.way.label }}</b><p v-if="now.play.advice.way.apart !== undefined" class="small muted">Con un item preparato a parte: circa {{ money(now.play.advice.way.apart) }}.</p><p class="small muted">{{ odds(now.play.advice.chance) === 'sicuro' ? 'Esito sicuro' : `Ti avvicina: ${odds(now.play.advice.chance)}` }}. Da qui servono in media {{ money(now.play.advice.left) }}.</p></div>
         <button class="primary" :disabled="busy" @click="ask(now.play.advice.way.id)">Usa</button>
       </div>
+      <p v-else-if="!steps && (request.wants as unknown[]).length" class="muted small">Premi «Trova la strategia migliore» e qui trovi cosa conviene usare a ogni passo.</p>
       <div class="row">
         <button v-if="now.play.advice" :disabled="busy" @click="ask('auto')">{{ busy ? 'Un momento…' : 'Segui la strategia fino in fondo' }}</button>
         <button class="quiet" :disabled="!past.length || busy" @click="undo">Annulla</button>

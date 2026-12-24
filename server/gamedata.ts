@@ -46,6 +46,7 @@ export async function refreshGameData() {
 const BY_NAME: [RegExp, string][] = [
   [/\bEssence\b/, 'Essenze'], [/\bScarab\b/, 'Scarab'], [/ Thread$/, 'Thread'], [/^(?!Sanguar).*\bOil$/, 'Oli'], [/Delirium Orb$/, 'Delirium'], [/\bCatalyst$/, 'Catalizzatori'],
   [/\bFossil$|\bResonator$/, 'Delve'], [/\bTattoo\b/, 'Tatuaggi'], [/\bOmen\b/, 'Presagi'], [/\bRune\b/, 'Rune'],
+  [/^(?!Perfect ).+ Flux$/, 'Flux'], [/ Alloy$/, 'Alloy'], [/^(?:Raw Bloodstone|(?:Crimson|Sanguine|Sovereign) Iron|(?:Scarlet|Incurable|Undying) Hide|(?:Vermilion|Auric|Eternal) Gold|Sanguar (?:Oil|Resin|Thread)|Bloodvial of .+)$/, 'Forgemark'], [/\bLiquid (?!Verisium)\w+$/, 'Emozioni'],
   [/Splinter|Breachstone|Blessing/, 'Breach e schegge'], [/^Uncut /, 'Gemme grezze'], [/Soul Core/, 'Soul core'],
 ]
 const BY_CLASS: Record<string, string> = {
