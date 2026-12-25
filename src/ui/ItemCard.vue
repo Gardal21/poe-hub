@@ -15,6 +15,7 @@ const rows = computed(() => props.values ? props.values.map(v => ({ text: v.text
       <Art :game="game" :name="item.name" :base="item.base" :size="small ? 40 : 56" />
       <div><p v-if="label" class="muted small">{{ label }}</p><p class="name" :class="`r-${item.rarity}`">{{ itemName(item) }}</p><p class="muted small">{{ isGoal(item) ? 'Raro da cercare o craftare' : item.base === item.name ? '' : item.base }}</p></div>
     </header>
+    <p v-if="item.price" class="small price"><b>Da sapere:</b> {{ item.price }}.</p>
     <ul class="list"><li v-for="(r, i) in rows" :key="i"><span class="mod">{{ r.text.replace(/ \(Not supported in PoB yet\)$/, '') }}</span><span v-if="r.why" class="why" :class="r.why.tone">{{ r.why.text }}</span></li></ul>
     <slot />
   </article>
@@ -27,5 +28,6 @@ header > div { min-width: 0; } .name { font-size: 1.15rem; overflow-wrap: anywhe
 ul { padding: .35rem .8rem .55rem; } li { display: grid; gap: 0 1rem; padding: .28rem 0; } li + li { border-top: 1px solid var(--line); }
 .mod { color: #a9b4f5; font-size: .92rem; } .why { font-size: .82rem; color: var(--muted); }
 .why.up { color: var(--up); } .why.down { color: var(--down); } .why.need { color: var(--warn); } .why.unknown { font-style: italic; }
+.price { padding: .5rem .8rem; color: var(--warn); border-bottom: 1px solid var(--line); }
 .small .name { font-size: 1.02rem; } .small .mod { font-size: .86rem; }
 </style>

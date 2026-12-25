@@ -12,10 +12,12 @@ import { craftRequest } from '../ui/request.ts'
 import TradeLink from '../ui/TradeLink.vue'
 import Wait from '../ui/Wait.vue'
 import { afterStep, isGoal, itemName, mend, slotName } from '../why.ts'
+import Choice from './Choice.vue'
 import Others from './Others.vue'
+import WornCard from './WornCard.vue'
 import { useAsk, useBuild } from './store.ts'
 
-const props = defineProps<{ slot: string }>()
+const props = defineProps<{ slot: string; /** what is being looked at on the character */ first?: 'worn' | 'bis' }>()
 const b = useBuild()
 const game = b.game, league = b.state().config.current
 const worn = computed(() => b.summary.value?.slots.find(s => s.slot === props.slot)?.item ?? null)
@@ -26,6 +28,7 @@ const inPath = computed(() => (step.value >= 0 ? b.path.value!.steps[step.value]
 const title = computed(() => slotName(props.slot, worn.value ?? goal.value?.item))
 const tab = ref<'bis' | 'altri' | 'unici' | 'raro'>('bis')
 const here = () => props.slot
+const wornFirst = computed(() => props.first === 'worn')
 
 // ---- the target item against the worn one, alone: with today's gear or with the rest of the target
 const alone = useAsk(() => [props.slot, b.revision.value, b.goal.value?.madeAt, b.context.value], async signal => {
@@ -58,10 +61,12 @@ function craft() {
   location.hash = `${game}/crafting`
 }
 const put = (raw: string, name: string) => b.apply({ items: [{ slot: props.slot, raw }] }, `${name} è nella build.`)
-const lock = computed(() => b.entry.value?.prefs.locks[props.slot] === true)
+/** a piece the build stands on is kept without asking, unless told not to */
+const piece = computed(() => b.summary.value?.plan?.pieces.some(p => p.slot === props.slot) ?? false)
+const lock = computed(() => b.entry.value?.prefs.locks[props.slot] ?? piece.value)
 const tryIt = (raw: string, item: BuildItem) => { b.trial.setItem(props.slot, raw, item); b.said.value = '' }
 const trying = (raw: string) => b.trial.state.value.items[props.slot]?.raw === raw
-const setLock = (v: boolean) => { const locks = { ...b.entry.value!.prefs.locks }; if (v) locks[props.slot] = true; else delete locks[props.slot]; void b.prefs({ locks }) }
+const setLock = (v: boolean) => { const locks = { ...b.entry.value!.prefs.locks }; if (v !== piece.value) locks[props.slot] = v; else delete locks[props.slot]; void b.prefs({ locks }) }
 const exclude = (name: string) => b.prefs({ skip: [...new Set([...b.entry.value!.prefs.skip, name])] })
 const rareItem = (r: RareResult): BuildItem => ({ name: 'BiS', base: r.base, rarity: 'RARE', level: 0, lines: r.mods.filter(m => m.type !== 'Rune').map(m => `${m.lines.join(' / ')}${m.tier ? `  (T${m.tier})` : ''}`) })
 const RARES = [{ v: 1, t: 'Il massimo (T1)' }, { v: 2, t: 'Alto (T2)' }, { v: 3, t: 'Medio (T3)' }, { v: 5, t: 'Facile (T5)' }]
@@ -77,6 +82,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
     <div class="segmented" role="group" aria-label="Cosa guardare"><button :aria-pressed="tab === 'bis'" @click="tab = 'bis'">BiS</button><button :aria-pressed="tab === 'altri'" @click="tab = 'altri'">Gli altri</button><button :aria-pressed="tab === 'unici'" @click="tab = 'unici'">Unici</button><button :aria-pressed="tab === 'raro'" @click="tab = 'raro'">Raro su misura</button></div>
 
     <template v-if="tab === 'bis'">
+      <WornCard v-if="worn && wornFirst" :slot="slot" :item="worn" label="Quello che indossi" />
       <p v-if="!b.goal.value" class="empty">Calcola il BiS: qui vedrai il pezzo che la build vuole in questo slot e perché.</p>
       <p v-else-if="kept" class="notice ok">Questo pezzo resta: {{ kept.reason }}. Il resto del BiS è costruito attorno.</p>
       <template v-if="goal">
@@ -104,11 +110,11 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
         </template>
         <div v-if="goal.others.length" class="stack tight">
           <h3>Se non lo trovi</h3>
-          <ul class="list others"><li v-for="o in goal.others" :key="o.item.name + o.item.base"><Art :game="game" :name="o.item.name" :base="o.item.base" :size="34" /><span><span class="name" :class="`r-${o.item.rarity}`">{{ itemName(o.item) }}</span><span class="muted small block">{{ o.behind < 1 ? 'praticamente uguale' : o.behind < 8 ? 'poco sotto' : o.behind < 30 ? 'un gradino sotto' : 'molto sotto: solo se costa pochissimo' }}<template v-if="isChase(o.item.name)">, di solito molto caro</template></span></span><span class="row acts"><TradeLink small :game="game" :league="league" :unique="isGoal(o.item) ? undefined : o.item" :wish="isGoal(o.item) ? goal.valuable : null" /><button class="small" @click="tryIt(o.raw, o.item)">Provalo</button></span></li></ul>
+          <ul class="list"><Choice v-for="o in goal.others" :key="slot + o.item.name + o.item.base" :slot="slot" :item="o.item" :raw="o.raw" :wish="goal.valuable">{{ o.behind < 1 ? 'praticamente uguale' : o.behind < 8 ? 'poco sotto' : o.behind < 30 ? 'un gradino sotto' : 'molto sotto: solo se costa pochissimo' }}<template v-if="isChase(o.item.name)">, di solito molto caro</template></Choice></ul>
         </div>
       </template>
-      <details v-if="worn" :open="!goal || goal.own"><summary>Quello che indossi: <span class="name" :class="`r-${worn.rarity}`">{{ worn.name }}</span></summary><ItemCard class="drop" :game="game" :item="worn" :values="inPath?.loses ?? alone.data.value?.loses" small /></details>
-      <p v-else-if="!goal" class="muted">Lo slot è vuoto.</p>
+      <details v-if="worn && !wornFirst" :open="!goal || goal.own"><summary>Quello che indossi: <span class="name" :class="`r-${worn.rarity}`">{{ worn.name }}</span></summary><WornCard class="drop" :slot="slot" :item="worn" /></details>
+      <p v-else-if="!goal && !worn" class="muted">Lo slot è vuoto.</p>
     </template>
 
     <Others v-else-if="tab === 'altri'" :slot="slot" />
@@ -123,7 +129,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
           <li v-for="u in uniques.data.value?.list" :key="u.item.name + u.item.base">
             <button class="line" :aria-expanded="open === u.item.name" @click="open = open === u.item.name ? '' : u.item.name">
               <Art :game="game" :name="u.item.name" :base="u.item.base" :size="40" />
-              <span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.owned ? 'lo indossi, qui con roll medi' : u.item.base }}<template v-if="isChase(u.item.name)">, di solito molto caro</template></span></span>
+              <span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.owned ? 'lo indossi, qui con roll medi' : u.item.base }}<template v-if="isChase(u.item.name)">, di solito molto caro</template></span><span v-if="u.others" class="small block warn">{{ u.item.price }}</span></span>
               <span class="chips"><span class="tag" :class="tone(u.dps)">{{ change(u.dps) }} danno</span><span class="tag" :class="tone(u.ehp)">{{ change(u.ehp) }} soprav.</span></span>
             </button>
             <div v-if="open === u.item.name" class="stack more">
@@ -158,8 +164,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
 <style scoped>
 .big { font-size: 1.35rem; } .drop { margin-top: .7rem; } .lvl { width: 5.5rem; }
 .next { padding: .7rem .9rem; border-radius: 8px; background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
-.stale { opacity: .55; transition: opacity .15s; } .acts { flex-wrap: nowrap; gap: .3rem; }
-.others li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; padding: .35rem 0; border-top: 1px solid var(--line); }
+.stale { opacity: .55; transition: opacity .15s; }
 .uniques > li { border-top: 1px solid var(--line); } .line { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; text-align: left; background: none; border: 0; border-radius: 6px; padding: .45rem .3rem; white-space: normal; }
 .line:hover, .line[aria-expanded='true'] { background: var(--raised); } .chips { display: grid; gap: .2rem; justify-items: end; } .more { padding: .6rem .3rem 1.1rem; }
 </style>

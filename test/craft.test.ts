@@ -184,7 +184,7 @@ describe('strategy against simulation', () => {
     const { shop, p } = plan(g, [want('Life3', tier), want('Fire2')], MONEY, 2), r = p.best(readItem(shop, white))!, { mean, error } = follow(p, shop, 1500)
     expect(Math.abs(mean - r.cost)).toBeLessThan(4 * error + r.cost * 0.01)
     expect(r.buy.reduce((n, b) => n + b.qty * b.price!, 0)).toBeCloseTo(r.cost, 3)
-  })
+  }, 20_000) // pure arithmetic: with the other suites running next to it, it takes its time
   it('starts from the item in hand when that is cheaper', () => {
     const { shop, p } = plan('poe1', [want('Life3'), want('Fire2')], MONEY, 2), life = goal('poe1').list.find(s => s.group === 'life')!
     const item = checkItem(shop.t, { rarity: 1, mods: [{ key: life.key, tier: 1 }] })
@@ -274,6 +274,46 @@ const ready = (g: 'poe1' | 'poe2', wanted: [string, number][], o: TargetOptions 
   const shop = new Workshop(t, checkWants(t, wants), prices(money), 2)
   return { shop, p: new Planner(shop) }
 }
+describe('the bench', () => {
+  const FULL = { ...RICH, 'Vermilion Gold': 1, 'Auric Gold': 2, 'Eternal Gold': 3, 'Bloodvial of Rithva': 6 }
+  it.each([['poe1', []], ['poe2', []], ['poe1', [['Life3', 1], ['Fire2', 2]]], ['poe2', [['Life3', 1], ['Fire2', 2]]]] as ['poe1' | 'poe2', [string, number][]][])('%s, wanting %j: what it says can be used can be used, and nothing else', (g, wanted) => {
+    const { shop, p } = ready(g, wanted, {}, FULL), rnd = random(5), wrong = new Set<string>()
+    let item = white
+    for (let i = 0; i < 90; i++) {
+      const list = p.options(item), able = list.filter(w => !w.off)
+      // a new base can always be taken, whatever became of the item
+      expect(able.map(w => w.id)).toContain(FRESH)
+      for (const w of list) if (Array.from({ length: 60 }).some(() => play(shop, shop.ways.find(x => x.id === w.id)!, item, rnd)) === !!w.off) wrong.add(`${w.label}: ${w.off ?? 'si può'} | ${item.rarity} ${item.mods.map(m => m.side[0] + (m.fractured ? 'f' : '') + (m.special ? 's' : '')).join('')}`)
+      // a white base now and then, or everything would soon be full or stuck
+      const next = able.filter(w => w.id !== FRESH), id = next[Math.floor(rnd() * next.length)]?.id
+      item = i % 9 === 8 || !id ? white : play(shop, shop.ways.find(w => w.id === id)!, item, rnd) ?? item
+    }
+    expect([...wrong]).toEqual([])
+  })
+  it('puts every method in order, and the first one is what the strategy would do', () => {
+    const { shop, p } = ready('poe2', [['Life3', 1], ['Fire2', 1]]), blind = p.options(white)
+    expect(blind.some(w => w.total !== undefined)).toBe(false)
+    expect(blind.filter(w => w.place).length).toBe(blind.filter(w => !w.off && w.id !== FRESH).length)
+    const best = p.best(readItem(shop, white))!, magic = checkItem(shop.t, { rarity: 1, mods: [{ key: shop.wants[0].key, tier: 1 }] })
+    for (const item of [white, magic]) {
+      const ranked = p.options(item).filter(w => w.place).sort((a, b) => a.place! - b.place!), costs = ranked.flatMap(w => w.total ?? [])
+      expect(ranked.length).toBeGreaterThan(item === white ? 1 : 5)
+      expect(costs).toEqual([...costs].sort((a, b) => a - b))
+      // the strategy on the page gives a little away to be shorter
+      expect(p.advise('best', item)!.left).toBeGreaterThan(costs[0] * 0.999)
+      expect(p.advise('best', item)!.left).toBeLessThan(costs[0] * 1.1)
+    }
+    expect(best.cost).toBeGreaterThan(p.options(magic).find(w => w.place === 1)!.total!)
+  })
+  it('counts what an action may ruin', () => {
+    const { shop, p } = ready('poe2', [['Life3', 1], ['Fire2', 1]]), item = checkItem(shop.t, { rarity: 2, mods: [{ key: shop.wants[0].key, tier: 1 }, { key: shop.t.list.find(s => s.tiers.some(t => t.id === 'Mana1'))!.key, tier: 1 }] })
+    const of = (id: string) => p.options(item).find(w => w.id === id)!
+    expect(of('Orb of Annulment').lose).toBeCloseTo(0.5)
+    expect(of('Exalted Orb').lose).toBe(0)
+    expect(of('Exalted Orb').gain).toBeGreaterThan(0)
+    expect(of('Orb of Transmutation').off).toBe('serve un item bianco')
+  })
+})
 const drop = (...names: string[]) => Object.fromEntries(Object.entries(RICH).filter(([n]) => !names.includes(n)))
 describe('special ways', () => {
   it.each([

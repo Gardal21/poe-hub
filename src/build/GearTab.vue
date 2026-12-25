@@ -42,7 +42,7 @@ const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', ti
         <p v-if="share !== null" class="muted small">La barra sotto ogni pezzo dice quanto del lavoro del pezzo BiS fa già il tuo. In tutto sei al {{ Math.round(share * 100) }}%.</p>
       </div>
     </template>
-    <template #slot><SlotPanel v-if="slot" :key="b.entry.value?.id" :slot="slot" /></template>
+    <template #slot><SlotPanel v-if="slot" :key="b.entry.value?.id" :slot="slot" :first="view" /></template>
     <template #refs><RefsPanel /></template>
     <template #totals>
       <ul class="list totals">

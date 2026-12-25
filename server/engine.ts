@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { BuildSummary, EngineInfo, Game } from '../shared/types.ts'
+import type { BuildSummary, EngineInfo, Game, PlanWish } from '../shared/types.ts'
 import { GAMES, ROOT } from './config.ts'
 import { BadRequest } from './errors.ts'
 import { get } from './web.ts'
@@ -107,7 +107,7 @@ export async function solve(g: Game, b: Loaded, q: { cmd: string }, onProgress: 
   })
   r.onProgress = a => { alive(); onProgress(a.progress!, a.text ?? '') }
   try {
-    await say({ cmd: 'load', xml: b.xml, group: b.group ?? undefined })
+    await say({ cmd: 'load', xml: b.xml, group: b.group ?? undefined, plan: b.plan })
     return await say(q)
   } finally { clearTimeout(limit); stop.removeEventListener('abort', kill); kill() }
 }
@@ -153,7 +153,7 @@ export async function study<T>(g: Game, xmls: string[], onEach?: (n: number) => 
   return { done, errors }
 }
 
-export interface Loaded { key: string; xml: string; group: number | null }
+export interface Loaded { key: string; xml: string; group: number | null; plan?: PlanWish }
 
 export const ask = (g: Game, q: { cmd: string }) => inTurn(g, async () => send(g, running[g] ?? await start(g), q))
 
@@ -161,7 +161,7 @@ export const askBuild = (g: Game, b: Loaded, q: { cmd: string } | null, t?: Turn
   const r = running[g] ?? await start(g)
   if (r.loaded !== b.key) {
     r.loaded = ''
-    r.summary = await send(g, r, { cmd: 'load', xml: b.xml, group: b.group ?? undefined })
+    r.summary = await send(g, r, { cmd: 'load', xml: b.xml, group: b.group ?? undefined, plan: b.plan })
     r.loaded = b.key
   }
   if (!q) return r.summary

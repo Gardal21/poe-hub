@@ -20,7 +20,10 @@ function update() {
     const n = Number(git('rev-list', '--count', `${before}..HEAD`))
     console.log(n ? `Scaricati ${n} aggiornamenti.` : 'Nessuna novità.')
   } catch (e) {
-    console.log(`Aggiornamento non riuscito, avvio la versione che hai.\n${e.code === 'ENOENT' ? 'Git non è installato.' : e.stderr?.trim() || e.message}\n`)
+    const why = e.code === 'ENOENT' ? 'Git non è installato.' : e.stderr?.trim() || e.message
+    // the page says it too: this window is easily missed
+    process.env.HUB_UPDATE_FAILED = why.slice(0, 400)
+    console.log(`Aggiornamento non riuscito, avvio la versione che hai.\n${why}\n`)
   }
 }
 

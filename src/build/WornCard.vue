@@ -1,0 +1,23 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { BuildItem, Compared } from '../../shared/types.ts'
+import ItemCard from '../ui/ItemCard.vue'
+import { useAsk, useBuild } from './store.ts'
+
+/** What is worn in a slot, with what every line of it does for the build as it is today. */
+const props = defineProps<{ slot: string; item: BuildItem; label?: string; /** asked only when somebody looks */ quiet?: boolean }>()
+const b = useBuild()
+// flasks and charms do not count until they are used: only their text says something
+const counts = computed(() => !/Flask|Charm/.test(props.slot))
+const own = useAsk(() => [props.slot, props.item, b.revision.value], async signal => (counts.value ? (await b.ask<{ list: Compared[] }>('compare', { with: undefined, slot: props.slot, items: [{ slot: props.slot }], explain: true }, { signal, quiet: props.quiet })).list[0]?.slots?.[0]?.gives ?? null : null), () => props.slot)
+const piece = computed(() => b.summary.value?.plan?.pieces.find(p => p.slot === props.slot))
+const WHY = { detonator: (s: string) => `fa esplodere ${s}: senza, la build non fa danno`, copies: (s: string) => `moltiplica i proiettili di ${s}`, skill: () => 'è un\'abilità in più per la build' }
+</script>
+
+<template>
+  <ItemCard :game="b.game" :item="item" :values="own.data.value ?? undefined" :label="label" small>
+    <p v-if="piece" class="small piece"><b>{{ piece.skill }}</b> {{ WHY[piece.why](b.summary.value!.plan!.skill) }}.</p>
+  </ItemCard>
+</template>
+
+<style scoped>.piece { padding: .5rem .8rem .7rem; border-top: 1px solid var(--line); color: var(--up); }</style>

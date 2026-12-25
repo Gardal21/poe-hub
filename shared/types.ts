@@ -63,22 +63,49 @@ export interface GameState {
   /** a later version of Path of Building than the one installed */
   engineNewer: string | null
 }
-export interface AppState { policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: { running: boolean; error: string | null }; games: Record<Game, GameState> }
+/** The version of the hub itself; `failed`: why the last updates did not come. */
+export interface HubVersion { date: string; id: string; failed?: string }
+export interface AppState { hub: HubVersion | null; policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: { running: boolean; error: string | null }; games: Record<Game, GameState> }
 
 /** Path of Building release the calculations run on. */
 export interface EngineInfo { version: string; commit: string; date: string }
 
 export interface PobFile { file: string; name: string; modified: string }
-export interface BuildPrefs { locks: Record<string, boolean>; skip: string[] }
+/** What the player says about how the build is played, where the hub has guessed wrong. The part belongs to a skill: with another one it says nothing. */
+export interface PlanWish { part?: number; skill?: string; crit?: boolean; style?: 'still' | 'moving' | 'melee' }
+export interface BuildPrefs { locks: Record<string, boolean>; skip: string[]; plan?: PlanWish }
+/** How the build deals its damage, as the engine reads it: every suggestion is judged by this. */
+export interface BuildPlan {
+  skill: string
+  /** the part of the skill that is measured, among those it has; `auto` when the hub has chosen it */
+  part?: number; parts?: { name: string; dps: number }[]; auto?: boolean
+  area: boolean; melee: boolean; projectile: boolean; spell: boolean; minion: boolean; dot?: boolean; thirsty?: boolean
+  /** not there when there is too little to tell */
+  crit?: boolean; critAuto?: boolean; critWhy?: { nodes: number; points: number; now: number; gem?: string }
+  style: 'still' | 'moving' | 'melee' | 'minion'; styleAuto: string
+  damage: { type: string; share: number }[]
+  /** what has to happen for the damage to be there */
+  needs: { what: 'detonator'; ok: boolean; by: { skill?: string; slot?: string; node?: string; idle?: boolean }[] }[]
+  /** unique items worn for the skill they give */
+  pieces: { slot: string; item: string; skill: string; why: 'detonator' | 'copies' | 'skill' }[]
+  /** what Path of Building counts and this build never gets: a line of an item, or a state of the enemy ticked in the configuration */
+  ignored: { slot?: string; item?: string; line?: string; state?: string; asks: string }[]
+}
+/** What a gem does at its level. */
+export interface GemText { parts: { name?: string; damage?: number; lines: string[] }[]; level?: number; cost?: string; reserves?: string; cooldown?: number; multiplier?: number }
 export interface BuildEntry { id: number; name: string; fromPob: boolean; weight: number; group: number | null; active: boolean; prefs: BuildPrefs }
 
 /** One of the trees, sets of gear, of gems or of options a build carries. */
 export interface Version { id: number; name: string; /** points spent on a tree, and the league it was made for */ nodes?: number; tree?: string; /** a set of gear or gems with nothing in it */ empty?: boolean }
 export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; options: Version[]; now: { tree: number; items: number; gems: number; options: number }; /** what is in use but is not the one made for this tree */ apart?: ('items' | 'gems' | 'options')[] }
 
-export interface BuildItem { name: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
+/** `price`: what a unique item asks for in exchange, that no figure shows. */
+export interface BuildItem { name: string; price?: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
 /** Path of Building's results by their own name: DPS, TotalEHP, Life, FireResist... */
 export type Profile = Record<string, number>
+export interface WornGem { name: string; level: number; quality: number; support: boolean; on: boolean; about?: string; color?: number; text?: GemText
+  /** what an active skill is there for */
+  role?: 'main' | 'detonator' | 'curse' | 'move' | 'meta' | 'minion' | 'guard' | 'warcry' | 'buff' | 'other' }
 export interface BuildSummary {
   class: string; ascendancy: string; level: number; skill?: string; mainGroup: number; fullDps: boolean
   tree: string; latestTree: string
@@ -96,7 +123,8 @@ export interface BuildSummary {
   nodes: { id: number; name: string; kind: string; ascendancy?: boolean; lines?: string[] }[]
   stats: { label: string; value: number | 'inf'; percent: boolean }[]
   slots: { slot: string; label: string; item?: BuildItem }[]
-  groups: { index: number; slot?: string; on: boolean; source?: string; gems: { name: string; level: number; quality: number; support: boolean; on: boolean; about?: string }[] }[]
+  groups: { index: number; slot?: string; on: boolean; source?: string; gems: WornGem[] }[]
+  plan?: BuildPlan
 }
 export interface Diff { k: string; a: number; b: number }
 /**
@@ -105,9 +133,9 @@ export interface Diff { k: string; a: number; b: number }
  */
 export interface Change { dps: number; ehp: number; life: number; es: number; problems: string[]; score: number; diff: Diff[] }
 /** What one line of an item brings: the build with it against the same item without it. */
-export interface LineValue { text: string; unknown?: boolean; dps?: number; ehp?: number; score?: number; diff?: Diff[]; needed?: string[] }
+export interface LineValue { text: string; unknown?: boolean; dps?: number; ehp?: number; score?: number; diff?: Diff[]; needed?: string[]; /** the build has no use for it: the damage it asks for, or "crit" */ asks?: string }
 export interface SlotChange extends Change { slot: string; replaces?: string; gives?: LineValue[]; loses?: LineValue[] }
-export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; gives: LineValue[] }
+export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; /** made for another kind of build */ others?: boolean; gives: LineValue[] }
 export interface BaseChoice { name: string; type: string; subType?: string; level: number; score?: number }
 /** A modifier or, when type is Rune, a rune. `key` is the one the crafting page uses. */
 export interface RareMod { type: string; affix: string; lines: string[]; tier?: number; tiers?: number; level?: number; gain: number; key?: string }
@@ -123,9 +151,21 @@ export interface RareResult {
 export interface TwoWay extends Change { now?: Change | null }
 export interface NodeResult extends TwoWay { id: number; path: number[]; name: string; kind: string; points: number; lines: string[]
   /** PoE 2: how many nodes on the way give an attribute of choice, and the one counted */
-  choices?: number; attribute?: string }
+  choices?: number; attribute?: string
+  /** what is taken on the way, in order; and the lines that the figures leave out */
+  steps?: { id: number; name: string; lines?: string[] }[]; unknown?: string[]; /** what the figures take for granted */ cost?: string }
 export interface AnointResult extends TwoWay { id: number; name: string; lines: string[]; recipe: string[]; costDiv?: number | null }
-export interface SupportResult extends TwoWay { name: string; replaces?: string; about?: string }
+export interface SupportResult extends TwoWay { name: string; replaces?: string; about?: string; color?: number; text?: GemText
+  /** one of a kind, found or bought */
+  lineage?: boolean
+  /** what it costs to use it, and what it gives beyond the figures */
+  cost?: string; good?: string
+  /** how much of its bonus is left the way the build is played (0-1), and what Path of Building would say */
+  share?: number; paper?: number
+  /** measured from far away; or worth so much against an enemy on low life */
+  far?: boolean; last?: number }
+/** Good on paper and of no use to this build. */
+export interface SkippedSupport { name: string; color?: number; dps: number; cost: string; about?: string; text?: GemText }
 
 export type Tier = 'economico' | 'buono' | 'massimo'
 /** The gear the build wants for a slot; `mine` and `empty` say how many points the worn item and an empty slot are behind it. */
@@ -284,7 +324,17 @@ export interface CraftStep {
 export interface CraftRoute { id: string; name: string; cost: number; unlucky: number; actions: number; steps: CraftStep[]; buy: CraftPart[] }
 /** `more`: the other strategies, to be asked for one by one. `manual`: what the exchange does not trade, with the price typed by the user. */
 export interface CraftPlan { routes: CraftRoute[]; more: { id: string; name: string }[]; divPrice: number | null; manual: { name: string; price: number | null }[]; done: boolean }
-export interface CraftWay { id: string; family: string; label: string; parts: CraftPart[]; note?: string; /** what the items made apart cost on average */ apart?: number }
+export interface CraftWay {
+  id: string; family: string; label: string; parts: CraftPart[]; note?: string; /** what the items made apart cost on average */ apart?: number
+  /** on the bench: why the item as it is now does not take it */
+  off?: string
+  /** chance of one more of the wanted modifiers, and of losing one that is already there */
+  gain?: number; lose?: number
+  /** what it costs on average to get to the end starting with this, then always choosing well; missing while the strategy is not known */
+  total?: number
+  /** its place among the actions possible now, from the most convenient: 1, 2, 3… Only with a goal */
+  place?: number
+}
 export interface CraftAdvice { way: CraftWay; chance: number; left: number }
 export interface CraftPlay {
   item: CraftItem; ways: CraftWay[]; advice: CraftAdvice | null; done: boolean

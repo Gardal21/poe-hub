@@ -43,6 +43,13 @@ function step(id: string, by: 1 | -1) {
   if (i < 0 || i >= ids.length) return
   glide(() => move(id, by < 0 ? ids[i] : ids[i + 1] ?? null))
 }
+/** Brings a panel into view, also when it was closed or hidden. */
+async function show(id: string) {
+  const p = list.value.find(x => x.id === id)
+  if (p?.closed || p?.hidden) { set(id, { closed: false, hidden: false }); await nextTick() }
+  document.querySelector(`[data-panel=${id}]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+defineExpose({ show })
 const reset = () => { localStorage.removeItem(KEY); saved.value = []; closeMenus() }
 
 // ---- packing: every panel takes as many short rows as it is tall

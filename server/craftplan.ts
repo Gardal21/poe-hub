@@ -1,8 +1,8 @@
 import type { CraftAdvice, CraftItem, CraftMod, CraftPlan, CraftPlay, CraftRoute, CraftState, CraftStep, CraftWay, Want } from '../shared/types.ts'
 import { priceList, target, type PriceTable, type Target } from './craft.ts'
-import { GOAL, LOST, Space, type Atlas, type Rule, type Solution } from './craftmath.ts'
+import { GOAL, LOST, Space, type Atlas, type Rule, type Solution, type State } from './craftmath.ts'
 import { play, readItem, type Witness } from './craftsim.ts'
-import { FRESH, Workshop, type Way } from './craftways.ts'
+import { FRESH, Workshop, resists, type Way } from './craftways.ts'
 import { BadRequest } from './errors.ts'
 
 export function checkWants(t: Target, input: unknown): Want[] {
@@ -201,6 +201,38 @@ export class Planner {
   }
   show(w: Way): CraftWay { return { id: w.id, family: w.family, label: w.label, parts: this.shop.parts(w.parts), note: w.note, ...(w.apart ? { apart: w.apart.reduce((n, s) => n + (s.cost ?? 0), 0) } : {}) } }
 
+  /** What finishing costs from any item, once the map of everything is known: it is what tells one next action from another. */
+  private values(code: number) {
+    if (!this.explored) return null
+    const { sol } = this.full.at(code), { at } = this.full.space
+    return (c: number) => { const s = at.get(c), v = s === undefined ? Infinity : sol.cost[s]; return v < sol.limit / 2 ? v : Infinity }
+  }
+  /** Every action on the item as it is now: what it may give, what it may ruin, what it costs in the end and so its place among the others, or why it cannot be used. */
+  options(item: CraftItem): CraftWay[] {
+    const { shop } = this, { model } = shop, code = readItem(shop, item), k = shop.wants.length, now = code >= 0 ? model.state(code) : null, worth = k ? this.values(code) : null, seen = new Set<string>()
+    const list = shop.ways.flatMap((w): CraftWay[] => {
+      if (seen.has(w.id)) return []
+      seen.add(w.id)
+      const way = this.show(w), out = w.id === FRESH ? new Map([[model.code({ rarity: 0, status: shop.wants.map(() => 0), junk: [0, 0] }), 1]]) : item.corrupted || !now || !model.fits(w.needs, code) ? null : model.run(w.ops, code)
+      // the plan knows of the modifiers nobody wants only how many they are: whether one more can come is asked to the item itself
+      if (w.id !== FRESH && (!now || !(w.apart ? out : tryOut(shop, w, item, Math.random)))) return [{ ...way, off: whyNot(w, item, now, !!now && model.fits(w.needs, code)) }]
+      if (!k || !out || !now) return [way]
+      let gain = 0, lose = 0, total = shop.cost(w) ?? Infinity
+      for (const [c, p] of out) {
+        const status = c === GOAL ? now.status.map(() => 1) : c === LOST ? now.status.map(() => 0) : model.state(c).status, had = now.status
+        if (status.some((x, i) => x === 1 && had[i] !== 1)) gain += p
+        if (status.some((x, i) => x !== 1 && had[i] === 1)) lose += p
+        if (worth && p > 0) total += p * worth(c)
+      }
+      return [{ ...way, gain, lose, ...(worth && total < Infinity ? { total } : {}) }]
+    })
+    // while the strategy is not known: what is spent on average for each modifier that comes, dearer when it ruins what is there
+    const spent = (w: CraftWay) => w.parts.reduce((n, x) => n + (x.price ?? 1e6) * x.qty, 1 + (w.apart ?? 0)), rank = (w: CraftWay) => w.total ?? 1e12 * spent(w) * (1 + 5 * (w.lose ?? 0)) / ((w.gain ?? 0) + 1e-6)
+    // a new base in place of a new base is nothing to propose
+    if (k) list.filter(w => !w.off && !(w.id === FRESH && !item.rarity)).sort((a, b) => rank(a) - rank(b)).forEach((w, i) => { w.place = i + 1 })
+    return list
+  }
+
   /** Puts back a strategy worked out elsewhere, from the actions it takes. */
   follow(id: string, steps: string[]) {
     const ways = this.ways.filter(w => w.id === FRESH || steps.includes(w.id))
@@ -221,6 +253,31 @@ export class Planner {
     return { way: this.show(road.ways[a.rule]), chance, left: cost, rule: road.ways[a.rule] }
   }
   done = (item: CraftItem) => this.shop.wants.length > 0 && this.shop.model.finish(readItem(this.shop, item)) === GOAL
+}
+
+const IS = ['bianco', 'magico', 'raro']
+/** An action on the item. Some find no place by chance, above all when only one modifier in six makes room: enough tries that a possible one never looks impossible. */
+function tryOut(shop: Workshop, w: Way, item: CraftItem, rnd: () => number, seen?: Witness) {
+  for (let i = w.ops.some(o => o.do === 'remove') ? 60 : 12; i--;) { if (seen) { seen.offered = []; seen.spent = [] } const next = play(shop, w, item, rnd, seen); if (next) return next }
+  return null
+}
+/** Why the game would refuse an action now, in a few words. `fits`: it is not for how the item is. */
+function whyNot({ needs: n, ops }: Way, item: CraftItem, s: State | null, fits: boolean): string {
+  if (item.corrupted || !s) return 'l\'item è corrotto'
+  const adds = ops.filter(o => o.do === 'add'), side = adds[0]?.side, on = side === undefined ? '' : side ? ' tra i suffissi' : ' tra i prefissi'
+  const full = adds.length > 1 ? `servono ${adds.length} posti liberi${on}` : `non c'è posto per un altro mod${on}`
+  if (fits) return ops[0]?.do === 'flux' ? `nessuna resistenza può diventare ${ops[0].to}` : ops.some(o => o.do === 'give' || o.do === 'either') ? 'il suo mod c\'è già, o non ha posto' : full
+  if (!n.rarity.includes(s.rarity)) return `serve un item ${n.rarity.map(r => IS[r]).join(' o ')}`
+  if (n.zone !== undefined && n.zone !== s.zone) return n.zone ? 'serve prima l\'influenza' : 'l\'item ha già l\'influenza'
+  if (n.unfractured && s.fractured) return 'ha già un mod fratturato'
+  if (n.marked !== undefined && n.marked !== !!s.mark) return n.marked ? 'serve un mod dissacrato' : 'ha già un mod dissacrato o svelato'
+  if (n.uncrafted && s.made) return 'ha già un mod Crafted'
+  const most = Math.max(n.min ?? 0, n.loose ?? 0)
+  if (s.count[0] + s.count[1] < most) return most > 1 ? `servono almeno ${most} mod` : 'serve almeno un mod'
+  if (n.spare) return 'non ci sono abbastanza mod da segnare su quel lato'
+  if (n.count) return `servono esattamente ${n.count[1]} ${n.count[0] ? 'suffissi' : 'prefissi'}`
+  if (n.clean) return 'serve un item con solo mod che vuoi'
+  return n.room !== undefined || n.misses ? full : 'adesso non si può usare'
 }
 
 const main = ['chaos', 'alter', 'essence', 'fossil', 'harvest', 'veiled', 'recomb', 'awakener', 'dominance', 'beast']
@@ -293,15 +350,15 @@ export async function craftPlan(b: any, table: PriceTable, known: Known[] = [], 
 }
 
 const MAX_STEPS = 50_000
-export async function craftPlay(b: any, table: PriceTable, rnd: () => number = Math.random): Promise<CraftPlay> {
-  const p = await planner(b, table), { shop } = p, planned = shop.wants.length > 0, route = String(b.route ?? 'best')
+export async function craftPlay(b: any, table: PriceTable, rnd: () => number = Math.random, known: Known[] = []): Promise<CraftPlay> {
+  const p = await planner(b, table, known), { shop } = p, planned = shop.wants.length > 0, route = String(b.route ?? 'best')
   // the strategies shown by the page may have been worked out by another worker
   if (planned && Array.isArray(b.steps)) p.follow(route, b.steps.map(String))
   let item = checkItem(shop.t, b.item)
   const log: CraftPlay['log'] = [], spent = new Map<string, number>()
   let used = 0
   const act = (w: Way) => {
-    const seen: Witness = { offered: [], spent: [] }, next = play(shop, w, item, rnd, seen)
+    const seen: Witness = { offered: [], spent: [] }, next = tryOut(shop, w, item, rnd, seen)
     if (!next) return false
     const name = (m: CraftMod) => m.text.join(' / ')
     log.push({ name: w.label, added: next.mods.filter(m => !item.mods.includes(m) && !item.mods.some(o => o.key === m.key && o.tier === m.tier)).map(name), removed: item.mods.filter(m => !next.mods.includes(m) && !next.mods.some(o => o.key === m.key && o.tier === m.tier)).map(name), ...(seen.offered.length ? { offered: seen.offered } : {}) })
@@ -317,11 +374,11 @@ export async function craftPlay(b: any, table: PriceTable, rnd: () => number = M
     const w = shop.ways.find(x => x.id === b.action)
     if (!w || !act(w)) throw new BadRequest('Questa orb non si può usare sull\'item com\'è adesso.')
   }
-  const code = readItem(shop, item), seen = new Set<string>()
+  const ways = p.options(item)
   // without a strategy to follow it would have to look for one, as long as the page does when asked
-  const done = p.done(item), a = planned && !done && (Array.isArray(b.steps) || b.action === 'auto') ? p.advise(route, item) : null
+  const done = p.done(item), a = planned && !done && (Array.isArray(b.steps) || p.explored || b.action === 'auto') ? p.advise(route, item) : null
   return {
     item, done, advice: a && { way: a.way, chance: a.chance, left: a.left }, log, used, spent: shop.parts([...spent]),
-    ways: shop.ways.filter(w => shop.model.fits(w.needs, code) && !seen.has(w.id) && seen.add(w.id)).map(w => p.show(w)),
+    ways,
   }
 }

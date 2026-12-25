@@ -7,6 +7,7 @@ import GemsTab from '../build/GemsTab.vue'
 import Hero from '../build/Hero.vue'
 import NumbersTab from '../build/NumbersTab.vue'
 import PathTab from '../build/PathTab.vue'
+import PlanCard from '../build/PlanCard.vue'
 import TreeTab from '../build/TreeTab.vue'
 import TrialBar from '../build/TrialBar.vue'
 import TrialTab from '../build/TrialTab.vue'
@@ -91,6 +92,7 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
       <div v-if="busy && !summary" class="card"><Wait card>Path of Building sta calcolando la build…</Wait></div>
       <Hero v-if="summary" />
       <Versions v-if="summary?.versions" />
+      <PlanCard v-if="summary?.plan" :key="`${entry.id}/${summary.skill}`" />
       <div v-if="summary" class="row spread bar">
         <nav ref="nav" class="segmented" aria-label="Parti della build"><a v-for="t in TABS" :key="t.id" :href="`#${game}/build/${t.id}`" :aria-current="tab.id === t.id ? 'page' : undefined">{{ t.t }}</a></nav>
         <div class="row">

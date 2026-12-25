@@ -8,6 +8,7 @@ import { atlasChoice, atlasData, listAtlases, saveAtlas } from './atlas.ts'
 import { addBuild, buildSummary, chooseVersion, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade, treeFrom } from './builds.ts'
 import { craftBases } from './craft.ts'
 import { planFor, playFor, poolFor } from './craftjobs.ts'
+import { hubVersion } from './version.ts'
 import { db } from './db.ts'
 import { change, changedCode, diaryXml, editDiary, listDiary, restore } from './diary.ts'
 import { checkEngine, engineInfo, newerEngine, update, updateEngine } from './engine.ts'
@@ -41,7 +42,7 @@ function state(): AppState {
       engine: engineInfo(g), engineNewer: newerEngine(g),
     }
   }
-  return { policyCheckedOn: registry.policyCheckedOn, syncing: sync.running, syncError: sync.error, engineUpdate: update, games: { poe1: one('poe1'), poe2: one('poe2') } }
+  return { hub: hubVersion, policyCheckedOn: registry.policyCheckedOn, syncing: sync.running, syncError: sync.error, engineUpdate: update, games: { poe1: one('poe1'), poe2: one('poe2') } }
 }
 
 function addLeague(b: any) {

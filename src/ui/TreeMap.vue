@@ -9,6 +9,8 @@ import type { TreeNode } from '../../shared/types.ts'
 const props = defineProps<{
   tree: { nodes: TreeNode[]; links: [number, number][] }; label: string
   taken: number[]; add?: number[]; drop?: number[]; focus?: number | null
+  /** nodes in the order they are taken: numbered on the map */
+  walk?: number[]
   /** results of a search */
   found?: number[]
   /** nodes that only this build has */
@@ -74,6 +76,13 @@ function draw() {
     if (hit || n.id === props.focus) { g.beginPath(); g.arc(n.x, n.y, r * 1.9, 0, 7); g.strokeStyle = hit ? col.found : col.add; g.lineWidth = Math.max(10, 2 * px); g.stroke() }
   }
   names(g, dpr, col, taken, found, start)
+  if (props.walk?.length && view.k > .02) for (const [i, id] of props.walk.entries()) {
+    const n = byId.value.get(id)
+    if (!n) continue
+    const x = (n.x - view.x) * view.k + w / 2, y = (n.y - view.y) * view.k + h / 2, r = Math.max((SIZE[n.type] ?? 26) * view.k, 9)
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = col.add; g.fill(); g.strokeStyle = col.bg; g.lineWidth = 2; g.stroke()
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = col.bg; g.font = `700 ${Math.min(15, r * 1.25)}px ${getComputedStyle(c).fontFamily}`; g.fillText(String(i + 1), x, y + .5)
+  }
 }
 /** Names are as large as the text of the page at every zoom, and give way to each other: what was searched first, then what is taken. */
 function names(g: CanvasRenderingContext2D, dpr: number, col: Record<string, unknown>, taken: Set<number>, found: Set<number>, start?: TreeNode) {
@@ -93,6 +102,8 @@ function names(g: CanvasRenderingContext2D, dpr: number, col: Record<string, unk
   const font = getComputedStyle(canvas.value!).fontFamily
   if (start) write(start.x, start.y, 110, props.start!.name, col.on, `600 13px ${font}`)
   if (view.k < .13) for (const r of props.regions ?? []) write(r.x, r.y, 0, r.name, col.muted, `600 12px ${font}`)
+  const asked = props.walk?.length && byId.value.get(props.walk.at(-1)!)
+  if (asked) write(asked.x, asked.y, (SIZE[asked.type] ?? 26) + 6, named(asked), col.add, `600 13px ${font}`)
   const big = nodes.value.filter(n => found.has(n.id) || (n.type === 'Keystone' && view.k > .06) || (n.type === 'Notable' && view.k > .1))
   for (const n of [...big.filter(n => found.has(n.id)), ...big.filter(n => !found.has(n.id) && taken.has(n.id)), ...big.filter(n => !found.has(n.id) && !taken.has(n.id))].slice(0, 260))
     write(n.x, n.y, SIZE[n.type] ?? 26, named(n), found.has(n.id) ? col.found : taken.has(n.id) ? col.text : col.muted, `12px ${font}`)
@@ -203,7 +214,7 @@ onMounted(() => {
 onUnmounted(() => { ro.disconnect(); cancelAnimationFrame(frame); cancelAnimationFrame(glide) })
 watch(() => props.tree, () => home(true))
 watch(() => props.focus, id => { if (id && byId.value.has(id)) fit([id, ...(props.add ?? []), ...(props.drop ?? [])], 1.5); else paint() })
-watch(() => [props.taken, props.add, props.drop, props.found, props.grown, props.own, props.sets, props.ascendancies, props.start], paint)
+watch(() => [props.taken, props.add, props.drop, props.walk, props.found, props.grown, props.own, props.sets, props.ascendancies, props.start], paint)
 /** On a phone the map can be off the screen when something is looked up. */
 const bring = () => { if (matchMedia('(max-width: 760px)').matches) box.value?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }
 defineExpose({ bring, fit, home, toAscendancy })

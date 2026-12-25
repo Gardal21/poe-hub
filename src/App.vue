@@ -43,6 +43,7 @@ const cur = computed(() => state.value?.games[here.value.game])
 const league = computed(() => cur.value?.config.leagues.find(l => l.id === cur.value!.config.current))
 const pending = computed(() => (state.value ? state.value.games.poe1.hoursMissing + state.value.games.poe2.hoursMissing : 0))
 
+const built = (d: string) => new Date(d).toLocaleString('it-IT', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 let timer = 0
 async function load() {
   clearTimeout(timer)
@@ -68,11 +69,13 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); clearTimeout(time
       </header>
       <main>
         <p v-if="error" class="notice" role="alert">{{ error }}</p>
+        <details v-if="state?.hub?.failed" class="notice"><summary>L'hub non è riuscito ad aggiornarsi: stai usando la versione del {{ built(state.hub.date) }}.</summary><p class="small">Chiudilo e riapri start.cmd. Se succede ancora, manda questo messaggio a chi lo sviluppa:</p><pre class="small">{{ state.hub.failed }}</pre></details>
         <p v-if="cur?.unknownLeagues.length" class="notice">Nei dati GGG c'è una lega nuova: {{ cur.unknownLeagues[0].id }}. <a :href="`#${here.game}/lega`">Aggiungila all'hub</a></p>
         <KeepAlive :max="10"><component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}${here.tab.id === 'crafting' ? craftTimes : ''}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" /></KeepAlive>
       </main>
       <footer class="muted small">
         <p>This product isn't affiliated with or endorsed by Grinding Gear Games in any way. Item art © Grinding Gear Games.</p>
+        <p v-if="state?.hub">Versione dell'hub: {{ built(state.hub.date) }} ({{ state.hub.id }}). Si aggiorna da sola ogni volta che apri start.cmd.</p>
         <p v-if="cur?.lastHour">Prezzi: currency exchange ufficiale GGG, aggiornati al {{ when(cur.lastHour + 3600) }}.</p>
       </footer>
     </div>
