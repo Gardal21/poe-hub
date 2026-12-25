@@ -207,10 +207,16 @@ for k in ([[TotalDPS IgniteDPS PoisonDPS BleedDPS TotalDot Speed CritChance Crit
 	StunAvoidChance FreezeAvoidChance IgniteAvoidChance ShockAvoidChance BleedAvoidChance PoisonAvoidChance LootRarityMagicEnemies CharmLimit LifeFlaskRecovery ActiveMinionLimit
 	EnduranceChargesMax FrenzyChargesMax PowerChargesMax ReqStr ReqDex ReqInt]]):gmatch("%S+") do t_insert(KEYS, k) end
 
+-- How the build is played, worked out when it is loaded, and an item without what such a build can get nothing from:
+-- see "how the build works".
+local plan, useful
+local still -- the modifiers that hold critical hits as they are, while a search is on
+-- "Inevitable" critical hits step over them: every hit counts as critical, and with it the whole bonus
+local function inevitable(o) return still and num(o.CritChance) >= 100 and plan.critNow and plan.critNow / m_max(num(o.CritMultiplier), 1) or 1 end
 local function profile(o)
 	local p = {}
 	for _, k in ipairs(KEYS) do p[k] = m_max(m_min(num(o[k]), 1e15), -1e15) end
-	p.DPS, p.immune = dpsOf(o), o.ChaosInoculation and 1 or 0
+	p.DPS, p.immune, p.Area = dpsOf(o) * inevitable(o), o.ChaosInoculation and 1 or 0, o.AreaOfEffectMod and m_max(num(o.AreaOfEffectMod), 0.01) or 1
 	for _, a in ipairs(ATTRIBUTES) do p["Lack" .. a] = m_max(num(o["Req" .. a]) - num(o[a]), 0) end
 	p.LackSpirit, p.LackMana = m_max(-num(o.SpiritUnreserved), 0), m_max(-num(o.ManaUnreserved), 0)
 	return p
@@ -234,6 +240,8 @@ local function worth(p, w, cost)
 	local function ln(v) return 100 * math.log(m_max(v, 1)) end
 	local v = w * ln(p.DPS) + (1 - w) * (0.5 * ln(p.TotalEHP) + 0.25 * ln(p.PhysicalMaximumHitTaken) + 0.25 * ln(m_min(p.FireMaximumHitTaken, p.ColdMaximumHitTaken, p.LightningMaximumHitTaken)))
 	v = v + 30 * p.EffectiveMovementSpeedMod
+	-- where the damage is an area, how many enemies it takes at once counts as well: the figures are about one
+	if plan and plan.area then v = v + 8 * math.log(p.Area) end
 	-- below 75% counts as missing even when a lower maximum makes it "capped"; but some builds want a resistance
 	-- negative and take that element in another way: it shows when it hurts far less than the other resistances explain
 	for _, e in ipairs(CAPPED) do
@@ -381,7 +389,7 @@ local function place(slotName, item)
 		original.groups[slotName] = itemGroups(slotName)
 	end
 	local id = 0
-	if item then lastFake = lastFake + 1; id = lastFake; build.itemsTab.items[id] = item end
+	if item then lastFake = lastFake + 1; id = lastFake; build.itemsTab.items[id] = useful(item) end
 	setSlot(slot, id)
 	for _, g in ipairs(original.groups[slotName]) do g.enabled = grants(item, g) end
 	takeBack(original.lent[slotName])
@@ -413,7 +421,7 @@ local function output(calc, slotName, item)
 	for _, g in ipairs(original and original.lent[slotName] or {}) do t_insert(groups, g) end
 	for i, g in ipairs(groups) do was[i], g.enabled = g.enabled, grants(item, g) end
 	local lent = lend(slotName, item, groups)
-	local ok, o = pcall(calc, { repSlotName = slotName, repItem = item })
+	local ok, o = pcall(calc, { repSlotName = slotName, repItem = useful(item) })
 	takeBack(lent)
 	for i, g in ipairs(groups) do g.enabled = was[i] end
 	if not ok then error(o, 0) end
@@ -455,6 +463,427 @@ local function lineValues(calc, slotName, item, with, weight)
 	return out
 end
 
+---------------------------------------------------------------- how the build works
+
+-- Path of Building adds up what it is told: it does not know who sets off an explosion, whether a hit can chill or whether
+-- somebody who shoots standing still will ever meet the condition of a gem. What it cannot know is worked out here once per
+-- build, shown to the player, who can correct it, and used to judge every suggestion.
+-- plan = { part, parts, auto, crit, critNow, critWhy, critAuto, style, styleAuto, area, melee, hits, damage, needs, pieces, ignored }
+local ELEMENTAL = { "Physical", "Fire", "Cold", "Lightning", "Chaos" }
+local function mainSkill() local env = build.calcsTab.mainEnv; return env and env.player.mainSkill end
+local function recalculate() build.buildFlag = true; runCallback("OnFrame") end
+local function skillIs(effect, kind) return effect.skillTypes and SkillType[kind] and effect.skillTypes[SkillType[kind]] or false end
+
+-- A skill can do several things, each with its own damage: an arrow, the cloud it leaves, its explosion. Path of Building measures one.
+local function partsOf(skill)
+	local effect, gem = skill.activeEffect.grantedEffect, skill.activeEffect.srcInstance
+	if not gem then return nil end
+	local names, get, set = {}, nil, nil
+	if isPoe2 then
+		for i, x in ipairs(effect.statSets or {}) do names[i] = strip(x.label or effect.name) end
+		get = function() return gem.statSet and gem.statSet[effect.id] or 1 end
+		set = function(i) gem.statSet = gem.statSet or {}; gem.statSet[effect.id] = i end
+	else
+		for i, x in ipairs(effect.parts or {}) do names[i] = strip(x.name) end
+		get = function() return gem.skillPart or 1 end
+		set = function(i) gem.skillPart = i end
+	end
+	if #names < 2 then return nil end
+	return names, get, set
+end
+-- Parts that ask for something more than using the skill: an infusion, a charge, stealth, the third hit in a row.
+-- Path of Building measures them as if it were there every time, so they are left to the player to choose.
+local UNSURE = { "Infused", "Charged", "Enhanced", "Improved", "Perfect", "Enraged", "Ambushing", "Stealth", "Readied", "^Vs ", "Empowered", "Final", "Third", "Fourth", "Icy Blast", "Tempest", "Ice Bolts", "Lightning Bolts" }
+local function unsure(name) for _, w in ipairs(UNSURE) do if name:find(w) then return true end end return false end
+-- Measures the part that does the damage. Imported from the game, a build always has the first one chosen: that alone is no choice.
+local function choosePart(wish)
+	local names, get, set = partsOf(mainSkill())
+	if not names then return nil end
+	local now, list, top = get(), {}, nil
+	for i, name in ipairs(names) do
+		set(i)
+		recalculate()
+		local dps = dpsOf(build.calcsTab.mainOutput)
+		list[i] = { name = name, dps = dps }
+		if not top or dps > list[top].dps and not unsure(name) then top = i end
+	end
+	local want = wish and list[wish] and wish or isPoe2 and now == 1 and list[top].dps > 1.5 * list[1].dps and top or now
+	set(want)
+	recalculate()
+	return want, list, want ~= now and not wish or nil
+end
+
+-- What sets off the clouds and the like that wait for a Detonator. The game counts as one the ground that burns, too.
+local function detonates(effect)
+	return skillIs(effect, "Detonator") or (effect.description or ""):find("Ignited Ground") ~= nil
+end
+local function waitsForDetonator(effect) return (effect.description or ""):find("hit by a %[?Detonator") ~= nil end
+local COPIES = { "Arrows[^.]*fired at", "Projectiles[^.]*fired at", "copied Projectiles", "copies? of [^.]*Projectile" }
+-- the skills in use: { effect, slot of the item that gives it }
+local function activeSkills()
+	local out = {}
+	for i, g in ipairs(build.skillsTab.socketGroupList) do
+		if g.enabled then
+			for _, gem in ipairs(g.gemList) do
+				local e = gem.enabled and (gem.gemData and gem.gemData.grantedEffect or gem.grantedEffect or data.skills[gem.skillId])
+				if e and not e.support then t_insert(out, { effect = e, slot = type(g.source) == "string" and g.source:find("^Item:") and g.slot or nil, main = i == build.mainSocketGroup }) end
+			end
+		end
+	end
+	return out
+end
+
+-- Modifiers that Path of Building counts as if the hits of the build did what they ask for.
+local ASKS = { ChillEffectIncDamageTaken = "Cold" }
+local function barren(mod)
+	local asks = plan and plan.hits and ASKS[mod.name]
+	return asks and not plan.hits[asks]
+end
+local lean = setmetatable({}, { __mode = "k" })
+-- the item without what the build can get nothing from
+function useful(item)
+	if not item or not plan or not plan.hits then return item end
+	local known = lean[item]
+	if known and known.plan == plan then return known.item end
+	local found, out = false, item
+	local function without(list)
+		local kept
+		for i, m in ipairs(list or {}) do
+			if barren(m) then
+				found = true
+				if not kept then kept = new("ModList"):ModList(); for k = 1, i - 1 do kept:AddMod(list[k]) end end
+			elseif kept then kept:AddMod(m) end
+		end
+		return kept or list
+	end
+	local one, many = without(item.modList), item.slotModList and {}
+	for n, list in pairs(item.slotModList or {}) do many[n] = without(list) end
+	if found then out = setmetatable({ modList = one, slotModList = many }, { __index = item, __newindex = item, whole = item }) end
+	lean[item] = { plan = plan, item = out }
+	return out
+end
+
+-- Whether the build goes for critical hits: its tree and gems tell, not the gear, which is what is being chosen.
+local function goesForCrits()
+	local chance, bonus, nodes, points = 0, 0, 0, 0
+	for _, n in pairs(build.spec.allocNodes) do
+		local mine = false
+		if n.type ~= "ClassStart" and n.type ~= "AscendClassStart" then points = points + 1 end
+		for _, m in ipairs(n.modList or {}) do
+			if (m.name == "CritChance" or m.name == "CritMultiplier") and type(m.value) == "number" and m.value > 0 then
+				mine = true
+				if m.name == "CritChance" then chance = chance + m.value else bonus = bonus + m.value end
+			end
+		end
+		if mine then nodes = nodes + 1 end
+	end
+	local gems, group = {}, build.skillsTab.socketGroupList[build.mainSocketGroup]
+	for _, gem in ipairs(group and group.gemList or {}) do
+		local e = gem.enabled and gem.gemData and gem.gemData.grantedEffect
+		if e and e.support and (e.name:find("Critical") or (e.description or ""):find("Critically Hit more")) then t_insert(gems, e.name) end
+	end
+	local now = num(build.calcsTab.mainOutput.CritChance)
+	-- a tree still to be filled in says nothing
+	if points < 25 and #gems == 0 and now < 30 then return nil, { nodes = nodes, points = points, now = now } end
+	return #gems > 0 or now >= 30 or chance + 2 * bonus >= 100 or nodes >= 8, { nodes = nodes, points = points, now = now, gem = gems[1] }
+end
+
+-- The state of the enemy that the configuration of Path of Building takes for granted, and the kind of damage that causes it.
+local STATES = { Chilled = "Cold", Frozen = "Cold", Shocked = "Lightning", Electrocuted = "Lightning", Ignited = "Fire" }
+-- Whether anything the build does can cause it: the hits of the main skill or another skill that deals that damage.
+local WORDS = { Cold = { "Chill", "Freeze" }, Lightning = { "Shock", "Electrocute" }, Fire = { "Ignite" } }
+local function saysSo(kind, line)
+	for _, w in ipairs(WORDS[kind]) do
+		if line:find("^" .. w) or line:find("[ (]" .. w .. " ") and not line:find("Duration") and not line:find("Magnitude") or line:find("are " .. w) or line:find(w .. "e?d Ground") then return true end
+	end
+end
+local function causes(kind, p, active)
+	if p.minion or not p.hits or p.hits[kind] then return true end
+	local db = build.calcsTab.mainEnv.player.modDB
+	for _, slot in ipairs(build.itemsTab.orderedSlots) do
+		local item = slotShown(slot) and build.itemsTab.items[slot.selItemId]
+		for _, l in ipairs(item and item.rarity ~= "RARE" and item.rarity ~= "MAGIC" and lines(item) or {}) do if saysSo(kind, l) then return true end end
+	end
+	if db:Flag(nil, "DealNo" .. kind) then return false end
+	for _, s in ipairs(active) do
+		if (skillIs(s.effect, kind) or skillIs(s.effect, "CreatesMinion")) and s.effect.name ~= p.skill then return true end
+	end
+	for _, flag in ipairs({ "FireCanChill", "LightningCanChill", "ChaosCanChill", "PhysicalCanChill", "FireCanFreeze", "FireCanShock", "ColdCanShock", "ChaosCanShock", "PhysicalCanShock", "ColdCanIgnite", "LightningCanIgnite", "ChaosCanIgnite", "PhysicalCanIgnite" }) do
+		if db:Flag(nil, flag) then return true end
+	end
+	return false
+end
+
+local function readPlan(wish)
+	-- once more after a change: what was left out the last time comes back first
+	if plan then
+		for id, item in pairs(build.itemsTab.items) do local whole = getmetatable(item); if whole and whole.whole then build.itemsTab.items[id] = whole.whole end end
+		if #plan.ignored > 0 then build.configTab:BuildModList() end
+		plan = nil
+		recalculate()
+	end
+	local skill = mainSkill()
+	if not skill or not skill.activeEffect or not skill.activeEffect.srcInstance then return end
+	wish = wish or {}
+	local part, parts, auto = choosePart(wish.skill == skill.activeEffect.grantedEffect.name and wish.part or nil)
+	skill = mainSkill()
+	local effect, o = skill.activeEffect.grantedEffect, build.calcsTab.mainOutput
+	local flags = isPoe2 and skill.activeEffect.statSet and skill.activeEffect.statSet.skillFlags or skill.skillFlags or {}
+	local p = { skill = effect.name, part = part, parts = parts, auto = auto, area = flags.area and flags.hit and true or false, melee = flags.melee and true or false,
+		projectile = flags.projectile and true or false, spell = flags.spell and true or false, minion = o.Minion and num(o.Minion.CombinedDPS) > num(o.CombinedDPS) or false,
+		ground = skillIs(effect, "GroundTargetedProjectile"), cooldown = num(o.Cooldown) > 0 or nil, thirsty = num(o.ManaPerSecondCost) > num(o.ManaRegenRecovery) + num(o.ManaLeechGainRate) or nil, damage = {}, needs = {}, pieces = {}, ignored = {} }
+	local hit, all = {}, 0
+	for _, kind in ipairs(ELEMENTAL) do
+		local v = num(o[kind .. "HitAverage"])
+		for _, hand in ipairs({ "MainHand", "OffHand" }) do if type(o[hand]) == "table" then v = m_max(v, num(o[hand][kind .. "HitAverage"])) end end
+		hit[kind], all = v, all + v
+	end
+	if all > 0 and not p.minion then
+		p.hits = {}
+		for _, kind in ipairs(ELEMENTAL) do
+			if hit[kind] / all > 0.01 then p.hits[kind] = true; t_insert(p.damage, { type = kind, share = hit[kind] / all }) end
+		end
+		t_sort(p.damage, function(a, b) return a.share > b.share end)
+	end
+	p.dot = num(o.TotalDot) > num(o.TotalDPS) or nil
+	p.crit, p.critWhy = goesForCrits()
+	if p.minion then p.crit = nil end
+	p.critAuto = p.crit
+	if type(wish.crit) == "boolean" then p.crit = wish.crit end
+	p.styleAuto = p.minion and "minion" or p.melee and "melee" or "still"
+	p.style = wish.style or p.styleAuto
+	-- who sets off what the skill leaves on the ground
+	local active, copied = activeSkills(), skillIs(effect, "Projectile") and not skillIs(effect, "Spell")
+	local waits = waitsForDetonator(effect)
+	if waits then
+		local by, spark = {}, nil
+		for _, s in ipairs(active) do
+			if s.effect ~= effect and detonates(s.effect) then t_insert(by, { skill = s.effect.name, slot = s.slot }) end
+			if s.effect ~= effect and skillIs(s.effect, "Fire") and skillIs(s.effect, "Area") and not skillIs(s.effect, "Persistent") then spark = s end
+		end
+		for _, n in pairs(build.spec.allocNodes) do
+			if table.concat(n.sd or {}, " "):find("Fire Skills are Detonators") then t_insert(by, { node = n.dn, skill = spark and spark.effect.name or nil, slot = spark and spark.slot or nil, idle = not spark or nil }) end
+		end
+		local ok = false
+		for _, b in ipairs(by) do ok = ok or not b.idle end
+		t_insert(p.needs, { what = "detonator", by = by, ok = ok })
+	end
+	-- unique items that give a skill are worn for that skill, and what it does for the main one is not in the figures
+	for _, slot in ipairs(build.itemsTab.orderedSlots) do
+		local item = slotShown(slot) and build.itemsTab.items[slot.selItemId]
+		if item and (item.rarity == "UNIQUE" or item.rarity == "RELIC") and not p.pieces[slot.slotName] then
+			for _, s in ipairs(item.grantedSkills or {}) do
+				local e = data.skills[s.skillId]
+				if e and not e.support and not e.hidden and e.name and e ~= effect then
+					local text, copies = e.description or "", false
+					for _, pattern in ipairs(COPIES) do copies = copies or text:find(pattern) ~= nil end
+					local why = waits and detonates(e) and "detonator" or copied and copies and "copies" or "skill"
+					p.pieces[slot.slotName] = { slot = slot.slotName, item = nameOf(item), skill = e.name, why = why }
+					break
+				end
+			end
+		end
+	end
+	plan = p
+	local chance, bonus = num(o.PreEffectiveCritChance), num(o.CritMultiplier)
+	if p.crit == false and chance > 0 and chance < 100 and bonus > 1 then
+		p.critNow = num(o.CritEffect) > 0 and num(o.CritEffect) or 1 + num(o.CritChance) / 100 * (bonus - 1)
+		p.critMods = { modLib.createMod("CritChance", "OVERRIDE", chance, "Hub"), modLib.createMod("CritMultiplier", "OVERRIDE", isPoe2 and (bonus - 1) * 100 or bonus * 100, "Hub") }
+	end
+	local changed = false
+	for state, kind in ordered(STATES) do
+		local list, ticked = build.configTab.enemyModList, false
+		for _, m in ipairs(list) do if m.name == "Condition:" .. state and m.source == "Config" then ticked = true end end
+		if ticked and not causes(kind, p, active) then
+			for i = #list, 1, -1 do if list[i].name:find("^Condition:" .. state) or state == "Chilled" and list[i].name == "ChillVal" or state == "Shocked" and list[i].name == "ShockVal" then table.remove(list, i) end end
+			t_insert(p.ignored, { state = state, asks = kind })
+			changed = true
+		end
+	end
+	-- lines the build can do nothing with, on what is worn
+	for _, slot in ipairs(build.itemsTab.orderedSlots) do
+		local item = slotShown(slot) and build.itemsTab.items[slot.selItemId]
+		for _, kind in ipairs(item and { "implicitModLines", "explicitModLines" } or {}) do
+			for _, l in ipairs(item[kind] or {}) do
+				for _, m in ipairs(l.modList or {}) do if barren(m) then t_insert(p.ignored, { slot = slot.slotName, item = nameOf(item), line = strip(l.line), asks = ASKS[m.name] }) break end end
+			end
+		end
+	end
+	for id, item in pairs(build.itemsTab.items) do
+		local lighter = useful(item)
+		if lighter ~= item then build.itemsTab.items[id], changed = lighter, true end
+	end
+	if changed then recalculate() end
+end
+-- A build that does not go for critical hits gets next to nothing from a modifier or two about them. While looking for what
+-- to suggest they stay what they are today, so that nothing about them moves the figures; what the player tries by hand counts in full.
+local function holdCrits(on)
+	local list = build and build.configTab and build.configTab.modList
+	if on and not still and plan and plan.critMods then
+		still = plan.critMods
+		for _, m in ipairs(still) do t_insert(list, m) end
+	elseif not on and still then
+		for i = #list, 1, -1 do for _, m in ipairs(still) do if list[i] == m then table.remove(list, i) break end end end
+		still = nil
+	end
+end
+-- as it is shown: the pieces in a list
+local function planView()
+	if not plan then return nil end
+	local out, pieces = {}, {}
+	for k, v in pairs(plan) do out[k] = v end
+	for _, x in ordered(plan.pieces) do t_insert(pieces, x) end
+	out.pieces, out.hits, out.critMods, out.critNow = pieces, nil, nil, nil
+	return out
+end
+
+---------------------------------------------------------------- what a support asks for and what it gives beyond damage
+
+-- Path of Building counts the bonus of these supports as if their condition always held. How much of it is left depends on how
+-- the build is played: `ask` is one of ASK, `cost` what it means at the table. Names without the numeral, to look at every league.
+local ASK = {
+	moving = function(p) return p.style == "moving" and 0.8 or 0 end,
+	still = function(p) return p.style == "still" and 0.8 or 0 end,
+	close = function(p) return p.melee and 1 or p.style == "moving" and 0.4 or 0 end,
+	far = function(p) return p.melee and 0 or 1 end,
+	crits = function(p) return p.crit == false and 0 or 1 end,
+	minions = function(p) return p.minion and 1 or 0 end,
+	ownRules = function() return 0 end, -- another way of playing, not a gem to add
+	often = function() return 0.6 end,
+	sometimes = function() return 0.3 end,
+}
+local SENSE = {
+	["Hit and Run"] = { ask = "moving", cost = "puoi usare l'abilità solo dopo esserti spostato di un tratto: a ogni colpo devi correre" },
+	["Momentum"] = { ask = "moving", cost = "il danno arriva solo se ti sposti abbastanza mentre usi l'abilità" },
+	["Volt"] = { ask = "moving", cost = "si carica solo mentre ti muovi" },
+	["Dauntless"] = { ask = "still", cost = "l'abilità parte solo dopo che sei rimasto fermo: ogni schivata azzera l'attesa" },
+	["Stoicism"] = { ask = "still", cost = "il bonus sale un po' alla volta e sparisce a ogni schivata" },
+	["Close Combat"] = { ask = "close", cost = "vale solo addosso al nemico" },
+	["Longshot"] = { ask = "far", far = true, cost = "vale da lontano: addosso al nemico non dà niente" },
+	["Overreach"] = { ask = "far", cost = "meno precisione contro i nemici vicini" },
+	["Zerphi's Infamy"] = { ask = "ownRules", cost = "l'abilità richiede Glory, che si accumula spendendo vita: non puoi più usarla di continuo" },
+	["Meginord's Pride"] = { ask = "ownRules", cost = "l'abilità richiede Glory: non puoi più usarla di continuo" },
+	["Combo Finisher"] = { ask = "ownRules", cost = "l'abilità parte solo dopo aver accumulato Combo con altri colpi" },
+	["Culmination"] = { ask = "ownRules", cost = "il danno arriva solo con la Combo fatta da altri attacchi in mischia" },
+	["Garukhan's Resolve"] = { ask = "ownRules", cost = "l'abilità parte solo dopo aver accumulato Combo con altri colpi" },
+	["Vruun's Inevitability"] = { ask = "ownRules", cost = "serve Combo fatta da altri attacchi in mischia" },
+	["Ancestral Aid"] = { ask = "ownRules", cost = "l'abilità parte solo dopo aver bloccato un certo numero di colpi" },
+	["Cadence"] = { ask = "ownRules", cost = "se la usi troppo spesso l'abilità si blocca: non va bene per quella con cui fai danno di continuo" },
+	["Einhar's Beastrite"] = { ask = "ownRules", cost = "l'abilità non fa danno finché il nemico non è a vita bassa" },
+	["Hourglass"] = { ask = "ownRules", cost = "dà all'abilità un cooldown lungo" },
+	["Excise"] = { ask = "ownRules", cost = "dà all'abilità un cooldown lungo" },
+	["Execrate"] = { ask = "ownRules", cost = "dà all'abilità un cooldown lungo" },
+	["Expanse"] = { ask = "ownRules", cost = "dà all'abilità un cooldown lungo" },
+	["Burst Nova"] = { ask = "ownRules", cost = "dà all'abilità un cooldown" },
+	["Zarokh's Refrain"] = { ask = "ownRules", cost = "dà all'abilità un cooldown" },
+	["Zarokh's Revolt"] = { ask = "ownRules", cost = "dà all'abilità un cooldown" },
+	["Echoing Cry"] = { ask = "moving", cost = "parte solo dopo aver percorso un tratto" },
+	["Inexorable Critical"] = { ask = "crits", cost = "fa salire la possibilità di critico col tempo" },
+	["Avowed Inexorable Critical"] = { ask = "crits", cost = "fa salire la possibilità di critico e scendere il danno dei critici" },
+	["Pinpoint Critical"] = { ask = "crits" }, ["Supercritical"] = { ask = "crits" }, ["Overextend"] = { ask = "crits", cost = "ogni critico ti lascia intontito per un attimo" },
+	["Blazing Critical"] = { ask = "crits" }, ["Mana Flare"] = { ask = "crits", cost = "ogni critico consuma il mana" }, ["Volatility"] = { ask = "crits" },
+	["Charge Inhibitor"] = { ask = "sometimes", cost = "serve una carica addosso, che il gruppo non può più consumare" },
+	["Ferocity"] = { ask = "sometimes", cost = "consuma una Frenzy Charge a ogni uso: senza cariche non dà niente" },
+	["Ngamahu's Fire"] = { ask = "sometimes", cost = "consuma un'Endurance Charge a ogni uso" },
+	["Alignment"] = { ask = "sometimes", cost = "vale solo quando tiri nella direzione indicata" },
+	["Perfection"] = { ask = "often", cost = "il bonus dipende dal tempismo: se sbagli lo perdi" },
+	["Tasalio's Rhythm"] = { ask = "often", cost = "il bonus dipende dal tempismo" },
+	["Window of Opportunity"] = { ask = "often", cost = "il bonus arriva solo rilasciando al momento giusto" },
+	["Ambrosia"] = { ask = "sometimes", cost = "consuma le cariche della Mana Flask a ogni uso: finiscono in fretta" },
+	["Concoct"] = { ask = "sometimes", cost = "consuma le cariche della Life Flask a ogni uso" },
+	["Rageforged"] = { ask = "sometimes", cost = "spende Rage: senza Rage non dà niente" },
+	["Relentless Rage"] = { ask = "sometimes", cost = "serve spendere Rage con altre abilità" },
+	["Profanity"] = { ask = "sometimes", cost = "consuma un cadavere a ogni uso: contro i boss non ce ne sono" },
+	["Pervasive Profanity"] = { ask = "sometimes", cost = "consuma un cadavere a ogni uso: contro i boss non ce ne sono" },
+	["Zenith"] = { ask = "often", cost = "vale solo sopra il 90% del mana" },
+	["Clash"] = { ask = "sometimes", cost = "vale solo se hai meno vita in percentuale del nemico, altrimenti toglie danno" },
+	["Defy"] = { ask = "sometimes", cost = "vale solo quando sei circondato" },
+	["Retaliate"] = { ask = "sometimes", cost = "vale solo mentre stai per essere stordito" },
+	["Pursuit"] = { ask = "sometimes", cost = "serve aver colpito con un proiettile negli ultimi otto secondi" },
+	["Rising Tempest"] = { ask = "sometimes", cost = "sale solo alternando abilità di elementi diversi" },
+	["Varashta's Blessing"] = { ask = "minions", cost = "serve usare di continuo abilità Command diverse" },
+	["Minion Pact"] = { ask = "minions", cost = "toglie vita a un minion a ogni uso" },
+	["Fresh Clip"] = { ask = "often", cost = "vale solo subito dopo aver ricaricato" }, ["Rapid Clip"] = { ask = "often", cost = "vale solo subito dopo aver ricaricato" },
+	["Burgeon"] = { ask = "often", cost = "il danno sale solo continuando a canalizzare" }, ["Overchannel"] = { ask = "often", cost = "il danno arriva solo dopo aver canalizzato a lungo" },
+	["Salvo"] = { ask = "often", cost = "i colpi in più si caricano col tempo: usandola di continuo ne hai pochi" },
+	["Unleash"] = { ask = "often", cost = "le ripetizioni si caricano col tempo: usandola di continuo ne hai poche" },
+	["Expand"] = { ask = "often", cost = "l'area si carica col tempo" },
+	["Biting Frost"] = { ask = "sometimes", cost = "vale solo sui nemici congelati, e consuma il congelamento" },
+	["Uhtred's Augury"] = { ask = "ownRules", cost = "funziona solo con esattamente altri due support: ne perdi il resto" },
+	["Uhtred's Omen"] = { ask = "ownRules", cost = "funziona solo con un altro support: perdi tutti gli altri" },
+	["Uhtred's Exodus"] = { ask = "ownRules", cost = "funziona solo senza altri support: perdi tutti quelli che hai" },
+	["Execute"] = { finish = true, cost = "conta quando il nemico è a vita bassa, l'ultimo terzo" },
+	["Concentrated Area"] = { cost = "area più piccola: prendi meno nemici per volta" },
+	["Deliberation"] = { cost = "mentre usi l'abilità ti muovi più piano" },
+	["Elemental Focus"] = { cost = "i colpi non lasciano più Ignite, Chill, Freeze o Shock" },
+	["Immolate"] = { cost = "vale sui nemici in fiamme, ma l'abilità non può più incendiarli lei" },
+	["Controlled Destruction"] = { cost = "l'abilità non fa più critici" },
+	["Searing Flame"] = { cost = "più danno agli Ignite, meno al colpo" },
+	["Scouring Flame"] = { cost = "costa Runic Ward a ogni uso" },
+	["Extraction"] = { cost = "ti toglie vita a ogni uso" }, ["Atalui's Bloodletting"] = { cost = "parte del costo si paga in vita" },
+	["Heavy Projectiles"] = { cost = "proiettili più lenti" },
+	["Multishot"] = { cost = "meno danno e attacchi più lenti" }, ["Hyrri's Draw"] = { cost = "attacchi e proiettili più lenti" },
+	["Heavy Swing"] = { cost = "attacchi più lenti" }, ["Considered Casting"] = { cost = "lanci più lenti" },
+	["Frantic Rapid Attacks"] = { cost = "meno danno per colpo" },
+	["Brutality"] = { cost = "l'abilità fa solo danno fisico" }, ["Pure Brutality"] = { cost = "l'abilità fa solo danno fisico" },
+}
+-- Supports worth having for what they do and not for their damage: `when` says for which builds.
+local function hitsWith(kind) return function(p) return p.hits and p.hits[kind] or false end end
+local USEFUL = {
+	{ name = "Magnified Area", when = function(p) return p.area end, good = "area più grande: ogni colpo prende più nemici e le aree si sovrappongono di più" },
+	{ name = "Overabundance", when = function() return true end, good = "alza il limite di quante ne puoi avere insieme sul campo" },
+	{ name = "Fire Exposure", when = hitsWith("Fire"), good = "quando incendi un nemico gli abbassa la resistenza al fuoco" },
+	{ name = "Lightning Exposure", when = hitsWith("Lightning"), good = "quando fulmini un nemico gli abbassa la resistenza al fulmine" },
+	{ name = "Cold Exposure", when = hitsWith("Cold"), good = "quando congeli un nemico gli abbassa la resistenza al freddo" },
+	{ name = "Fiery Death", when = hitsWith("Fire"), good = "i nemici che incendi possono esplodere quando muoiono: pulisce i gruppi" },
+	{ name = "Wildfire", when = hitsWith("Fire"), good = "gli Ignite passano ai nemici vicini" },
+	{ name = "Ignite", when = hitsWith("Fire"), good = "incendi più spesso, e chi brucia fa partire gli altri effetti legati all'Ignite" },
+	{ name = "Shock", when = hitsWith("Lightning"), good = "applichi Shock più spesso: il nemico prende più danno da tutto" },
+	{ name = "Freeze", when = hitsWith("Cold"), good = "congeli prima: nemici fermi e più sicurezza" },
+	{ name = "Culling Strike", when = function(p) return not p.spell end, good = "uccide subito rari e boss sotto una soglia di vita" },
+	{ name = "Chain", when = function(p) return p.projectile and not p.ground end, good = "i proiettili rimbalzano su altri nemici" },
+	{ name = "Fork", when = function(p) return p.projectile and not p.ground end, good = "i proiettili si dividono: più nemici presi" },
+	{ name = "Pierce", when = function(p) return p.projectile and not p.ground end, good = "i proiettili attraversano i nemici" },
+	{ name = "Multishot", when = function(p) return p.projectile end, good = "più proiettili per colpo: copri più spazio" },
+	{ name = "Mobility", when = function(p) return p.style ~= "melee" end, good = "ti muovi più veloce mentre usi l'abilità" },
+	{ name = "Prolonged Duration", when = function() return true end, good = "ciò che lasci a terra dura di più" },
+	{ name = "Cloud Of Vipers", when = function() return true end, good = "le nuvole di gas rallentano e feriscono chi ci sta dentro" },
+	{ name = "Cooldown Recovery", when = function(p) return p.cooldown end, good = "l'abilità torna pronta prima" },
+	{ name = "Efficiency", when = function(p) return p.thirsty end, good = "costa meno mana: oggi ne spendi più di quanto ne recuperi" },
+	{ name = "Lifetap", when = function(p) return p.thirsty end, good = "paghi in vita e non più in mana: oggi ne spendi più di quanto ne recuperi" },
+}
+local function plainName(name) return (name:gsub(" [IVX]+$", "")) end
+-- how much of what Path of Building sees in a support is there for this build (0-1), and what it costs to use it
+local function senseOf(name)
+	local known = SENSE[plainName(name)] or {}
+	local share = known.ask and plan and ASK[known.ask](plan) or 1
+	return share, known
+end
+
+-- What a gem does at its level, in the words of the game: { parts = { { name, damage, lines } }, cost, reserves, cooldown }
+local function gemText(gem)
+	local effect = gem.gemData and gem.gemData.grantedEffect or gem.grantedEffect or data.skills[gem.skillId]
+	if not effect then return nil end
+	local shown = gem.displayEffect or gem
+	local at = effect.levels and (effect.levels[shown.level] or effect.levels[gem.level] or effect.levels[1]) or {}
+	local out = { parts = {}, level = shown.level ~= gem.level and shown.level or nil, cooldown = at.cooldown, multiplier = effect.support and at.manaMultiplier or nil,
+		reserves = at.spiritReservationFlat and at.spiritReservationFlat .. " Spirit" or at.spiritReservationPercent and at.spiritReservationPercent .. "% Spirit" or nil }
+	for _, r in ipairs(data.costs or {}) do
+		if at.cost and at.cost[r.Resource] then out.cost = (out.cost and out.cost .. ", " or "") .. strip((r.ResourceString:gsub("{0}", string.format("%g", math.floor(at.cost[r.Resource] / r.Divisor * 100 + 0.5) / 100)))) end
+	end
+	for i, set in ipairs(isPoe2 and effect.statSets or { effect }) do
+		local ok, lines = pcall(function()
+			local stats = isPoe2 and calcLib.buildSkillInstanceStats(shown, effect, set, false) or calcLib.buildSkillInstanceStats(shown, effect)
+			return (data.describeStats(stats, set.statDescriptionScope))
+		end)
+		local list, row = {}, isPoe2 and set.levels and (set.levels[shown.level] or set.levels[1]) or at
+		for _, l in ipairs(ok and lines or {}) do for x in l:gmatch("[^\n]+") do t_insert(list, strip(x)) end end
+		local damage = row and row.baseMultiplier or i == 1 and at.baseMultiplier or nil
+		if #list > 0 or damage then t_insert(out.parts, { name = isPoe2 and set.label ~= "" and strip(set.label) or nil, damage = damage and damage * 100 or nil, lines = list }) end
+	end
+	return out
+end
+
 ---------------------------------------------------------------- requests
 
 local commands = {}
@@ -479,7 +908,21 @@ local function spent(spec)
 	local used, _, _, _, w1, w2, w3 = spec:CountAllocNodes()
 	return w1 and used - (w1 + w2 + w3 - m_max(w1, w2, w3)) or used
 end
-local function summary()
+-- What an active skill is there for, in one word that the page puts into a sentence.
+local function roleOf(e, main, blast)
+	if main then return "main" end
+	if blast then return "detonator" end
+	if skillIs(e, "AppliesCurse") then return "curse" end
+	if skillIs(e, "Travel") or skillIs(e, "Blink") or skillIs(e, "DodgeReplacement") then return "move" end
+	if skillIs(e, "Meta") then return "meta" end
+	if skillIs(e, "CreatesMinion") then return "minion" end
+	if skillIs(e, "Guard") then return "guard" end
+	if skillIs(e, "Warcry") or skillIs(e, "EmpowersOtherSkill") then return "warcry" end
+	if skillIs(e, "HasReservation") or skillIs(e, "Aura") or skillIs(e, "Herald") or skillIs(e, "Buff") then return "buff" end
+	return "other"
+end
+
+local function summary(q)
 	runCallback("OnFrame")
 	local _, before = calculator()
 	local o = build.calcsTab.mainOutput
@@ -510,13 +953,15 @@ local function summary()
 			end
 		end
 	end
-	local groups = {}
+	local groups, blasts = {}, {}
+	for _, n in ipairs(plan and plan.needs or {}) do for _, b in ipairs(n.by) do if b.skill and not b.idle then blasts[b.skill] = true end end end
 	for i, g in ipairs(build.skillsTab.socketGroupList) do
 		local gems = {}
 		for _, gem in ipairs(g.gemList) do
 			if gem.nameSpec and gem.nameSpec ~= "" then
 				local e = gem.gemData and gem.gemData.grantedEffect
-				t_insert(gems, { name = gem.gemData and gem.gemData.name or gem.nameSpec, level = gem.level, quality = gem.quality, support = e and e.support or false, on = gem.enabled, color = e and e.color, about = e and e.description and strip(e.description) })
+				t_insert(gems, { name = gem.gemData and gem.gemData.name or gem.nameSpec, level = gem.level, quality = gem.quality, support = e and e.support or false, on = gem.enabled, color = e and e.color, about = e and e.description and strip(e.description),
+					text = q and q.cmd == "load" and gemText(gem) or nil, role = e and not e.support and roleOf(e, i == build.mainSocketGroup and plan and e.name == plan.skill, blasts[e.name]) or nil })
 			end
 		end
 		if #gems > 0 then t_insert(groups, { index = i, slot = g.slot, on = g.enabled, source = g.source and g.source:match("^%a+"), gems = gems }) end
@@ -533,13 +978,14 @@ local function summary()
 		class = build.spec.curClassName, ascendancy = build.spec.curAscendClassName, level = build.characterLevel, autoLevel = build.characterLevelAutoMode or nil,
 		skill = skill and skill.activeEffect.grantedEffect.name, mainGroup = build.mainSocketGroup, fullDps = num(o.FullDPS) > 0,
 		tree = treeVersion(), latestTree = latestTreeVersion, passives = used, points = build.characterLevel - 1 + (isPoe2 and 24 or 23) + num(o.ExtraPoints), nodes = passives,
-		profile = before, stats = stats, slots = slots, groups = groups,
+		profile = before, stats = stats, slots = slots, groups = groups, plan = planView(),
 	}
 end
 
 local draft -- the tree being tried, see below
 -- The trees of the build as they are written: what Path of Building leaves out when it reads them is only there.
-local written = {}
+-- And what the player has said about how the build is played.
+local written, asked = {}, nil
 local function treesIn(xml)
 	local list = {}
 	for at, tag in xml:gmatch("()(<Spec%s[^>]*>)") do
@@ -600,9 +1046,10 @@ function commands.load(q)
 	build = main.modes["BUILD"]
 	if q.group and build.skillsTab and build.skillsTab.socketGroupList[q.group] then build.mainSocketGroup = q.group; build.buildFlag = true end
 	if not (build.calcsTab and build.calcsTab.mainOutput and build.spec) then error("build non valida") end
-	current = true
+	current, asked, plan = true, q.plan, nil
+	if q.cmd ~= "study" then readPlan(asked) end
 	written = treesIn(q.xml)
-	local out = summary()
+	local out = summary(q)
 	local tree = written[build.treeTab.activeSpec]
 	local cut, by, back = gapIn(build.spec, idsIn(tree), setsIn(tree))
 	if by then out.cut = { nodes = cut, by = by.dn, back = back } end
@@ -612,6 +1059,7 @@ end
 -- The group of gems that hits hardest, for a set where nobody has said which is the main one.
 function commands.strongest()
 	local best, most = nil, -1
+	plan = nil
 	for i, g in ipairs(build.skillsTab.socketGroupList) do
 		local active = false
 		for _, gem in ipairs(g.gemList) do local e = gem.enabled and gem.gemData and gem.gemData.grantedEffect; if e and not e.support then active = true end end
@@ -709,7 +1157,8 @@ function commands.apply(q)
 		build.spec:AllocNode(node)
 	end
 	build.itemsTab:PopulateSlots()
-	build.buildFlag = true
+	recalculate()
+	readPlan(asked)
 	local after = summary()
 	after.xml = build:SaveDB("code")
 	return after
@@ -907,7 +1356,8 @@ function commands.convert()
 			if i == shown then here, gone = #joined, lost else other = other + #joined end
 		end
 	end
-	build.buildFlag = true
+	recalculate()
+	readPlan(asked)
 	local after = summary()
 	after.lost = gone or before - after.passives
 	after.added, after.addedElsewhere = here, other
@@ -1473,6 +1923,12 @@ local function reasonToKeep(slotName, item)
 	-- any other unique has to earn its place like the rest: it is among those tried
 	local group = build.skillsTab.socketGroupList[build.mainSocketGroup]
 	if group and grants(item, group) then return "dà l'abilità principale" end
+	local piece = plan and plan.pieces[slotName]
+	if piece and piece.item == nameOf(item) then
+		return piece.why == "detonator" and string.format("%s fa esplodere %s: senza, la build non fa danno", piece.skill, plan.skill)
+			or piece.why == "copies" and string.format("%s moltiplica i proiettili di %s: Path of Building non lo conta", piece.skill, plan.skill)
+			or string.format("dà %s: quanto aiuta la build Path of Building non lo sa", piece.skill)
+	end
 	return nil
 end
 
@@ -1870,10 +2326,19 @@ function commands.bis(q)
 		for _, o in ipairs(slots) do if o ~= s and o.item and o.item.title == u.title and o.item.rarity == u.rarity then n = n + 1 end end
 		return n < (u.limit or 9), n
 	end
+	-- somebody has to set off what the main skill leaves on the ground: without, no figure means anything
+	local missing = false
+	for _, n in ipairs(plan and plan.needs or {}) do if n.what == "detonator" and not n.ok then missing = true end end
+	local function setsOff(item) for _, g in ipairs(item and item.grantedSkills or {}) do local e = data.skills[g.skillId]; if e and detonates(e) then return true end end return false end
 	local function liked(s, item)
 		if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
 			local _, twice = spare(s, item)
-			return twice > 0 and 0 or likesUnique(s.name, item)
+			local extra = 0
+			if missing and setsOff(item) then
+				extra = 100
+				for _, o in ipairs(slots) do if o ~= s and setsOff(o.item) then extra = 0 end end
+			end
+			return (twice > 0 and 0 or likesUnique(s.name, item)) + extra
 		end
 		-- the habits about its modifiers only choose among modifiers: added here they would keep any unique out
 		return likesRare(s.name)
@@ -2225,6 +2690,16 @@ local function pathOf(spec, node, attribute)
 	return path, ids, choices
 end
 
+-- The lines of a node that Path of Building does not understand, and so leaves out of the figures.
+local function unread(node)
+	local out = {}
+	for i, l in ipairs(node.sd or {}) do
+		local m = node.mods and node.mods[i]
+		if m and not m.combined and (m.extra or not m.list or #m.list == 0) then t_insert(out, strip(l)) end
+	end
+	return #out > 0 and out or nil
+end
+
 function commands.nodes(q)
 	local calc, start = calculator()
 	local spec, calc, before = onDraft(q, calc, start)
@@ -2233,13 +2708,37 @@ function commands.nodes(q)
 	for _, node in ordered(spec.nodes) do
 		if (node.type == "Notable" or node.type == "Keystone") and node.modKey ~= "" and not node.ascendancyName and (node.alloc or node.path and node.pathDist and node.pathDist <= q.distance) then t_insert(list, node) end
 	end
+	-- What the attributes picked up on the way are worth by themselves: any road gives them, so they are no reason to go here.
+	-- Without this, a build short of Dexterity would be sent to whatever stands behind the most travel nodes.
+	local picked = {}
+	local function fromAttributes(path, choices)
+		if choices == 0 then return 0 end
+		if not picked[choices] then
+			local only = {}
+			for n in pairs(path) do if ATTRIBUTE_NODES[n.dn] or n.isAttribute then only[n] = true end end
+			picked[choices] = delta(before, calc({ addNodes = only }), q.weight).score
+		end
+		return m_max(picked[choices], 0)
+	end
 	local next = inParts(q, list, function(node)
 			if not node.alloc then
 				local path, ids, choices = pathOf(spec, node, attribute)
 				local d = delta(before, calc({ addNodes = path }), q.weight)
 				d.name, d.id, d.path, d.kind, d.points, d.lines = node.dn, node.id, ids, node.type, node.pathDist, node.sd
 				if choices > 0 then d.choices, d.attribute = choices, attribute end
-				if d.score > 0.05 then t_insert(add, d) end
+				d.score = d.score - fromAttributes(path, choices)
+				if d.score > 0.05 and node.pathDist > 1 then
+					-- the place itself has to be worth something, not only the road to it
+					local road = {}
+					for n in pairs(path) do if n.id ~= node.id then road[n] = true end end
+					d.own = d.score + fromAttributes(path, choices) - delta(before, calc({ addNodes = road }), q.weight).score
+					if d.own <= 0.05 then d.score = 0 end
+				end
+				if d.score > 0.05 then
+					d.steps, d.unknown = {}, unread(node)
+					for _, id in ipairs(ids) do local n = spec.nodes[id]; if n and id ~= node.id then t_insert(d.steps, { id = id, name = n.isAttribute and attribute or n.dn, lines = not n.isAttribute and linesOf(n.sd) or nil }) end end
+					t_insert(add, d)
+				end
 			elseif node.alloc and node.depends and node.type ~= "Keystone" then -- a keystone is a choice, not a spare point
 				local gone, points, ids = {}, 0, {}
 				for _, n in pairs(node.depends) do gone[n] = true; points = points + 1; t_insert(ids, n.id) end
@@ -2314,27 +2813,76 @@ function commands.measure(q)
 	return { list = out }
 end
 
+-- The same question with something else true about the enemy: how much a support is worth at the end of a fight, or from far away.
+local FINISH = 0.35 -- the share of a fight spent with the enemy on low life
+local function whileTrue(mods, ask)
+	local list = build.configTab.enemyModList
+	for _, m in ipairs(mods) do t_insert(list, m) end
+	local ok, r = pcall(ask)
+	for _ = 1, #mods do table.remove(list) end
+	return ok and r or nil
+end
+local AWAY = 60 -- where an enemy usually is for somebody who shoots or casts: six metres, Path of Building says two
+
+-- Supports for the main skill, judged by what is left of their bonus the way this build is played.
 function commands.supports(q)
 	local calc, before = calculator()
 	local group = build.skillsTab.socketGroupList[build.mainSocketGroup]
 	if not group or not group.displaySkillList or not group.displaySkillList[1] then error("il gruppo principale non ha un'abilità attiva") end
-	local have, slots = {}, {}
+	local have, slots, families = {}, {}, {}
 	for i, gem in ipairs(group.gemList) do
 		if gem.gemData then
 			have[gem.gemData.name] = true
-			if gem.gemData.grantedEffect.support and gem.enabled then t_insert(slots, i) end
+			if gem.gemData.grantedEffect.support and gem.enabled then t_insert(slots, i); families[plainName(gem.gemData.name)] = i end
 		end
 	end
 	local shown = group.displayGemList
-	local function try(index, gem)
+	local function with(index, gem, ask)
 		local old = group.gemList[index]
 		group.gemList[index] = gem
-		local ok, o = pcall(calc)
+		local ok, o = pcall(ask)
 		group.gemList[index] = old
 		group.displayGemList = shown
-		return ok and delta(before, o, q.weight) or nil
+		return ok and o or nil
 	end
-	local list = {}
+	local config = build.configTab
+	local function away(ask)
+		if (config.input or {}).enemyDistance or not config.placeholder then return ask() end
+		local was = config.placeholder.enemyDistance
+		config.placeholder.enemyDistance = AWAY
+		local ok, r = pcall(ask)
+		config.placeholder.enemyDistance = was
+		return ok and r or nil
+	end
+	local lowLife = isPoe2 and { modLib.createMod("Condition:LowLife", "FLAG", true, "Config", { type = "Condition", var = "Effective" }) } or {}
+	local finishing = #lowLife > 0 and whileTrue(lowLife, function() return profile(calc()) end) or nil
+	local afar = plan and not plan.melee and away(function() return profile(calc()) end) or nil
+	-- what a gem does in a place of the group: on paper, and for this build
+	local function try(index, gem, name)
+		local o = with(index, gem, calc)
+		if not o then return nil end
+		local d = delta(before, o, q.weight)
+		local share, known = senseOf(name)
+		d.paper, d.cost, d.share = d.dps, known.cost, share < 1 and share or nil
+		if known.far and afar then
+			local far = with(index, gem, function() return away(function() return profile(calc()) end) end)
+			if far then local x = change(afar, far, q.weight); d.score, d.dps, d.far = x.score, x.dps, true end
+		elseif known.finish and finishing then
+			local last = with(index, gem, function() return whileTrue(lowLife, function() return profile(calc()) end) end)
+			if last then
+				local x = change(finishing, last, q.weight)
+				d.score, d.dps, d.last = d.score * (1 - FINISH) + x.score * FINISH, d.dps * (1 - FINISH) + x.dps * FINISH, x.dps
+			end
+		end
+		if d.score > 0 then d.score, d.dps = d.score * share, d.dps * share end
+		return d
+	end
+	local function describe(d, g)
+		d.name, d.about, d.color, d.lineage = g.name, g.grantedEffect.description and strip(g.grantedEffect.description) or nil, g.grantedEffect.color, g.grantedEffect.isLineage or nil
+		d.text = gemText(gemInstance(g))
+		return d
+	end
+	local list, fitting = {}, {}
 	for _, g in pairs(data.gems) do
 		local e = g.grantedEffect
 		-- supports that trigger the skill change how it is played: their numbers do not compare
@@ -2344,51 +2892,85 @@ function commands.supports(q)
 			and not (g.name:find("Minion") and before.ActiveMinionLimit == 0) then
 			for _, skill in ipairs(group.displaySkillList) do
 				if calcLib.canGrantedEffectSupportActiveSkill(e, skill) then
-					local d = try(#group.gemList + 1, gemInstance(g))
+					fitting[g.name] = g
+					-- another step of a support already there takes its place
+					local d = try(families[plainName(g.name)] or #group.gemList + 1, gemInstance(g), g.name)
 					if d then d.gem = g; t_insert(list, d) end
 					break
 				end
 			end
 		end
 	end
-	local function about(g) return g.grantedEffect.description and strip(g.grantedEffect.description) or nil end
-	t_sort(list, function(a, b) return a.score > b.score end)
-	local add, swap, seen = {}, {}, {}
+	t_sort(list, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.gem.name < b.gem.name end)
+	local add, swap, skip, useful, seen = {}, {}, {}, {}, {}
 	for _, d in ipairs(list) do
 		local g = d.gem
-		d.gem = nil
-		if not seen[g.name] and d.score > 0.05 and #add < 15 then
-			seen[g.name] = true
-			d.name, d.about, d.color = g.name, about(g), g.grantedEffect.color
-			t_insert(add, finish(before, d))
+		local family = plainName(g.name)
+		if not seen[family] and d.score > 0.05 and #add < 15 then
+			seen[family] = true
+			local step = families[family]
+			d.gem = nil
+			if step then d.replaces = group.gemList[step].gemData.name end
+			t_insert(add, finish(before, describe(d, g)))
 			local best
-			for _, index in ipairs(slots) do
-				local s = try(index, gemInstance(g))
+			for _, index in ipairs(step and { step } or slots) do
+				local s = try(index, gemInstance(g), g.name)
 				if s and s.score > 0.05 and (not best or s.score > best.score) then
 					best = s
-					s.name, s.about, s.color, s.replaces = g.name, about(g), g.grantedEffect.color, group.gemList[index].gemData.name
+					best.replaces = group.gemList[index].gemData.name
 				end
 			end
-			if best then t_insert(swap, finish(before, best)) end
+			if best then t_insert(swap, finish(before, describe(best, g))) end
 		end
 	end
 	t_sort(swap, function(a, b) return a.score > b.score end)
+	-- good on paper, no good for this build: said aloud, or somebody will wonder why they are missing
+	t_sort(list, function(a, b) return (a.paper or 0) > (b.paper or 0) end)
+	for _, d in ipairs(list) do
+		if d.gem and d.share == 0 and (d.paper or 0) >= 5 and d.cost and not seen[plainName(d.gem.name)] and #skip < 8 then
+			local g = d.gem
+			seen[plainName(g.name)] = true
+			t_insert(skip, { name = g.name, color = g.grantedEffect.color, dps = d.paper, cost = d.cost, about = strip(g.grantedEffect.description or ""), text = gemText(gemInstance(g)) })
+		end
+	end
+	for _, u in ipairs(USEFUL) do
+		local top
+		for name, g in pairs(fitting) do if plainName(name) == u.name and (not top or #name > #top.name) then top = g end end
+		if top and not families[u.name] and plan and u.when(plan) and isPoe2 then
+			local d = try(#group.gemList + 1, gemInstance(top), top.name)
+			if d and d.dps > -25 then d.good = u.good; t_insert(useful, finish(before, describe(d, top))) end
+		end
+	end
 	-- how much each support already in the group is worth
 	local present = {}
 	for _, index in ipairs(slots) do
 		local gem = group.gemList[index]
-		gem.enabled = false
-		local ok, o = pcall(calc)
-		gem.enabled = true
-		group.displayGemList = shown
-		if ok then
+		local name = gem.gemData.name
+		-- the build without it against the build with it, turned round: what its place would lose
+		local bare = {}
+		for k, v in pairs(gem) do bare[k] = v end
+		bare.enabled = false
+		local share, known = senseOf(name)
+		local o = with(index, bare, calc)
+		if o then
 			local d = delta(before, o, q.weight)
-			d.name, d.about, d.color = gem.gemData.name, about(gem.gemData), gem.gemData.grantedEffect.color
+			if known.far and afar then
+				local far = with(index, bare, function() return away(function() return profile(calc()) end) end)
+				if far then local x = change(afar, far, q.weight); d.score, d.dps, d.far = x.score, x.dps, true end
+			elseif known.finish and finishing then
+				local last = with(index, bare, function() return whileTrue(lowLife, function() return profile(calc()) end) end)
+				if last then local x = change(finishing, last, q.weight); d.score, d.dps, d.last = d.score * (1 - FINISH) + x.score * FINISH, d.dps * (1 - FINISH) + x.dps * FINISH, x.dps end
+			end
+			if d.score < 0 then d.score, d.dps, d.share = d.score * share, d.dps * share, share < 1 and share or nil end
+			d.cost = known.cost
+			for _, u in ipairs(USEFUL) do if u.name == plainName(name) and plan and u.when(plan) then d.good = u.good end end
+			describe(d, gem.gemData)
+			d.text = gemText(gem)
 			t_insert(present, finish(before, d))
 		end
 	end
 	t_sort(present, function(a, b) return a.score > b.score end)
-	return { add = add, swap = swap, present = present, links = #group.gemList }
+	return { add = add, swap = swap, present = present, skip = skip, useful = useful, links = #group.gemList }
 end
 
 ---------------------------------------------------------------- trying things out
@@ -2552,11 +3134,14 @@ end
 
 ---------------------------------------------------------------- loop
 
+-- what suggests; the rest measures what the player has chosen
+local SEARCHES = { bis = true, path = true, rare = true, uniques = true, bases = true, nodes = true, anoints = true, supports = true }
 answer({ ready = true, tree = latestTreeVersion })
 for line in io.stdin:lines() do
 	local q = json.decode(line)
 	if q then
 		local command = commands[q.cmd]
+		if SEARCHES[q.cmd] then holdCrits(true) end
 		local ok, r = xpcall(function()
 			if not command then error("comando sconosciuto") end
 			-- the rest of the gear can be the target set instead of what is worn
@@ -2565,6 +3150,7 @@ for line in io.stdin:lines() do
 			return command(q)
 		end, function(e) io.stderr:write(debug.traceback(tostring(e)), "\n"); return (tostring(e):gsub("^[^:]*:%d+: ", "")) end)
 		covered(false)
+		holdCrits(false)
 		if current then undress() end
 		answer(ok and { id = q.id, ok = r } or { id = q.id, error = r })
 	end

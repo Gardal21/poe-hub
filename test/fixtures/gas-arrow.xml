@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Build ascendClassName="Infiltrator" characterLevelAutoMode="false" className="Shadow" level="92" mainSocketGroup="1" targetVersion="0_1" viewMode="TREE"/>
+	<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionEnemyChilled" boolean="true"/></ConfigSet></Config>
+	<Items activeItemSet="1" weaponSet="1">
+<Item id="1">Rarity: UNIQUE
+The Flame of Hope
+Tribal Bow
+Quality: 20
+Sockets: S S
+Rune: None
+Rune: None
+Implicits: 2
+Grants Skill: Level 19 Blazing Vortex
+Targets can be affected by +1 of your Poisons at the same time
+Adds 175 to 485 Fire Damage
+16% increased Attack Speed
+Ignites inflicted with this Weapon Spread to other
+Enemies that stay within 2 metres for 0.5 seconds
+Modifiers which make Ignite deal damage faster also affect how quickly it Spreads
+Ignites you inflict deal Damage 80% faster
+Avatar of Fire</Item>
+<Item id="2">Rarity: RARE
+Brimstone Flight
+Broadhead Quiver
+Item Level: 81
+Implicits: 1
+Adds 6 to 10 Physical Damage to Attacks
+42% increased Damage with Bow Skills
+Adds 20 to 33 Fire damage to Attacks
++1 to Level of all Projectile Skills
+12% increased Attack Speed
++80 to maximum Life
+28% increased Projectile Speed</Item>
+<Item id="3">Rarity: RARE
+Kraken Glance
+Kamasan Tiara
+Item Level: 80
+Quality: 20
+Implicits: 0
++70 to maximum Energy Shield
+85% increased Energy Shield
++90 to maximum Life
++34% to Cold Resistance
++30% to Lightning Resistance
++40 to Intelligence</Item>
+<Item id="4">Rarity: RARE
+Maelstrom Veil
+Slipstrike Vest
+Item Level: 80
+Quality: 20
+Implicits: 0
++150 to Evasion Rating
+98% increased Evasion Rating
++120 to maximum Life
++40% to Lightning Resistance
++31% to Cold Resistance
++22% to Chaos Resistance</Item>
+<Item id="5">Rarity: RARE
+Brimstone Hand
+Utility Wraps
+Item Level: 80
+Quality: 20
+Implicits: 0
+Adds 21 to 35 Fire damage to Attacks
+14% increased Attack Speed
++75 to maximum Life
++36% to Lightning Resistance
++33% to Cold Resistance
++30 to Dexterity</Item>
+<Item id="6">Rarity: UNIQUE
+Birth of Fury
+Stone Greaves
+Quality: 20
+Implicits: 1
+Grants Skill: Level 18 Flamewalker
+20% increased Movement Speed
++50 to Armour
++50 to maximum Life
++25% to Fire Resistance
++25% of Armour also applies to Fire Damage
+Flammability cannot be inflicted on you</Item>
+<Item id="7">Rarity: RARE
+Honour Medallion
+Solar Amulet
+Item Level: 80
+Implicits: 1
++13 to Spirit
+Allocates Explosive Impact
++2 to Level of all Projectile Skills
++38 to all Attributes
++70 to maximum Life
++38% to Cold Resistance
+35% increased Evasion Rating</Item>
+<Item id="8">Rarity: RARE
+Foe Whorl
+Ruby Ring
+Item Level: 80
+Implicits: 1
++25% to Fire Resistance
+Adds 18 to 30 Fire damage to Attacks
+28% increased Fire Damage
++80 to maximum Life
++35% to Cold Resistance
++45 to Dexterity</Item>
+<Item id="9">Rarity: RARE
+Eagle Turn
+Amethyst Ring
+Item Level: 80
+Implicits: 1
++11% to Chaos Resistance
+Adds 16 to 28 Fire damage to Attacks
+25% increased Fire Damage
++75 to maximum Life
++36% to Lightning Resistance
++40 to Dexterity</Item>
+<Item id="10">Rarity: RARE
+Nemesis Lash
+Heavy Belt
+Item Level: 80
+Implicits: 1
+25% increased Stun Threshold
++140 to maximum Life
++36% to Fire Resistance
++38% to Lightning Resistance
++40 to Strength
+12% reduced Charm Charges used</Item>
+<ItemSet id="1" title="Default" weaponSet="1"><Slot itemId="1" itemPbURL="" name="Weapon 1"/><Slot itemId="2" itemPbURL="" name="Weapon 2"/><Slot itemId="3" itemPbURL="" name="Helmet"/><Slot itemId="4" itemPbURL="" name="Body Armour"/><Slot itemId="5" itemPbURL="" name="Gloves"/><Slot itemId="6" itemPbURL="" name="Boots"/><Slot itemId="7" itemPbURL="" name="Amulet"/><Slot itemId="8" itemPbURL="" name="Ring 1"/><Slot itemId="9" itemPbURL="" name="Ring 2"/><Slot itemId="10" itemPbURL="" name="Belt"/></ItemSet>
+	</Items>
+	<Skills activeSkillSet="1" defaultGemLevel="normalMaximum"><SkillSet id="1">
+<Skill enabled="true" label="" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" set3="true"><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="20" nameSpec="Gas Arrow" quality="20"/><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="1" nameSpec="Fire Attunement" quality="0"/><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="1" nameSpec="Elemental Armament II" quality="0"/><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="1" nameSpec="Heavy Projectiles II" quality="0"/><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="1" nameSpec="Fire Mastery" quality="0"/><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="1" nameSpec="Execute III" quality="0"/></Skill>
+<Skill enabled="true" label="" mainActiveSkill="1" mainActiveSkillCalcs="1"><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="15" nameSpec="Frost Bomb" quality="0"/></Skill>
+<Skill enabled="true" label="" mainActiveSkill="1" mainActiveSkillCalcs="1"><Gem corruptLevel="0" corrupted="false" count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" level="18" nameSpec="Wind Dancer" quality="0"/></Skill>
+</SkillSet></Skills>
+	<Tree activeSpec="1"><Spec ascendClassId="2" ascendancyInternalId="Shadow2" classId="4" classInternalId="4" masteryEffects="" nodes="8975,53960,30803,21336,33366,27910,58593,33463,10364,38676,4456,17101,34233,10944,12253,24655,39886,56045,46782,1020,43877,25362,32701,14658,35696,47895,61196,4203,43691,24035,32545,35671,36931,45012,2254,45382,26556,41017,11504,3640,14267,17724,14262,31172,15671,28859,53265,1826,15975,48198,30839,40783,53938,51184,30132,49220,55193,55342,21746,64462,56935,17248,52001,49356,32183,33922,39037,47555,49996,57710,42736,20916,42127,26598,41573,59657,10192,53698,62984,30555,54631,60685,60230,3823,18314,24647,56493,60741,53150,60239" secondaryAscendClassId="nil" treeVersion="1_0"><Sockets/><Overrides/></Spec></Tree>
+</PathOfBuilding2>

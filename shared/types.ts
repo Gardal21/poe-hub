@@ -69,7 +69,28 @@ export interface AppState { policyCheckedOn: string; syncing: boolean; syncError
 export interface EngineInfo { version: string; commit: string; date: string }
 
 export interface PobFile { file: string; name: string; modified: string }
-export interface BuildPrefs { locks: Record<string, boolean>; skip: string[] }
+/** What the player says about how the build is played, where the hub has guessed wrong. The part belongs to a skill: with another one it says nothing. */
+export interface PlanWish { part?: number; skill?: string; crit?: boolean; style?: 'still' | 'moving' | 'melee' }
+export interface BuildPrefs { locks: Record<string, boolean>; skip: string[]; plan?: PlanWish }
+/** How the build deals its damage, as the engine reads it: every suggestion is judged by this. */
+export interface BuildPlan {
+  skill: string
+  /** the part of the skill that is measured, among those it has; `auto` when the hub has chosen it */
+  part?: number; parts?: { name: string; dps: number }[]; auto?: boolean
+  area: boolean; melee: boolean; projectile: boolean; spell: boolean; minion: boolean; dot?: boolean; thirsty?: boolean
+  /** not there when there is too little to tell */
+  crit?: boolean; critAuto?: boolean; critWhy?: { nodes: number; points: number; now: number; gem?: string }
+  style: 'still' | 'moving' | 'melee' | 'minion'; styleAuto: string
+  damage: { type: string; share: number }[]
+  /** what has to happen for the damage to be there */
+  needs: { what: 'detonator'; ok: boolean; by: { skill?: string; slot?: string; node?: string; idle?: boolean }[] }[]
+  /** unique items worn for the skill they give */
+  pieces: { slot: string; item: string; skill: string; why: 'detonator' | 'copies' | 'skill' }[]
+  /** what Path of Building counts and this build never gets: a line of an item, or a state of the enemy ticked in the configuration */
+  ignored: { slot?: string; item?: string; line?: string; state?: string; asks: string }[]
+}
+/** What a gem does at its level. */
+export interface GemText { parts: { name?: string; damage?: number; lines: string[] }[]; level?: number; cost?: string; reserves?: string; cooldown?: number; multiplier?: number }
 export interface BuildEntry { id: number; name: string; fromPob: boolean; weight: number; group: number | null; active: boolean; prefs: BuildPrefs }
 
 /** One of the trees, sets of gear, of gems or of options a build carries. */
@@ -79,6 +100,9 @@ export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; 
 export interface BuildItem { name: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
 /** Path of Building's results by their own name: DPS, TotalEHP, Life, FireResist... */
 export type Profile = Record<string, number>
+export interface WornGem { name: string; level: number; quality: number; support: boolean; on: boolean; about?: string; color?: number; text?: GemText
+  /** what an active skill is there for */
+  role?: 'main' | 'detonator' | 'curse' | 'move' | 'meta' | 'minion' | 'guard' | 'warcry' | 'buff' | 'other' }
 export interface BuildSummary {
   class: string; ascendancy: string; level: number; skill?: string; mainGroup: number; fullDps: boolean
   tree: string; latestTree: string
@@ -96,7 +120,8 @@ export interface BuildSummary {
   nodes: { id: number; name: string; kind: string; ascendancy?: boolean; lines?: string[] }[]
   stats: { label: string; value: number | 'inf'; percent: boolean }[]
   slots: { slot: string; label: string; item?: BuildItem }[]
-  groups: { index: number; slot?: string; on: boolean; source?: string; gems: { name: string; level: number; quality: number; support: boolean; on: boolean; about?: string }[] }[]
+  groups: { index: number; slot?: string; on: boolean; source?: string; gems: WornGem[] }[]
+  plan?: BuildPlan
 }
 export interface Diff { k: string; a: number; b: number }
 /**
@@ -123,9 +148,21 @@ export interface RareResult {
 export interface TwoWay extends Change { now?: Change | null }
 export interface NodeResult extends TwoWay { id: number; path: number[]; name: string; kind: string; points: number; lines: string[]
   /** PoE 2: how many nodes on the way give an attribute of choice, and the one counted */
-  choices?: number; attribute?: string }
+  choices?: number; attribute?: string
+  /** what is taken on the way, in order; and the lines that the figures leave out */
+  steps?: { id: number; name: string; lines?: string[] }[]; unknown?: string[] }
 export interface AnointResult extends TwoWay { id: number; name: string; lines: string[]; recipe: string[]; costDiv?: number | null }
-export interface SupportResult extends TwoWay { name: string; replaces?: string; about?: string }
+export interface SupportResult extends TwoWay { name: string; replaces?: string; about?: string; color?: number; text?: GemText
+  /** one of a kind, found or bought */
+  lineage?: boolean
+  /** what it costs to use it, and what it gives beyond the figures */
+  cost?: string; good?: string
+  /** how much of its bonus is left the way the build is played (0-1), and what Path of Building would say */
+  share?: number; paper?: number
+  /** measured from far away; or worth so much against an enemy on low life */
+  far?: boolean; last?: number }
+/** Good on paper and of no use to this build. */
+export interface SkippedSupport { name: string; color?: number; dps: number; cost: string; about?: string; text?: GemText }
 
 export type Tier = 'economico' | 'buono' | 'massimo'
 /** The gear the build wants for a slot; `mine` and `empty` say how many points the worn item and an empty slot are behind it. */

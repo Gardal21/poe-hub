@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, GearItem, NodeResult, PobFile, SupportResult, TwoWay, Upgrade } from '../shared/types.ts'
+import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, GearItem, NodeResult, PlanWish, PobFile, SupportResult, TwoWay, Upgrade } from '../shared/types.ts'
 import { USER_AGENT } from './config.ts'
 import { searchable } from './tradeids.ts'
 import { db } from './db.ts'
@@ -74,10 +74,10 @@ export function listBuilds(g: Game): BuildEntry[] {
     .map(r => ({ id: r.id, name: r.name, fromPob: !!r.file, prefs: prefsOf(r), weight: r.weight, group: r.main_group, active: !!r.active }))
 }
 
-/** Choices about the target gear: slots to keep and uniques to leave out. */
+/** Choices about the target gear (slots to keep and uniques to leave out) and what the player says about how the build works. */
 export function prefsOf(row: Row): BuildPrefs {
   const p = JSON.parse(row.prefs || '{}')
-  return { locks: p.locks ?? {}, skip: p.skip ?? [] }
+  return { locks: p.locks ?? {}, skip: p.skip ?? [], ...(p.plan ? { plan: p.plan } : {}) }
 }
 
 function setActive(g: Game, id: number) {
@@ -104,6 +104,15 @@ export async function addBuild(b: any) {
   return insert(g, String(b.name ?? '').trim() || 'Build importata', null, checkXml(g, await fromText(b.code)))
 }
 
+const STYLES = ['still', 'moving', 'melee']
+function planOf(p: any): { plan?: PlanWish } {
+  const plan: PlanWish = {
+    ...(Number.isInteger(p?.part) && p.part > 0 && typeof p.skill === 'string' ? { part: p.part, skill: p.skill } : {}),
+    ...(typeof p?.crit === 'boolean' ? { crit: p.crit } : {}), ...(STYLES.includes(p?.style) ? { style: p.style } : {}),
+  }
+  return Object.keys(plan).length ? { plan } : {}
+}
+
 export function editBuild(b: any) {
   const row = getBuild(b.id)
   if (b.active) setActive(row.game, row.id)
@@ -112,7 +121,7 @@ export function editBuild(b: any) {
   if (b.prefs) {
     const locks = Object.fromEntries(Object.entries(b.prefs.locks ?? {}).filter(([, v]) => typeof v === 'boolean'))
     const skip = Array.isArray(b.prefs.skip) ? b.prefs.skip.filter((s: unknown) => typeof s === 'string').slice(0, 200) : []
-    db.prepare('UPDATE builds SET prefs = ? WHERE id = ?').run(JSON.stringify({ locks, skip }), row.id)
+    db.prepare('UPDATE builds SET prefs = ? WHERE id = ?').run(JSON.stringify({ locks, skip, ...planOf(b.prefs.plan) }), row.id)
   }
   // a new code for the same character: the diary shows what changed
   if (typeof b.code === 'string' && b.code.trim()) {
@@ -138,9 +147,9 @@ export function loaded(row: Row): Loaded {
     try { xml = fs.readFileSync(row.file, 'utf8') } catch { throw new BadRequest(`Il file di "${row.name}" non c'è più. Elimina la build e importala di nuovo.`) }
   }
   if (row.file && row.versions) xml = withKept(xml!, JSON.parse(row.versions))
-  return asLoaded(xml!, row.main_group)
+  return asLoaded(xml!, row.main_group, prefsOf(row).plan)
 }
-const asLoaded = (xml: string, group: number | null): Loaded => ({ key: createHash('sha1').update(`${group}\n${xml}`).digest('hex'), xml, group })
+const asLoaded = (xml: string, group: number | null, plan?: PlanWish): Loaded => ({ key: createHash('sha1').update(`${group}\n${plan ? JSON.stringify(plan) : ''}${xml}`).digest('hex'), xml, group, plan })
 
 export async function buildSummary(id: unknown): Promise<BuildSummary> {
   const row = getBuild(id), l = loaded(row)
@@ -231,11 +240,14 @@ export async function run(b: any, signal?: AbortSignal) {
   return remember(row.game, key, r)
 }
 
+/** Measured as it is: with a condition to meet, the plain figures on today's gear would say something else. */
+const plainly = (s: SupportResult) => s.share === undefined && !s.far && s.last === undefined
+
 /** Tree, gems and anoints are ranked with the target gear on; this adds what the same change does on the build as it is today. */
 async function seenToday(row: Row, r: any, b: any, turn: Turn) {
   const todo: [TwoWay, object][] =
     b.cmd === 'nodes' ? [...r.add.map((n: NodeResult) => [n, { alloc: n.id }]), ...r.drop.map((n: NodeResult) => [n, { dealloc: [n.id] }])]
-      : b.cmd === 'supports' ? [...[...r.add, ...r.swap].map((s: SupportResult) => [s, { gem: { name: s.name, replaces: s.replaces } }]), ...r.present.map((s: SupportResult) => [s, { gem: { replaces: s.name } }])]
+      : b.cmd === 'supports' ? [...[...r.add, ...r.swap, ...r.useful].filter(plainly).map((s: SupportResult) => [s, { gem: { name: s.name, replaces: s.replaces } }]), ...r.present.filter(plainly).map((s: SupportResult) => [s, { gem: { replaces: s.name } }])]
         : b.cmd === 'anoints' ? r.list.slice(0, 20).map((a: AnointResult) => [a, { anoint: a.name }])
           : b.cmd === 'measure' ? r.list.map((c: Change, i: number) => [c, b.params.list[i]]) : []
   if (!todo.length) return
