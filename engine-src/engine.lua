@@ -324,8 +324,36 @@ local function fits(item, slotName)
 	end
 	return build.itemsTab:IsItemValidForSlot(item, slotName, set)
 end
+-- The modifiers as a search on the trade site needs them: the line, how it reads at its lowest and highest roll, where it comes
+-- from, and `pick` when it is one of those that copies of the same unique item may have or not.
+local function tradeLines(item)
+	local out, names = {}, item.variantList or {}
+	-- variants are also how the older versions of an item are kept
+	local versions = false
+	for _, name in ipairs(names) do versions = versions or name == "Current" or name:find("^Pre ") ~= nil end
+	local function chosen(l)
+		local n = 0
+		for _ in pairs(l.variantList or {}) do n = n + 1 end
+		return not versions and n > 0 and n < #names or nil
+	end
+	for _, from in ipairs({ { item.runeModLines, "rune" }, { item.enchantModLines, "enchant" }, { item.implicitModLines, "implicit" }, { item.explicitModLines, "explicit" } }) do
+		for _, l in ipairs(from[1] or {}) do
+			if item:CheckModLineVariant(l) and from[2] ~= "rune" and not l.rune then
+				local function at(share) return strip(itemLib.applyRange(l.line, share, l.valueScalar)) end
+				local ok, lo, hi = pcall(function() return at(0), at(1) end)
+				t_insert(out, { text = ok and lo ~= hi and at(l.range or 0.5) or strip(l.line), kind = l.enchant and "enchant" or from[2], lo = ok and lo ~= hi and lo or nil, hi = ok and lo ~= hi and hi or nil, pick = chosen(l) })
+			end
+		end
+	end
+	return out
+end
 local function describeItem(item)
-	return { name = nameOf(item), price = item.title and (item.rarity == "UNIQUE" or item.rarity == "RELIC") and PRICE[item.title] and PRICE[item.title].cost or nil, base = item.baseName, rarity = item.rarity, level = item.requirements and item.requirements.level or 0, ilvl = item.itemLevel, lines = lines(item), runes = item.runes and #item.runes > 0 and item.runes or nil }
+	-- a charm also has a bonus that some body armours give for good, instead of using it
+	local always, env = nil, current and item.type == "Charm" and build.calcsTab.mainEnv
+	if env and env.modDB:Flag(nil, "WildwoodEmpowermentsFromCharms") then
+		always = data.charmEmpowerments[((item.rarity == "UNIQUE" or item.rarity == "RELIC") and item.title or item.baseName or ""):lower()]
+	end
+	return { always = always, trade = tradeLines(item), gear = item.base and (item.base.weapon and "weapon" or item.base.armour and "armour" or "other") or nil, name = nameOf(item), price = item.title and (item.rarity == "UNIQUE" or item.rarity == "RELIC") and PRICE[item.title] and PRICE[item.title].cost or nil, base = item.baseName, rarity = item.rarity, level = item.requirements and item.requirements.level or 0, ilvl = item.itemLevel, lines = lines(item), runes = item.runes and #item.runes > 0 and item.runes or nil }
 end
 
 local function newItem(raw)
@@ -519,8 +547,21 @@ end
 local function detonates(effect)
 	return skillIs(effect, "Detonator") or (effect.description or ""):find("Ignited Ground") ~= nil
 end
-local function waitsForDetonator(effect) return (effect.description or ""):find("hit by a %[?Detonator") ~= nil end
-local COPIES = { "Arrows[^.]*fired at", "Projectiles[^.]*fired at", "copied Projectiles", "copies? of [^.]*Projectile" }
+-- Ground set on fire by a piece of gear and not by a skill: its line, and the charm it comes from. Some body armours give for good
+-- the bonus of the charms worn.
+local function trailOf(item)
+	if not item or item.type == "Charm" or item.type == "Flask" then return nil end
+	for _, l in ipairs(item.explicitModLines or {}) do
+		if item:CheckModLineVariant(l) then
+			if l.line:find("^Drop Ignited Ground") then return strip(l.line) end
+			if l.modList and l.modList[1] and l.modList[1].name == "WildwoodEmpowermentsFromCharms" then
+				for key, name in ordered(build.calcsTab.mainEnv.charmEmpowerments or {}) do
+					for _, line in ipairs(data.charmEmpowerments[key] or {}) do if line:find("^Drop Ignited Ground") then return line, name end end
+				end
+			end
+		end
+	end
+end
 -- the skills in use: { effect, slot of the item that gives it }
 local function activeSkills()
 	local out = {}
@@ -535,13 +576,18 @@ local function activeSkills()
 	return out
 end
 
--- Modifiers that Path of Building counts as if the hits of the build did what they ask for, or as if nobody ever hit back.
-local ASKS = { ChillEffectIncDamageTaken = "Cold" }
--- what is missing for a modifier to do anything: a kind of damage, or "NotHit"
+-- Modifiers that Path of Building counts as if the hits of the build did what they ask for, or as if nobody ever hit back:
+-- what is missing for a modifier to do anything: a kind of damage, "NotHit", "crit", or "Charm" for those that only last as long as one
 local function barren(mod)
 	if not plan then return nil end
-	for _, tag in ipairs(mod) do if tag.type == "Condition" and tag.neg and tag.var == "BeenHitRecently" then return "NotHit" end end
-	local asks = plan.hits and ASKS[mod.name]
+	for _, tag in ipairs(mod) do
+		if tag.type == "Condition" then
+			if tag.neg and tag.var == "BeenHitRecently" then return "NotHit" end
+			if not tag.neg and tag.var == "UsingCharm" then return "Charm" end
+			if not tag.neg and tag.var == "CriticalStrike" and plan.crit == false then return "crit" end
+		end
+	end
+	local asks = plan.hits and mod.name == "ChillEffectIncDamageTaken" and "Cold"
 	return asks and not plan.hits[asks] and asks or nil
 end
 -- What some unique items ask for in exchange, that no figure shows. `out`: they need a build made for them, so they are not
@@ -744,11 +790,16 @@ local function readPlan(wish)
 	-- what spins around while walking, or burns around whoever carries it, is used on the move
 	local walks = skillIs(effect, "Movement") and skillIs(effect, "Channel") or p.dot and skillIs(effect, "Buff")
 	p.once = p.dot and skillIs(effect, "Buff") or nil
-	p.styleAuto = p.minion and "minion" or walks and "moving" or p.melee and "melee" or "still"
+	-- nobody picks a support that only works up close to shoot from afar
+	for _, gem in ipairs((build.skillsTab.socketGroupList[build.mainSocketGroup] or {}).gemList or {}) do
+		local e = gem.enabled and (gem.gemData and gem.gemData.grantedEffect or gem.grantedEffect)
+		if e and e.support and e.name:find("^Close Combat") then p.styleWhy = e.name end
+	end
+	p.styleAuto = p.minion and "minion" or walks and "moving" or (p.melee or p.styleWhy) and "melee" or "still"
 	p.style = wish.style or p.styleAuto
 	-- who sets off what the skill leaves on the ground
 	local active, copied = activeSkills(), skillIs(effect, "Projectile") and not skillIs(effect, "Spell")
-	local waits = waitsForDetonator(effect)
+	local waits = (effect.description or ""):find("hit by a %[?Detonator") ~= nil
 	if waits then
 		local by, spark = {}, nil
 		for _, s in ipairs(active) do
@@ -757,6 +808,14 @@ local function readPlan(wish)
 		end
 		for _, n in pairs(build.spec.allocNodes) do
 			if table.concat(n.sd or {}, " "):find("Fire Skills are Detonators") then t_insert(by, { node = n.dn, skill = spark and spark.effect.name or nil, slot = spark and spark.slot or nil, idle = not spark or nil }) end
+		end
+		for _, slot in ipairs(build.itemsTab.orderedSlots) do
+			local item = slotShown(slot) and build.itemsTab.items[slot.selItemId]
+			local text, charm = trailOf(item)
+			if text then
+				t_insert(by, { item = nameOf(item), charm = charm, slot = slot.slotName, text = text })
+				p.pieces[slot.slotName] = { slot = slot.slotName, item = nameOf(item), skill = charm or nameOf(item), why = "ground" }
+			end
 		end
 		local ok = false
 		for _, b in ipairs(by) do ok = ok or not b.idle end
@@ -770,7 +829,7 @@ local function readPlan(wish)
 				local e = data.skills[s.skillId]
 				if e and not e.support and not e.hidden and e.name and e ~= effect then
 					local text, copies = e.description or "", false
-					for _, pattern in ipairs(COPIES) do copies = copies or text:find(pattern) ~= nil end
+					for _, pattern in ipairs({ "Arrows[^.]*fired at", "Projectiles[^.]*fired at", "copied Projectiles", "copies? of [^.]*Projectile" }) do copies = copies or text:find(pattern) ~= nil end
 					local why = waits and detonates(e) and "detonator" or copied and copies and "copies" or "skill"
 					p.pieces[slot.slotName] = { slot = slot.slotName, item = nameOf(item), skill = e.name, why = why }
 					break
@@ -838,8 +897,8 @@ end
 local ASK = {
 	moving = function(p) return p.style == "moving" and 0.8 or 0 end,
 	still = function(p) return p.style == "still" and 0.8 or 0 end,
-	close = function(p) return p.melee and 1 or p.style == "moving" and 0.4 or 0 end,
-	far = function(p) return p.melee and 0 or 1 end,
+	close = function(p) return (p.melee or p.style == "melee") and 1 or p.style == "moving" and 0.4 or 0 end,
+	far = function(p) return (p.melee or p.style == "melee") and 0 or 1 end,
 	crits = function(p) return p.crit == false and 0 or 1 end,
 	minions = function(p) return p.minion and 1 or 0 end,
 	ownRules = function() return 0 end, -- another way of playing, not a gem to add
@@ -1117,14 +1176,18 @@ local function summary(q)
 			end
 		end
 	end
-	local groups, blasts = {}, {}
+	local groups, blasts, spirit = {}, {}, {}
+	for _, a in ipairs(build.calcsTab.mainEnv.player.activeSkillList or {}) do
+		local gem, cost = a.activeEffect.srcInstance, num(a.skillData.SpiritReservedBase)
+		if gem and cost > 0 then spirit[gem] = m_max(spirit[gem] or 0, cost) end
+	end
 	for _, n in ipairs(plan and plan.needs or {}) do for _, b in ipairs(n.by) do if b.skill and not b.idle then blasts[b.skill] = true end end end
 	for i, g in ipairs(build.skillsTab.socketGroupList) do
 		local gems = {}
 		for _, gem in ipairs(g.gemList) do
 			if gem.nameSpec and gem.nameSpec ~= "" then
 				local e = gem.gemData and gem.gemData.grantedEffect
-				t_insert(gems, { name = gem.gemData and gem.gemData.name or gem.nameSpec, level = gem.level, quality = gem.quality, support = e and e.support or false, on = gem.enabled, color = e and e.color, about = e and e.description and strip(e.description),
+				t_insert(gems, { name = gem.gemData and gem.gemData.name or gem.nameSpec, level = gem.level, quality = gem.quality, support = e and e.support or false, on = gem.enabled, spirit = spirit[gem], color = e and e.color, about = e and e.description and strip(e.description),
 					text = q and q.cmd == "load" and gemText(gem) or nil, role = e and not e.support and roleOf(e, i == build.mainSocketGroup and plan and e.name == plan.skill, blasts[e.name]) or nil })
 			end
 		end
@@ -1199,6 +1262,32 @@ local function gapIn(spec, wanted, sets, barred)
 	return count, best, best and most or 0
 end
 
+do
+-- An ascendancy node gives a skill "no base Reservation", and Path of Building makes it pay all the same.
+local paid = {}
+local function freeChosen()
+	local free, changed = {}, false
+	for _, n in pairs(build.spec.allocNodes) do
+		local text = table.concat(n.sd or {}, "\n")
+		if text:find("no base Reservation") then for name in text:gmatch("Grants Skill: ([^\n]+)") do free[strip(name)] = true end end
+	end
+	if not next(free) and not next(paid) then return end
+	for _, s in pairs(data.skills) do
+		if free[s.name] or paid[s] then
+			paid[s] = paid[s] or {}
+			for i, l in pairs(s.levels or {}) do
+				if l.spiritReservationFlat then
+					paid[s][i] = paid[s][i] or l.spiritReservationFlat
+					local now = free[s.name] and 0 or paid[s][i]
+					changed = changed or now ~= l.spiritReservationFlat
+					l.spiritReservationFlat = now
+				end
+			end
+		end
+	end
+	if changed then recalculate() end
+end
+
 function commands.load(q)
 	current, original, draft = nil, nil, nil
 	loadBuildFromXML(q.xml, "hub")
@@ -1211,6 +1300,7 @@ function commands.load(q)
 	if q.group and build.skillsTab and build.skillsTab.socketGroupList[q.group] then build.mainSocketGroup = q.group; build.buildFlag = true end
 	if not (build.calcsTab and build.calcsTab.mainOutput and build.spec) then error("build non valida") end
 	current, asked, plan = true, q.plan, nil
+	if isPoe2 then freeChosen() end
 	if q.cmd ~= "study" then readPlan(asked) end
 	written = treesIn(q.xml)
 	local out = summary(q)
@@ -1218,6 +1308,7 @@ function commands.load(q)
 	local cut, by, back = gapIn(build.spec, idsIn(tree), setsIn(tree))
 	if by then out.cut = { nodes = cut, by = by.dn, back = back } end
 	return out
+end
 end
 
 -- The group of gems that hits hardest, for a set where nobody has said which is the main one.
@@ -2090,7 +2181,8 @@ local function reasonToKeep(slotName, item)
 	if group and grants(item, group) then return "dà l'abilità principale" end
 	local piece = plan and plan.pieces[slotName]
 	if piece and piece.item == nameOf(item) then
-		return piece.why == "detonator" and string.format("%s fa esplodere %s: senza, la build non fa danno", piece.skill, plan.skill)
+		return piece.why == "ground" and string.format("%s, che fa esplodere %s: senza, la build non fa danno", piece.skill == piece.item and "lascia terreno in fiamme" or "con " .. piece.skill .. " lascia terreno in fiamme", plan.skill)
+			or piece.why == "detonator" and string.format("%s fa esplodere %s: senza, la build non fa danno", piece.skill, plan.skill)
 			or piece.why == "copies" and string.format("%s moltiplica i proiettili di %s: Path of Building non lo conta", piece.skill, plan.skill)
 			or string.format("dà %s: quanto aiuta la build Path of Building non lo sa", piece.skill)
 	end
@@ -2344,6 +2436,27 @@ function commands.bis(q)
 	settle()
 	q.useless, q.fresh = {}, true
 	local slots, kept, mine = clearSet(q.locks or {})
+	-- What stays has sockets as well: its runes are shared out with everything else, or a resistance the build is short of
+	-- would cost a modifier on a rare while a socket holds something it needs less.
+	local held = {}
+	local function emptied(item)
+		local n = m_max(socketsOf(item.base), item.itemSocketCount or 0)
+		local bare = newItem(item:BuildRaw())
+		for i = 1, #(bare.runes or {}) do bare.runes[i] = "None" end
+		bare:UpdateRunes()
+		bare.itemSocketCount, bare.sockets, bare.runes = n, {}, {}
+		for k = 1, n do bare.sockets[k], bare.runes[k] = { color = "S", group = k }, "None" end
+		bare:BuildAndParseRaw()
+		bare:BuildModList()
+		return bare
+	end
+	for _, k in ipairs(kept) do
+		local item = isPoe2 and mine[k.slot]
+		if item and not item.corrupted and (item.base.weapon or item.base.armour) then
+			local ok, bare = pcall(emptied, item)
+			if ok and (bare.itemSocketCount or 0) > 0 then t_insert(held, { held = true, name = k.slot, kind = k.slot, own = item, item = item, picks = {}, rare = { template = bare:BuildRaw(), each = 0, base = item.base.name or k.slot } }) end
+		end
+	end
 	-- the starting point: the uniques that many players of this build wear
 	local seeds, byTitle = {}, {}
 	heed = not q.plain
@@ -2376,17 +2489,18 @@ function commands.bis(q)
 	-- the kind of base a slot takes: only the hands have a choice, made above
 	local function want(slotName) return slotName == "Weapon 1" and weapons.main or slotName == "Weapon 2" and weapons.off or false end
 	local function totals(p)
-		return { p.FireResist + p.FireResistOverCap, p.ColdResist + p.ColdResistOverCap, p.LightningResist + p.LightningResistOverCap, p.Str, p.Dex, p.Int }
+		return { p.FireResist + p.FireResistOverCap, p.ColdResist + p.ColdResistOverCap, p.LightningResist + p.LightningResistOverCap, p.Str, p.Dex, p.Int, p.SpiritUnreserved }
 	end
-	-- Shares the required resistances and attributes among all the rares at once. Every modifier gets its worth
+	-- Shares the required resistances, attributes and Spirit among all the rares at once. Every modifier gets its worth
 	-- apart from them and what it brings towards them; a price per missing point is raised until the needs are met.
 	local function balance()
 		covered(true)
-		local free = { res = 0, chaos = FULL.chaos, attr = 0, spirit = FULL.spirit, mana = FULL.mana }
+		local free = { res = 0, chaos = FULL.chaos, attr = 0, spirit = 0, mana = FULL.mana }
 		local state = profile(calc())
 		local value, have = worth(state, q.weight, free), totals(state)
-		local rares, known = {}, {}
-		for _, s in ipairs(slots) do
+		local rares, known, all = {}, {}, { unpack(slots) }
+		for _, h in ipairs(held) do t_insert(all, h) end
+		for _, s in ipairs(all) do
 			if s.rare then
 				local r, blank, list, on = s.rare, newItem(s.rare.template), {}, {}
 				-- rings and jewels on the same base: what a modifier brings is the same on each
@@ -2395,7 +2509,7 @@ function commands.bis(q)
 				for _, p in ipairs(s.picks) do on[p.key] = (on[p.key] or 0) + 1 end
 				local base = blank.base
 				local function add(m, text)
-					local needed = text:find("Resistance") or text:find("to Strength") or text:find("to Dexterity") or text:find("to Intelligence") or text:find("Attributes")
+					local needed = text:find("Resistance") or text:find("to Strength") or text:find("to Dexterity") or text:find("to Intelligence") or text:find("Attributes") or text:find("to Spirit")
 					if twin[m.key] then
 						m.g, m.c = twin[m.key].g, twin[m.key].c
 						t_insert(list, m)
@@ -2414,13 +2528,13 @@ function commands.bis(q)
 						if ok then
 							local sign, tot = on[m.key] and -1 or 1, totals(p)
 							m.g, m.c = sign * (worth(p, q.weight, free) - value) + (m.like or 0), {}
-							for k = 1, 6 do m.c[k] = sign * (tot[k] - have[k]) end
+							for k = 1, 7 do m.c[k] = sign * (tot[k] - have[k]) end
 							t_insert(list, m)
 							twin[m.key] = m
 						end
 					end
 				end
-				for _, m in ipairs(modSeries(blank, true)) do
+				for _, m in ipairs(s.held and {} or modSeries(blank, true)) do
 					m.tier = tierFor(m, q.tier)
 					m.mod, m.key = m.mods[m.tier], blank.type .. (base.subType or "") .. m.key
 					m.like = likesMod(s.name, m.mod)
@@ -2431,21 +2545,21 @@ function commands.bis(q)
 			end
 		end
 		-- what is missing once the modifiers on the rares are taken away
-		local need = { 75, 75, 75, state.ReqStr, state.ReqDex, state.ReqInt }
+		local need = { 75, 75, 75, state.ReqStr, state.ReqDex, state.ReqInt, -spiritAllowed }
 		for k, e in ipairs(CAPPED) do need[k] = unwanted[e] and -huge or need[k] + 300 end
-		for k = 1, 6 do need[k] = need[k] - have[k] end
+		for k = 1, 7 do need[k] = need[k] - have[k] end
 		for _, r in ipairs(rares) do
 			local seen = {}
-			for _, p in ipairs(r.s.picks) do for _, m in ipairs(r.list) do if m.key == p.key and not (seen[m.key] and not m.rune) then seen[m.key] = true; for k = 1, 6 do need[k] = need[k] + m.c[k] end break end end end
+			for _, p in ipairs(r.s.picks) do for _, m in ipairs(r.list) do if m.key == p.key and not (seen[m.key] and not m.rune) then seen[m.key] = true; for k = 1, 7 do need[k] = need[k] + m.c[k] end break end end end
 		end
-		local price, best = { 0, 0, 0, 0, 0, 0 }, nil
+		local price, best = { 0, 0, 0, 0, 0, 0, 0 }, nil
 		for step = 1, 400 do
-			local sum, gain, pick = { 0, 0, 0, 0, 0, 0 }, 0, {}
+			local sum, gain, pick = { 0, 0, 0, 0, 0, 0, 0 }, 0, {}
 			for i, r in ipairs(rares) do
 				local order = {}
 				for _, m in ipairs(r.list) do
 					local v = m.g
-					for k = 1, 6 do v = v + price[k] * m.c[k] end
+					for k = 1, 7 do v = v + price[k] * m.c[k] end
 					if v > 0 then t_insert(order, { m = m, v = v }) end
 				end
 				t_sort(order, function(a, b) return a.v > b.v end)
@@ -2459,14 +2573,14 @@ function commands.bis(q)
 							count[m.type] = count[m.type] + 1
 							t_insert(chosen, m)
 							gain = gain + m.g
-							for k = 1, 6 do sum[k] = sum[k] + m.c[k] end
+							for k = 1, 7 do sum[k] = sum[k] + m.c[k] end
 						end
 					end
 				end
 				pick[i] = chosen
 			end
 			local total = gain
-			for k = 1, 6 do
+			for k = 1, 7 do
 				local short = need[k] - sum[k]
 				if short > 0 then total = total - short * (k <= 3 and 3 or 2) end
 				price[k] = m_max(price[k] + short * 0.02 / (1 + step / 40), 0)
@@ -2493,8 +2607,18 @@ function commands.bis(q)
 	end
 	-- somebody has to set off what the main skill leaves on the ground: without, no figure means anything
 	local missing = false
-	for _, n in ipairs(plan and plan.needs or {}) do if n.what == "detonator" and not n.ok then missing = true end end
-	local function setsOff(item) for _, g in ipairs(item and item.grantedSkills or {}) do local e = data.skills[g.skillId]; if e and detonates(e) then return true end end return false end
+	for _, n in ipairs(plan and plan.needs or {}) do
+		if n.what == "detonator" then
+			missing = true
+			-- what sets it off now may be in one of the slots to fill
+			for _, b in ipairs(n.by) do
+				local gone = b.idle or false
+				for _, o in ipairs(slots) do gone = gone or o.name == b.slot end
+				if not gone then missing = false end
+			end
+		end
+	end
+	local function setsOff(item) if trailOf(item) then return true end for _, g in ipairs(item and item.grantedSkills or {}) do local e = data.skills[g.skillId]; if e and detonates(e) then return true end end return false end
 	local function liked(s, item)
 		if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
 			local _, twice = spare(s, item)
@@ -2567,7 +2691,8 @@ function commands.bis(q)
 		local v = measure()
 		if best and v <= best.value then return false end
 		local gain = best and v - best.value or huge
-		best = { value = v, sets = {} }
+		best = { value = v, sets = {}, held = {} }
+		for i, h in ipairs(held) do best.held[i] = { item = h.item, picks = h.picks } end
 		for i, s in ipairs(slots) do best.sets[i] = { item = s.item, picks = s.picks, options = s.options, rare = s.rare, valuable = s.valuable } end
 		return gain > 0.3
 	end
@@ -2641,6 +2766,7 @@ function commands.bis(q)
 		round(2, FREE, false)
 		covered(false)
 		q.useless = setmetatable({}, { __index = q.useless })
+		for _, h in ipairs(held) do h.item, h.picks = newItem(h.rare.template), {}; place(h.name, h.item) end
 		balance()
 		balance()
 		remember()
@@ -2653,6 +2779,7 @@ function commands.bis(q)
 	-- A set can be more than its pieces: some uniques only pay off together, and one slot at a time never finds them.
 	-- With no other build to learn that from, and only if today's gear beats what was found, its uniques are the hint.
 	local today = {}
+	for _, h in ipairs(held) do place(h.name, h.own) end
 	for _, s in ipairs(slots) do
 		local item = mine[s.name]
 		s.item, s.picks = item, {}
@@ -2670,6 +2797,7 @@ function commands.bis(q)
 		s.item, s.picks, s.options, s.rare, s.valuable = b.item, b.picks, b.options, b.rare, b.valuable
 		place(s.name, s.item)
 	end
+	for i, h in ipairs(held) do h.item, h.picks = best.held[i].item, best.held[i].picks; place(h.name, h.item) end
 	-- the anoint goes on last, when everything else is known
 	for _, s in ipairs(slots) do
 		if s.name == "Amulet" and s.item then
@@ -2692,21 +2820,15 @@ function commands.bis(q)
 	end
 	quick = false
 	local after, out = profile(calc()), {}
-	for _, k in ipairs(kept) do
-		local item = itemIn(k.slot)
-		if item and isPoe2 and (item.base.weapon or item.base.armour) then
-			local bare = newItem(item:BuildRaw())
-			for i = 1, #(bare.runes or {}) do bare.runes[i] = "None" end
-			bare:UpdateRunes()
-			bare:BuildAndParseRaw()
-			bare:BuildModList()
-			local better = withRunes({ name = k.slot }, { item = bare, value = -huge }, FULL)
-			if #better.picks > 0 and better.value > worth(after, q.weight) + 0.5 then
-				t_insert(out, { slot = k.slot, item = describeItem(better.item), raw = better.item:BuildRaw(), mods = describePicks(better.picks), itemType = item.type, subType = item.base.subType, others = {}, runes = true })
-				place(k.slot, better.item)
-				after = profile(calc())
-			end
-		end
+	for _, h in ipairs(held) do
+		local now = worth(after, q.weight)
+		local better = withRunes({ name = h.name }, { item = newItem(h.rare.template), value = -huge }, FULL)
+		if #better.picks > 0 and better.value > now + 0.5 then h.item, h.picks, now = better.item, better.picks, better.value end
+		-- other runes only if they are worth it
+		if h.item ~= h.own and now <= valueOf(h.name, h.own, FULL) + 0.5 then h.item = h.own end
+		place(h.name, h.item)
+		after = profile(calc())
+		if h.item ~= h.own then t_insert(out, { slot = h.name, item = describeItem(h.item), raw = h.item:BuildRaw(), mods = describePicks(h.picks), itemType = h.item.type, subType = h.item.base.subType, others = {}, runes = true }) end
 	end
 	-- a worn item that does the job as well as the wanted one is no change to make; the wanted one is shown all the same
 	local now = after
@@ -2833,6 +2955,7 @@ end
 
 ---------------------------------------------------------------- tree and gems
 
+do -- Lua allows 200 locals in a file: those used only here end here
 -- the nodes to take for a node, with attributes chosen on copies so that the build is not touched
 local function pathOf(spec, node, attribute)
 	local path, ids, choices = {}, {}, 0
@@ -3150,6 +3273,8 @@ function commands.supports(q)
 	end
 	t_sort(present, function(a, b) return a.score > b.score end)
 	return { add = add, swap = swap, present = present, skip = skip, useful = useful, links = #group.gemList }
+end
+
 end
 
 ---------------------------------------------------------------- trying things out

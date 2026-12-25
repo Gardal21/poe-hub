@@ -1,4 +1,4 @@
-import type { BuildPath, Change, Diff, LineValue, PathStep, Profile, Target } from '../shared/types.ts'
+import type { BuildPath, BuildSummary, Change, Diff, LineValue, PathStep, Profile, Target } from '../shared/types.ts'
 import { change, num, roll, short } from './lib.ts'
 
 type Group = 'Danno' | 'Difesa' | 'Recupero' | 'Risorse' | 'Altro'
@@ -90,6 +90,7 @@ export function verdict(c: Pick<Change, 'dps' | 'ehp' | 'diff' | 'problems'>): s
 export function lineReason(l: LineValue): { text: string; tone: '' | 'up' | 'down' | 'need' | 'unknown' } {
   if (l.unknown) return { text: 'Path of Building non la calcola: valutala tu', tone: 'unknown' }
   if (l.asks === 'NotHit') return { text: 'vale solo se non ti hanno colpito da poco: non la conto', tone: 'unknown' }
+  if (l.asks === 'Charm') return { text: 'vale solo nei pochi secondi in cui un charm è attivo: non la conto', tone: 'unknown' }
   const none = l.asks && l.asks !== 'crit' ? `la tua build non fa danno da ${{ Cold: 'freddo', Fire: 'fuoco', Lightning: 'fulmine', Chaos: 'caos', Physical: 'fisico' }[l.asks]}: non le serve` : l.asks && !l.dps ? 'la tua build non punta ai critici: quasi niente' : ''
   if (none) return { text: none, tone: 'unknown' }
   if (l.needed?.length) return { text: `serve: senza, ${join(l.needed)}`, tone: 'need' }
@@ -121,7 +122,7 @@ export function afterStep(p: BuildPath, i: number): string {
     const by = re && p.steps.slice(i + 1).find(x => x.item.lines.some(l => re.test(l)))
     return by ? [`${text}: lo rimettono a posto ${slotName(by.slot, by.item).toLowerCase()} (passo ${p.steps.indexOf(by) + 1})`] : [`${text}: ti serve da un altro pezzo, prima di metterlo`]
   })
-  if (s.together && next && s.together === next.slot) return `Da solo non conviene: compralo insieme al passo ${i + 2} (${slotName(next.slot, next.item).toLowerCase()}).${fix.length ? ` Nel frattempo ${fix.join('; ')}.` : ''}`
+  if (s.together && next && s.together === next.slot) return `Da solo non conviene: ${s.onlyRunes ? 'fallo' : 'compralo'} insieme al passo ${i + 2} (${slotName(next.slot, next.item).toLowerCase()}).${fix.length ? ` Nel frattempo ${fix.join('; ')}.` : ''}`
   if (fix.length) return `Attenzione a ${fix.join('; ')}.`
   return next ? `Poi passa a ${slotName(next.slot, next.item).toLowerCase()}: ${itemName(next.item)}.` : 'È l\'ultimo pezzo: da qui in poi conviene un livello di spesa più alto, oppure albero e gemme.'
 }
@@ -138,9 +139,13 @@ export function mend(problems: string[], target: Target | null | undefined, slot
 /** How much of a target piece's job the worn item already does, 0 to 1. */
 export const progress = (i: Target['items'][number]) => (i.own ? 1 : i.mine === undefined || !i.empty ? null : Math.min(1, Math.max(0, 1 - i.mine / i.empty)))
 
+const spirit = (groups: BuildSummary['groups']) => {
+  const list = groups.flatMap(g => (g.on ? g.gems.filter(x => x.on && x.spirit) : [])).sort((a, b) => b.spirit! - a.spirit!)
+  return list.length ? `: ${join(list.map(x => `${x.name} ${Math.round(x.spirit!)}`))}` : ''
+}
 export interface Weak { level: 'down' | 'warn' | 'muted'; title: string; text: string }
 /** Where the build is thin, worst first. Rules of thumb, not Path of Building's opinion. */
-export function weaknesses(p: Profile): Weak[] {
+export function weaknesses(p: Profile, groups: BuildSummary['groups'] = []): Weak[] {
   const out: Weak[] = []
   for (const [k, n] of Object.entries(RES)) if (p[k] < 75) out.push({ level: 'down', title: `Resistenza ${n} a ${p[k]}%`, text: `Mancano ${75 - p[k]} punti al 75%: è la prima cosa da sistemare.` })
   for (const [k, n] of [['LackStr', 'Forza'], ['LackDex', 'Destrezza'], ['LackInt', 'Intelligenza']]) if (p[k] > 0) out.push({ level: 'down', title: `Mancano ${Math.ceil(p[k])} ${n}`, text: 'Qualche pezzo o gemma non si può usare.' })
@@ -150,7 +155,7 @@ export function weaknesses(p: Profile): Weak[] {
   const net = p.ManaPerSecondCost - p.ManaRegenRecovery - p.ManaLeechGainRate
   if (p.ManaPerSecondCost > 0 && net > 0) out.push({ level: p.Mana / net < 6 ? 'warn' : 'muted', title: `Il mana dura ${num(Math.round(p.Mana / net))} secondi di attacchi`, text: `Spendi ${show('ManaCost', p.ManaPerSecondCost)} al secondo e ne recuperi ${show('ManaCost', p.ManaRegenRecovery + p.ManaLeechGainRate)}, flask esclusa.` })
   if (p.EffectiveMovementSpeedMod < 1.2) out.push({ level: 'warn', title: `Velocità di movimento ${show('EffectiveMovementSpeedMod', p.EffectiveMovementSpeedMod)}`, text: 'In mappa vale quanto una difesa: gli stivali arrivano a +30–35%.' })
-  if (p.LackSpirit > 0) out.push({ level: 'muted', title: `Spirit: ${Math.round(p.LackSpirit)} oltre il disponibile`, text: 'Path of Building conta accese tutte le gemme Spirit della build. È un problema solo se in gioco le tieni attive insieme.' })
+  if (p.LackSpirit > 0) out.push({ level: 'muted', title: `Spirit: ${Math.round(p.LackSpirit)} oltre il disponibile`, text: `Path of Building conta accese tutte le abilità che riservano Spirit${spirit(groups)}. Quelle che in gioco tieni spente, spegnile anche qui dalla pagina Gemme: il danno e le difese saranno quelli veri.` })
   return out
 }
 export type { PathStep }

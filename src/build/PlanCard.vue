@@ -9,12 +9,13 @@ import { useBuild } from './store.ts'
 const b = useBuild()
 const p = computed(() => b.summary.value!.plan!)
 const KIND: Record<string, string> = { Physical: 'fisico', Fire: 'fuoco', Cold: 'freddo', Lightning: 'fulmine', Chaos: 'caos' }
+const NOT: Record<string, string> = { NotHit: 'vale solo se non ti hanno colpito da poco', Charm: 'vale solo nei pochi secondi in cui un charm è attivo', crit: 'vale solo sui critici' }
 const STATE: Record<string, string> = { Chilled: 'rallentato dal freddo (Chill)', Frozen: 'congelato', Shocked: 'sotto Shock', Electrocuted: 'folgorato', Ignited: 'in fiamme' }
 const STYLES: [NonNullable<PlanWish['style']>, string][] = [['still', p.value.spell ? 'Lancio da fermo' : 'Attacco da fermo'], ['moving', 'Mi muovo sempre'], ['melee', 'Addosso ai nemici']]
 const part = computed(() => (p.value.part && p.value.parts ? p.value.parts[p.value.part - 1] : null))
 const what = computed(() => (part.value && part.value.name !== p.value.skill ? `${part.value.name} di ${p.value.skill}` : p.value.skill))
 const types = computed(() => p.value.damage.filter(d => d.share >= .05).map(d => (d.share > .97 ? `tutto ${KIND[d.type]}` : `${Math.round(d.share * 100)}% ${KIND[d.type]}`)).join(', '))
-const by = (n: BuildPlan['needs'][number]) => n.by.filter(x => !x.idle).map(x => `${x.skill}${x.slot ? ` (${slotName(x.slot).toLowerCase()})` : ''}`).join(' e ')
+const by = (n: BuildPlan['needs'][number]) => n.by.filter(x => !x.idle).map(x => (x.item ? `il terreno in fiamme che lasci con ${x.charm ? `${x.charm} e ${x.item}` : x.item}` : `${x.skill}${x.slot ? ` (${slotName(x.slot).toLowerCase()})` : ''}`)).join(' e ')
 const line = computed(() => [
   p.value.area ? 'colpisce un\'area' : '',
   ...p.value.needs.map(n => (n.ok ? `la fa esplodere ${by(n)}` : '')),
@@ -30,7 +31,7 @@ function say(change: PlanWish) {
   if (w.style === p.value.styleAuto) delete w.style
   void b.prefs({ plan: w })
 }
-const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, copies: (s: string) => `con ${s} moltiplica i proiettili`, skill: (s: string) => `dà ${s}` }
+const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, ground: (s: string) => `con ${s} lascia il terreno in fiamme che fa partire il danno`, copies: (s: string) => `con ${s} moltiplica i proiettili`, skill: (s: string) => `dà ${s}` }
 </script>
 
 <template>
@@ -50,11 +51,13 @@ const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, copies: 
       <section v-if="!p.minion">
         <h4>Come giochi</h4>
         <div class="segmented wrap" role="group" aria-label="Come giochi"><button v-for="[id, t] in STYLES" :key="id" :aria-pressed="p.style === id" :disabled="b.busy.value" @click="say({ style: id })">{{ t }}</button></div>
+        <p v-if="p.styleWhy && p.style === 'melee'" class="muted small">Tra le support c'è {{ p.styleWhy }}, che vale solo da vicino: penso che combatti lì.</p>
         <p class="muted small">Serve per le gemme che chiedono di muoversi, stare fermi, essere vicini o lontani.</p>
       </section>
       <section v-for="n in p.needs" :key="n.what">
         <h4>Chi la fa esplodere</h4>
-        <p v-if="n.ok" class="up">{{ by(n) }}</p>
+        <p v-if="n.ok" class="up">{{ by(n)[0].toUpperCase() + by(n).slice(1) }}</p>
+        <p v-if="n.by.some(x => x.item)" class="muted small">Resta solo dove passi, mentre ti muovi: esplode quello che cade lì.</p>
         <p v-else class="notice">{{ p.skill }} esplode solo se la colpisce un'altra abilità (Detonator) o del fuoco a terra, e nella build non ne vedo. Senza, il danno qui sopra non c'è.</p>
         <p v-for="x in n.by.filter(x => x.idle)" :key="x.node" class="muted small">Hai anche {{ x.node }}, ma serve un'altra abilità di fuoco ad area per usarlo.</p>
       </section>
@@ -65,7 +68,7 @@ const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, copies: 
       </section>
       <section v-if="p.ignored.length">
         <h4>Quello che non conto</h4>
-        <ul class="list small"><li v-for="(x, i) in p.ignored" :key="i">{{ x.state ? `Nella configurazione il nemico è ${STATE[x.state]}, ma la build non fa danno da ${KIND[x.asks]}` : x.asks === 'NotHit' ? `«${x.line}» su ${x.item}: vale solo se non ti hanno colpito da poco` : `«${x.line}» su ${x.item}: serve danno da ${KIND[x.asks]}, che la build non fa` }}</li></ul>
+        <ul class="list small"><li v-for="(x, i) in p.ignored" :key="i">{{ x.state ? `Nella configurazione il nemico è ${STATE[x.state]}, ma la build non fa danno da ${KIND[x.asks]}` : `«${x.line}» su ${x.item}: ${NOT[x.asks] ?? `serve danno da ${KIND[x.asks]}, che la build non fa`}` }}</li></ul>
       </section>
     </div>
   </details>

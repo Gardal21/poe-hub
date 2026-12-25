@@ -25,7 +25,7 @@ const asTier = (t: unknown) => { if (typeof t !== 'string' || !(t in TIERS)) thr
 const chase = (g: 'poe1' | 'poe2'): string[] => JSON.parse(fs.readFileSync(path.join(ROOT, 'chase.json'), 'utf8'))[g]
 
 /** Grows when the search changes so much that the sets found before are worth looking for again. */
-const SEARCH = 4
+const SEARCH = 5
 /** What the target depends on: tree, gems, options, choices and the builds to learn from, but not the gear worn. */
 export function core(row: Row, xml: string) {
   const parts = ['Build', 'Tree', 'Skills', 'Config'].map(tag => xml.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '')

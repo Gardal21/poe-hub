@@ -11,7 +11,7 @@ const b = useBuild()
 const counts = computed(() => !/Flask|Charm/.test(props.slot))
 const own = useAsk(() => [props.slot, props.item, b.revision.value], async signal => (counts.value ? (await b.ask<{ list: Compared[] }>('compare', { with: undefined, slot: props.slot, items: [{ slot: props.slot }], explain: true }, { signal, quiet: props.quiet })).list[0]?.slots?.[0]?.gives ?? null : null), () => props.slot)
 const piece = computed(() => b.summary.value?.plan?.pieces.find(p => p.slot === props.slot))
-const WHY = { detonator: (s: string) => `fa esplodere ${s}: senza, la build non fa danno`, copies: (s: string) => `moltiplica i proiettili di ${s}`, skill: () => 'è un\'abilità in più per la build' }
+const WHY = { ground: (s: string) => `lascia il terreno in fiamme che fa esplodere ${s}: senza, la build non fa danno`, detonator: (s: string) => `fa esplodere ${s}: senza, la build non fa danno`, copies: (s: string) => `moltiplica i proiettili di ${s}`, skill: () => 'è un\'abilità in più per la build' }
 </script>
 
 <template>

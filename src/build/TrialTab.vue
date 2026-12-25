@@ -62,7 +62,7 @@ const PANELS = [{ id: 'gear', title: 'Equipaggiamento', w: 7 }, { id: 'pick', ti
             <Art :game="b.game" :name="p.item?.name ?? (p.group ? skill(p.group).split(', ')[0] : undefined)" :base="p.item?.base" :size="38" />
             <span><span class="name" :class="p.item && `r-${p.item.rarity}`">{{ what(p) }}</span><span v-if="p.slot" class="muted small block">{{ slotName(p.slot, p.item) }}</span></span>
             <Chips :c="p" />
-            <span class="row end"><TradeLink v-if="p.item && isUnique(p.item)" small :game="b.game" :league="b.state().config.current" :unique="p.item" /><button class="quiet x" :aria-label="`Togli ${what(p)} dalla prova`" @click="drop(p)">✕</button></span>
+            <span class="row end"><TradeLink v-if="p.item && isUnique(p.item)" small :game="b.game" :league="b.state().config.current" :item="p.item" /><button class="quiet x" :aria-label="`Togli ${what(p)} dalla prova`" @click="drop(p)">✕</button></span>
           </li></TransitionGroup>
         </div>
         <div class="row">

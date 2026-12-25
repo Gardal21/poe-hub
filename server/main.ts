@@ -18,6 +18,7 @@ import { listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
 import { gameData, refreshGameData } from './gamedata.ts'
 import { history, lastHour, leagueDiff, market } from './market.ts'
 import { addRefs, deleteRef, refsState } from './refs.ts'
+import { tradeFor } from './tradeids.ts'
 import { findTarget, targetPath, targetState } from './targets.ts'
 import { treeOf } from './tree.ts'
 
@@ -107,6 +108,7 @@ const routes: Record<string, Handler> = {
   'POST /api/craft/pool': (_, b) => poolFor(b),
   'POST /api/craft/plan': (_, b, signal) => planFor(b, signal),
   'POST /api/craft/play': (_, b) => playFor(b),
+  'POST /api/trade/mods': (_, b) => tradeFor(b),
   'POST /api/engine/update': () => { updateEngine(); return { ok: true } },
   'POST /api/refresh': async () => { await Promise.all([refreshGameData(), checkEngine(true)]); void runSync(); return { ok: true } },
 }
