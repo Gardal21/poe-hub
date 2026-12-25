@@ -65,7 +65,7 @@ const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, copies: 
       </section>
       <section v-if="p.ignored.length">
         <h4>Quello che non conto</h4>
-        <ul class="list small"><li v-for="(x, i) in p.ignored" :key="i">{{ x.state ? `Nella configurazione il nemico è ${STATE[x.state]}, ma la build non fa danno da ${KIND[x.asks]}` : `«${x.line}» su ${x.item}: serve danno da ${KIND[x.asks]}, che la build non fa` }}</li></ul>
+        <ul class="list small"><li v-for="(x, i) in p.ignored" :key="i">{{ x.state ? `Nella configurazione il nemico è ${STATE[x.state]}, ma la build non fa danno da ${KIND[x.asks]}` : x.asks === 'NotHit' ? `«${x.line}» su ${x.item}: vale solo se non ti hanno colpito da poco` : `«${x.line}» su ${x.item}: serve danno da ${KIND[x.asks]}, che la build non fa` }}</li></ul>
       </section>
     </div>
   </details>

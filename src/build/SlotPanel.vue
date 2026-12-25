@@ -129,7 +129,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
           <li v-for="u in uniques.data.value?.list" :key="u.item.name + u.item.base">
             <button class="line" :aria-expanded="open === u.item.name" @click="open = open === u.item.name ? '' : u.item.name">
               <Art :game="game" :name="u.item.name" :base="u.item.base" :size="40" />
-              <span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.owned ? 'lo indossi, qui con roll medi' : u.item.base }}<template v-if="isChase(u.item.name)">, di solito molto caro</template></span></span>
+              <span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.owned ? 'lo indossi, qui con roll medi' : u.item.base }}<template v-if="isChase(u.item.name)">, di solito molto caro</template></span><span v-if="u.others" class="small block warn">{{ u.item.price }}</span></span>
               <span class="chips"><span class="tag" :class="tone(u.dps)">{{ change(u.dps) }} danno</span><span class="tag" :class="tone(u.ehp)">{{ change(u.ehp) }} soprav.</span></span>
             </button>
             <div v-if="open === u.item.name" class="stack more">

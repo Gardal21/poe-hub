@@ -99,7 +99,8 @@ export interface BuildEntry { id: number; name: string; fromPob: boolean; weight
 export interface Version { id: number; name: string; /** points spent on a tree, and the league it was made for */ nodes?: number; tree?: string; /** a set of gear or gems with nothing in it */ empty?: boolean }
 export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; options: Version[]; now: { tree: number; items: number; gems: number; options: number }; /** what is in use but is not the one made for this tree */ apart?: ('items' | 'gems' | 'options')[] }
 
-export interface BuildItem { name: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
+/** `price`: what a unique item asks for in exchange, that no figure shows. */
+export interface BuildItem { name: string; price?: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
 /** Path of Building's results by their own name: DPS, TotalEHP, Life, FireResist... */
 export type Profile = Record<string, number>
 export interface WornGem { name: string; level: number; quality: number; support: boolean; on: boolean; about?: string; color?: number; text?: GemText
@@ -134,7 +135,7 @@ export interface Change { dps: number; ehp: number; life: number; es: number; pr
 /** What one line of an item brings: the build with it against the same item without it. */
 export interface LineValue { text: string; unknown?: boolean; dps?: number; ehp?: number; score?: number; diff?: Diff[]; needed?: string[]; /** the build has no use for it: the damage it asks for, or "crit" */ asks?: string }
 export interface SlotChange extends Change { slot: string; replaces?: string; gives?: LineValue[]; loses?: LineValue[] }
-export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; gives: LineValue[] }
+export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; /** made for another kind of build */ others?: boolean; gives: LineValue[] }
 export interface BaseChoice { name: string; type: string; subType?: string; level: number; score?: number }
 /** A modifier or, when type is Rune, a rune. `key` is the one the crafting page uses. */
 export interface RareMod { type: string; affix: string; lines: string[]; tier?: number; tiers?: number; level?: number; gain: number; key?: string }
@@ -152,7 +153,7 @@ export interface NodeResult extends TwoWay { id: number; path: number[]; name: s
   /** PoE 2: how many nodes on the way give an attribute of choice, and the one counted */
   choices?: number; attribute?: string
   /** what is taken on the way, in order; and the lines that the figures leave out */
-  steps?: { id: number; name: string; lines?: string[] }[]; unknown?: string[] }
+  steps?: { id: number; name: string; lines?: string[] }[]; unknown?: string[]; /** what the figures take for granted */ cost?: string }
 export interface AnointResult extends TwoWay { id: number; name: string; lines: string[]; recipe: string[]; costDiv?: number | null }
 export interface SupportResult extends TwoWay { name: string; replaces?: string; about?: string; color?: number; text?: GemText
   /** one of a kind, found or bought */

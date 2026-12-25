@@ -209,7 +209,7 @@ for k in ([[TotalDPS IgniteDPS PoisonDPS BleedDPS TotalDot Speed CritChance Crit
 
 -- How the build is played, worked out when it is loaded, and an item without what such a build can get nothing from:
 -- see "how the build works".
-local plan, useful, unfit
+local plan, useful, PRICE, unfit
 local still -- the modifiers that hold critical hits as they are, while a search is on
 -- "Inevitable" critical hits step over them: every hit counts as critical, and with it the whole bonus
 local function inevitable(o) return still and num(o.CritChance) >= 100 and plan.critNow and plan.critNow / m_max(num(o.CritMultiplier), 1) or 1 end
@@ -325,7 +325,7 @@ local function fits(item, slotName)
 	return build.itemsTab:IsItemValidForSlot(item, slotName, set)
 end
 local function describeItem(item)
-	return { name = nameOf(item), base = item.baseName, rarity = item.rarity, level = item.requirements and item.requirements.level or 0, ilvl = item.itemLevel, lines = lines(item), runes = item.runes and #item.runes > 0 and item.runes or nil }
+	return { name = nameOf(item), price = item.title and (item.rarity == "UNIQUE" or item.rarity == "RELIC") and PRICE[item.title] and PRICE[item.title].cost or nil, base = item.baseName, rarity = item.rarity, level = item.requirements and item.requirements.level or 0, ilvl = item.itemLevel, lines = lines(item), runes = item.runes and #item.runes > 0 and item.runes or nil }
 end
 
 local function newItem(raw)
@@ -507,7 +507,9 @@ local function choosePart(wish)
 		list[i] = { name = name, dps = dps }
 		if not top or dps > list[top].dps and not unsure(name) then top = i end
 	end
-	local want = wish and list[wish] and wish or isPoe2 and now == 1 and list[top].dps > 1.5 * list[1].dps and top or now
+	-- damage over time comes on top of the hit that brings it: being the larger one is enough
+	local margin = list[top].name:lower():find("over time") and 1 or 1.5
+	local want = wish and list[wish] and wish or isPoe2 and now == 1 and list[top].dps > margin * list[1].dps and top or now
 	set(want)
 	recalculate()
 	return want, list, want ~= now and not wish or nil
@@ -533,17 +535,86 @@ local function activeSkills()
 	return out
 end
 
--- Modifiers that Path of Building counts as if the hits of the build did what they ask for.
+-- Modifiers that Path of Building counts as if the hits of the build did what they ask for, or as if nobody ever hit back.
 local ASKS = { ChillEffectIncDamageTaken = "Cold" }
+-- what is missing for a modifier to do anything: a kind of damage, or "NotHit"
 local function barren(mod)
-	local asks = plan and plan.hits and ASKS[mod.name]
-	return asks and not plan.hits[asks]
+	if not plan then return nil end
+	for _, tag in ipairs(mod) do if tag.type == "Condition" and tag.neg and tag.var == "BeenHitRecently" then return "NotHit" end end
+	local asks = plan.hits and ASKS[mod.name]
+	return asks and not plan.hits[asks] and asks or nil
+end
+-- What some unique items ask for in exchange, that no figure shows. `out`: they need a build made for them, so they are not
+-- proposed unless they are already worn. To look at every league, together with the supports below.
+PRICE = isPoe2 and {
+	["Nightscale"] = { out = function(p) return p.crit == false end, cost = "senza critici recenti non rigeneri più mana" },
+	["Southbound"] = { out = function(p) return not (p.hits and p.hits.Cold) end, cost = "i tuoi colpi uccidono solo nemici congelati" },
+	["Spinehail"] = { out = function(p) return not p.minion end, cost = "ogni attacco sacrifica un minion: senza minion non dà niente" },
+	["Hiltless"] = { cost = "ogni attacco ti toglie l'8% della vita massima" },
+	["Demon Stitcher"] = { cost = "ogni spell ti toglie una parte della vita massima" },
+	["Hand of Weeping Black"] = { cost = "ogni zombie evocato ti toglie il 20% di vita ed Energy Shield" },
+	["Scold's Bridle"] = { cost = "il mana speso ti torna addosso come danno fisico" },
+	["Indigon"] = { cost = "il mana si recupera solo con la rigenerazione: niente flask né leech" },
+	["Reverie"] = { cost = "niente Life Flask, o molto meno efficaci" },
+	["Cat O' Nine Tails"] = { cost = "la vita, senza flask, si recupera solo fino al 35%" },
+	["Fairgraves' Curse"] = { cost = "i proiettili arrivano a metà distanza" },
+	["Immaculate Adherence"] = { cost = "le abilità costano Divinity, e ogni item corrotto la riduce" },
+	["Decree of Acuity"] = { cost = "sei sempre accecato: colpisci di meno" },
+	["Makoto"] = { cost = "ti fa danno da caos finché non usi un'abilità col tempismo giusto" },
+	["Ab Aeterno"] = { cost = "ogni schivata ti rallenta del 10% per venti secondi" },
+	["Nebuloch"] = { cost = "ogni attacco consuma un'Endurance Charge: senza cariche perdi il bonus" },
+	["The Last Lament"] = { cost = "per non consumare l'ultimo dardo paghi 300 vita" },
+	["The Black Insignia"] = { cost = "il Tailwind sparisce quando ti colpiscono" },
+	["The Black Doubt"] = { cost = "il mana si consuma per ridarti vita quando non è piena" },
+	["Hyrri's Ire"] = { cost = "l'evasione doppia vale solo se non ti hanno colpito da poco: qui non la conto" },
+	["Vow of Naoma"] = { cost = "il danno ridotto vale solo se non ti hanno colpito da poco: qui non lo conto" },
+	["Shackles of the Wretched"] = { cost = "le tue maledizioni tornano addosso a te" },
+	["The Knight-errant"] = { cost = "armatura ed evasione doppie si alternano ogni cinque secondi: il calcolo le conta insieme" },
+	["Gamblesprint"] = { cost = "la velocità cambia a caso ogni volta che ti colpiscono" },
+	["The Wanderer"] = { cost = "la rarità del loot non può salire" },
+	["Asphyxia's Wrath"] = { cost = "il danno arriva dal Chill: serve chi faccia danno da freddo" },
+} or {
+	["Annihilation's Approach"] = { out = true, cost = "per avere Adrenaline devi stare nel fuoco che lasci, e prendi 6000 danni al secondo: serve una build fatta per reggerlo" },
+	["Screams of the Desiccated"] = { out = true, cost = "i bonus ci sono solo finché non hai nessuna flask attiva: dovresti rinunciare alle flask" },
+	["Southbound"] = { out = function(p) return not (p.hits and p.hits.Cold) end, cost = "i tuoi colpi uccidono solo nemici congelati" },
+	["Bound Fate"] = { out = true, cost = "ogni cinque secondi tocca a un effetto diverso, e uno è ricevere solo critici: il calcolo li conta tutti insieme" },
+	["Vulconus"] = { cost = "Avatar of Fire va e viene: metà del tempo il danno cambia" }, ["Augyre"] = { cost = "Elemental Overload e Resolute Technique si alternano ogni otto secondi" }, ["Arborix"] = { cost = "Iron Reflexes va e viene, e le altre abilità di movimento non si possono usare" },
+	["Gruthkul's Pelt"] = { cost = "non puoi più usare spell" }, ["Sublime Vision"] = { cost = "tutte le altre aure si spengono" }, ["Gamblesprint"] = { cost = "la velocità cambia a caso ogni volta che ti colpiscono: puoi anche rallentare" },
+	["Speaker's Wreath"] = { cost = "i colpi dei minion uccidono solo nemici in fiamme" },
+	["Ralakesh's Impatience"] = { cost = "le cariche spariscono appena ti muovi" },
+	["Replica Badge of the Brotherhood"] = { cost = "perdi cariche quando guadagni Fortification" }, ["Badge of the Brotherhood"] = { cost = "le abilità di movimento possono toglierti le cariche" },
+	["Romira's Banquet"] = { cost = "ogni critico ti toglie tutte le Power Charge" }, ["Malachai's Loop"] = { cost = "al massimo delle Power Charge le perdi tutte" },
+	["Kintsugi"] = { cost = "il danno ridotto vale solo se non ti hanno colpito da poco: qui non lo conto" },
+	["Daresso's Defiance"] = { cost = "ogni colpo che prendi ti toglie tutte le Endurance Charge" },
+	["Apep's Rage"] = { cost = "ogni abilità ti toglie altri 40 mana" }, ["Voidbringer"] = { cost = "ogni abilità ti toglie altro mana" },
+	["Mind of the Council"] = { cost = "ogni attacco ti toglie il 3% del mana" },
+	["Rathpith Globe"] = { cost = "ogni spell ti toglie una parte della vita" }, ["Demon Stitcher"] = { cost = "ogni spell ti toglie una parte della vita" },
+	["Death's Oath"] = { cost = "a ogni uccisione prendi danno da caos" },
+	["Chains of Command"] = { cost = "non puoi avere altri minion oltre a quelli animati" }, ["The Dark Monarch"] = { cost = "puoi avere un solo tipo di minion" },
+	["The Primordial Chain"] = { cost = "non puoi avere minion che non siano golem" }, ["Wraithlord"] = { cost = "non puoi avere minion che non siano spettri" },
+	["Tavukai"] = { cost = "i Raging Spirit perdono un quinto della vita al secondo" },
+	["Shackles of the Wretched"] = { cost = "le maledizioni dei socket tornano addosso a te" }, ["Rotblood Promise"] = { cost = "le aure di maledizione dei socket colpiscono anche te" },
+	["Skin of the Lords"] = { cost = "accetta solo gemme corrotte, e i colori dei socket non si cambiano" },
+	["The Fledgling"] = { cost = "i proiettili non colpiscono i nemici vicini" },
+	["Replica Tulfall"] = { cost = "al massimo delle Power Charge prendi danno da freddo" },
+	["Infractem"] = { cost = "non puoi recuperare vita o mana con il leech" },
+	["The Agnostic"] = { cost = "il mana si consuma per ridarti vita quando non è piena" },
+}
+-- an item made for another kind of build: it is not proposed, unless it is worn already
+local function forOthers(u)
+	local p = PRICE[u.title]
+	if not p or not p.out or type(p.out) == "function" and not (plan and p.out(plan)) then return false end
+	for _, slot in ipairs(build.itemsTab.orderedSlots) do
+		local worn = build.itemsTab.items[slot.selItemId]
+		if worn and worn.title == u.title then return false end
+	end
+	return true
 end
 -- why a line does nothing here: the damage it asks for, or "crit"
 function unfit(list)
 	local crit = plan and plan.crit == false
 	for _, m in ipairs(list) do
-		if barren(m) then return ASKS[m.name] end
+		if barren(m) then return barren(m) end
 		crit = crit and (m.name == "CritChance" or m.name == "CritMultiplier")
 	end
 	return crit and "crit" or nil
@@ -551,7 +622,7 @@ end
 local lean = setmetatable({}, { __mode = "k" })
 -- the item without what the build can get nothing from
 function useful(item)
-	if not item or not plan or not plan.hits then return item end
+	if not item or not plan then return item end
 	local known = lean[item]
 	if known and known.plan == plan then return known.item end
 	local found, out = false, item
@@ -638,15 +709,18 @@ local function readPlan(wish)
 	skill = mainSkill()
 	local effect, o = skill.activeEffect.grantedEffect, build.calcsTab.mainOutput
 	local flags = isPoe2 and skill.activeEffect.statSet and skill.activeEffect.statSet.skillFlags or skill.skillFlags or {}
-	local p = { skill = effect.name, part = part, parts = parts, auto = auto, area = flags.area and flags.hit and true or false, melee = flags.melee and true or false,
+	local p = { skill = effect.name, part = part, parts = parts, auto = auto, melee = flags.melee and true or false,
 		projectile = flags.projectile and true or false, spell = flags.spell and true or false, minion = o.Minion and num(o.Minion.CombinedDPS) > num(o.CombinedDPS) or false,
-		ground = skillIs(effect, "GroundTargetedProjectile"), cooldown = num(o.Cooldown) > 0 or nil, thirsty = num(o.ManaPerSecondCost) > num(o.ManaRegenRecovery) + num(o.ManaLeechGainRate) or nil, damage = {}, needs = {}, pieces = {}, ignored = {} }
+		ground = skillIs(effect, "GroundTargetedProjectile") or skillIs(effect, "Grenade"), cooldown = num(o.Cooldown) > 0 or nil, thirsty = num(o.ManaPerSecondCost) > num(o.ManaRegenRecovery) + num(o.ManaLeechGainRate) or nil, damage = {}, needs = {}, pieces = {}, ignored = {} }
 	local hit, all = {}, 0
-	for _, kind in ipairs(ELEMENTAL) do
-		local v = num(o[kind .. "HitAverage"])
-		for _, hand in ipairs({ "MainHand", "OffHand" }) do if type(o[hand]) == "table" then v = m_max(v, num(o[hand][kind .. "HitAverage"])) end end
-		hit[kind], all = v, all + v
+	local function struck(from, kind)
+		local v = num(from[kind .. "HitAverage"])
+		for _, hand in ipairs({ "MainHand", "OffHand" }) do if type(from[hand]) == "table" then v = m_max(v, num(from[hand][kind .. "HitAverage"])) end end
+		return v
 	end
+	for _, kind in ipairs(ELEMENTAL) do hit[kind] = struck(o, kind); all = all + hit[kind] end
+	local other = p.minion and build.calcsTab.mainEnv.minion and build.calcsTab.mainEnv.minion.mainSkill
+	p.wide = other and (isPoe2 and other.activeEffect.statSet and other.activeEffect.statSet.skillFlags or other.skillFlags or {}).area or nil
 	if all > 0 and not p.minion then
 		p.hits = {}
 		for _, kind in ipairs(ELEMENTAL) do
@@ -655,11 +729,22 @@ local function readPlan(wish)
 		t_sort(p.damage, function(a, b) return a.share > b.share end)
 	end
 	p.dot = num(o.TotalDot) > num(o.TotalDPS) or nil
+	p.area = flags.area and (flags.hit or p.dot) and true or false
+	-- no hits, or hits of somebody else: what it burns with, or what the minions deal, is only told
+	if all == 0 or p.minion then
+		local sum, deals = 0, {}
+		for _, kind in ipairs(ELEMENTAL) do deals[kind] = p.minion and struck(o.Minion, kind) or num(o[kind .. "Dot"]); sum = sum + deals[kind] end
+		for _, kind in ipairs(ELEMENTAL) do if deals[kind] > 0.01 * sum then t_insert(p.damage, { type = kind, share = deals[kind] / sum }) end end
+		t_sort(p.damage, function(a, b) return a.share > b.share end)
+	end
 	p.crit, p.critWhy = goesForCrits()
 	if p.minion then p.crit = nil end
 	p.critAuto = p.crit
 	if type(wish.crit) == "boolean" then p.crit = wish.crit end
-	p.styleAuto = p.minion and "minion" or p.melee and "melee" or "still"
+	-- what spins around while walking, or burns around whoever carries it, is used on the move
+	local walks = skillIs(effect, "Movement") and skillIs(effect, "Channel") or p.dot and skillIs(effect, "Buff")
+	p.once = p.dot and skillIs(effect, "Buff") or nil
+	p.styleAuto = p.minion and "minion" or walks and "moving" or p.melee and "melee" or "still"
 	p.style = wish.style or p.styleAuto
 	-- who sets off what the skill leaves on the ground
 	local active, copied = activeSkills(), skillIs(effect, "Projectile") and not skillIs(effect, "Spell")
@@ -714,7 +799,7 @@ local function readPlan(wish)
 		local item = slotShown(slot) and build.itemsTab.items[slot.selItemId]
 		for _, kind in ipairs(item and { "implicitModLines", "explicitModLines" } or {}) do
 			for _, l in ipairs(item[kind] or {}) do
-				for _, m in ipairs(l.modList or {}) do if barren(m) then t_insert(p.ignored, { slot = slot.slotName, item = nameOf(item), line = strip(l.line), asks = ASKS[m.name] }) break end end
+				for _, m in ipairs(l.modList or {}) do if barren(m) then t_insert(p.ignored, { slot = slot.slotName, item = nameOf(item), line = strip(l.line), asks = barren(m) }) break end end
 			end
 		end
 	end
@@ -760,8 +845,10 @@ local ASK = {
 	ownRules = function() return 0 end, -- another way of playing, not a gem to add
 	often = function() return 0.6 end,
 	sometimes = function() return 0.3 end,
+	spending = function(p) return p.once and 0 or 0.8 end, -- comes back by paying for the skill over and over
+	shield = function() return num(build.calcsTab.mainOutput.EnergyShield) >= 300 and 1 or 0 end,
 }
-local SENSE = {
+local SENSE = isPoe2 and {
 	["Hit and Run"] = { ask = "moving", cost = "puoi usare l'abilità solo dopo esserti spostato di un tratto: a ogni colpo devi correre" },
 	["Momentum"] = { ask = "moving", cost = "il danno arriva solo se ti sposti abbastanza mentre usi l'abilità" },
 	["Volt"] = { ask = "moving", cost = "si carica solo mentre ti muovi" },
@@ -821,6 +908,13 @@ local SENSE = {
 	["Uhtred's Augury"] = { ask = "ownRules", cost = "funziona solo con esattamente altri due support: ne perdi il resto" },
 	["Uhtred's Omen"] = { ask = "ownRules", cost = "funziona solo con un altro support: perdi tutti gli altri" },
 	["Uhtred's Exodus"] = { ask = "ownRules", cost = "funziona solo senza altri support: perdi tutti quelli che hai" },
+	["Atziri's Impatience"] = { ask = "sometimes", cost = "ogni uso ti toglie un quarto di vita, mana ed Energy Shield" },
+	["Derange"] = { ask = "shield", cost = "ogni uso si paga anche in Energy Shield: senza averne, l'abilità non parte" },
+	["Kurgal's Leash"] = { ask = "often", cost = "vale 15 secondi dopo ogni ordine dato ai minion" },
+	["Rigwald's Ferocity"] = { cost = "col primo set di armi sei più veloce ma fai meno danno, col secondo il contrario" },
+	["Fire Attunement"] = { cost = "metà del danno di freddo e fulmine" }, ["Cold Attunement"] = { cost = "metà del danno di fuoco e fulmine" }, ["Lightning Attunement"] = { cost = "metà del danno di fuoco e freddo" },
+	["Elemental Confluence"] = { cost = "i colpi non lasciano più Ignite, Chill, Freeze o Shock" },
+	["Feeding Frenzy"] = { cost = "i minion prendono più danno" }, ["Swift Affliction"] = { cost = "dura meno: va riapplicata più spesso" },
 	["Execute"] = { finish = true, cost = "conta quando il nemico è a vita bassa, l'ultimo terzo" },
 	["Concentrated Area"] = { cost = "area più piccola: prendi meno nemici per volta" },
 	["Deliberation"] = { cost = "mentre usi l'abilità ti muovi più piano" },
@@ -835,11 +929,54 @@ local SENSE = {
 	["Heavy Swing"] = { cost = "attacchi più lenti" }, ["Considered Casting"] = { cost = "lanci più lenti" },
 	["Frantic Rapid Attacks"] = { cost = "meno danno per colpo" },
 	["Brutality"] = { cost = "l'abilità fa solo danno fisico" }, ["Pure Brutality"] = { cost = "l'abilità fa solo danno fisico" },
+} or {
+	["Momentum"] = { ask = "still", cost = "sale colpendo da fermo e si azzera appena ti muovi" },
+	["Intensify"] = { ask = "still", cost = "sale lanciando da fermo: se ti muovi si perde. Fino a quel momento l'area è più piccola" },
+	["Pinpoint"] = { ask = "still", cost = "sale lanciando da fermo, e ogni punto toglie un proiettile" },
+	["Overloaded Intensity"] = { ask = "sometimes", cost = "serve accumulare e perdere Intensity di continuo" },
+	["Close Combat"] = { ask = "close", cost = "vale solo addosso al nemico" },
+	["Point Blank"] = { ask = "often", cost = "vale da vicino: più il proiettile vola, meno danno fa" },
+	["Unleash"] = { ask = "often", cost = "le ripetizioni si caricano col tempo: usandola di continuo ne hai poche" },
+	["Greater Unleash"] = { ask = "often", cost = "le ripetizioni si caricano col tempo: usandola di continuo ne hai poche" },
+	["Focused Channelling"] = { ask = "often", cost = "il danno sale solo continuando a canalizzare" },
+	["Gluttony"] = { ask = "sometimes", cost = "vale pochi secondi ogni dieci lanci" },
+	["Fist of War"] = { ask = "often", cost = "potenzia un colpo ogni tanto, non tutti" },
+	["Damage on Full Life"] = { ask = "sometimes", cost = "vale solo finché non hai preso danno" },
+	["Bloodthirst"] = { ask = "sometimes", cost = "vale quasi tutto a vita bassa" },
+	["Bloodlust"] = { ask = "sometimes", cost = "vale solo sui nemici che sanguinano, e l'abilità non può più causarlo" },
+	["Overexertion"] = { ask = "sometimes", cost = "vale solo sui colpi potenziati da un Warcry" },
+	["Trauma"] = { ask = "sometimes", cost = "a ogni colpo ti fai male da solo: serve una build fatta per questo" },
+	["Inspiration"] = { ask = "spending", cost = "il bonus si azzera ogni tanto e va riaccumulato" },
+	["Innervate"] = { ask = "sometimes", cost = "una parte vale solo dopo aver ucciso un nemico con Shock" }, ["Exemplar"] = { ask = "sometimes", cost = "vale solo se anche tu fai critici con un attacco" },
+	["Controlled Blaze"] = { ask = "often", cost = "sale incendiando tanti nemici di fila: contro un boss da solo rende meno" }, ["Invert the Rules"] = { cost = "vale su quattro colpi su dieci, a caso" },
+	["Archmage"] = { cost = "ogni uso costa il 5% del mana massimo" }, ["Frostmage"] = { cost = "ogni uso costa il 5% del mana riservato" }, ["Trinity"] = { cost = "serve fare danno di elementi diversi" },
+	["Constriction"] = { ask = "ownRules", cost = "funziona solo senza altri support: perdi tutti quelli che hai" },
+	["Ballista Totem"] = { ask = "ownRules", cost = "l'abilità la usa una ballista e non più tu: è un'altra build" }, ["Focused Ballista"] = { cost = "le ballista sparano solo quando spari anche tu" },
+	["Spell Totem"] = { ask = "ownRules", cost = "l'abilità la usa un totem e non più tu: è un'altra build" }, ["Earthbreaker"] = { ask = "ownRules", cost = "l'abilità la usa un totem e non più tu: è un'altra build" },
+	["Trap"] = { ask = "ownRules", cost = "l'abilità diventa una trappola: è un'altra build" }, ["Cluster Traps"] = { ask = "ownRules", cost = "l'abilità diventa una trappola: è un'altra build" },
+	["High-Impact Mine"] = { ask = "ownRules", cost = "l'abilità diventa una mina da far esplodere: è un'altra build" }, ["Blastchain Mine"] = { ask = "ownRules", cost = "l'abilità diventa una mina da far esplodere: è un'altra build" }, ["Locus Mine"] = { ask = "ownRules", cost = "l'abilità diventa una mina da far esplodere: è un'altra build" },
+	["Arrow Nova"] = { cost = "le frecce partono da dove cade la prima: conta dove miri" },
+	["Barrage"] = { cost = "i proiettili partono uno dopo l'altro: più danno su un nemico, meno sui gruppi" }, ["Barrage Support"] = { cost = "i proiettili partono uno dopo l'altro: più danno su un nemico, meno sui gruppi" },
+	["Multistrike"] = { own = true, cost = "ti tiene fermo per tutte le ripetizioni" }, ["Greater Multistrike"] = { own = true, cost = "ti tiene fermo per tutte le ripetizioni" },
+	["Spell Echo"] = { own = true, cost = "ti tiene fermo per la ripetizione" }, ["Greater Spell Echo"] = { own = true, cost = "ti tiene fermo per le ripetizioni" },
+	["Concentrated Effect"] = { cost = "area più piccola: prendi meno nemici per volta" },
+	["Slower Projectiles"] = { cost = "proiettili più lenti" }, ["Vicious Projectiles"] = { cost = "attacchi più lenti" },
+	["Pulverise"] = { cost = "attacchi più lenti" }, ["Melee Physical Damage"] = { cost = "attacchi più lenti" },
+	["Controlled Destruction"] = { cost = "l'abilità non fa quasi più critici" },
+	["Elemental Focus"] = { cost = "i colpi non lasciano più Ignite, Chill, Freeze o Shock" },
+	["Deadly Ailments"] = { cost = "i colpi non fanno quasi più danno: conta solo ciò che lasciano addosso" },
+	["Swift Affliction"] = { cost = "dura meno: va riapplicata più spesso" }, ["Less Duration"] = { cost = "dura molto meno" }, ["Sadism"] = { cost = "il danno nel tempo dura molto meno" },
+	["Immolate"] = { cost = "vale solo sui nemici in fiamme" }, ["Hypothermia"] = { cost = "vale solo sui nemici con Chill" },
+	["Arcane Surge"] = { ask = "spending", cost = "il bonus arriva dopo aver speso abbastanza mana" }, ["Energy Leech"] = { cost = "una parte vale solo con l'Energy Shield pieno" },
+	["Lifetap"] = { ask = "spending", cost = "l'abilità si paga in vita, e il bonus arriva dopo averne spesa abbastanza" }, ["Sacrifice"] = { cost = "ogni lancio ti toglie un quinto della vita che hai" },
+	["Minion Damage"] = { cost = "i minion hanno meno vita" }, ["Infernal Legion"] = { cost = "i minion bruciano e muoiono da soli" },
+	["Meat Shield"] = { cost = "vale contro i nemici vicini a te" }, ["Predator"] = { cost = "vale soprattutto sul nemico che indichi ai minion" },
+	["Brutality"] = { cost = "l'abilità fa solo danno fisico" }, ["Void Manipulation"] = { cost = "l'abilità non fa danno elementale" },
 }
 -- Supports worth having for what they do and not for their damage: `when` says for which builds.
 local function hitsWith(kind) return function(p) return p.hits and p.hits[kind] or false end end
-local USEFUL = {
-	{ name = "Magnified Area", when = function(p) return p.area end, good = "area più grande: ogni colpo prende più nemici e le aree si sovrappongono di più" },
+local USEFUL = isPoe2 and {
+	{ name = "Magnified Area", when = function(p) return p.area or p.wide end, good = "area più grande: ogni colpo prende più nemici e le aree si sovrappongono di più" },
 	{ name = "Overabundance", when = function() return true end, good = "alza il limite di quante ne puoi avere insieme sul campo" },
 	{ name = "Fire Exposure", when = hitsWith("Fire"), good = "quando incendi un nemico gli abbassa la resistenza al fuoco" },
 	{ name = "Lightning Exposure", when = hitsWith("Lightning"), good = "quando fulmini un nemico gli abbassa la resistenza al fulmine" },
@@ -860,11 +997,29 @@ local USEFUL = {
 	{ name = "Cooldown Recovery", when = function(p) return p.cooldown end, good = "l'abilità torna pronta prima" },
 	{ name = "Efficiency", when = function(p) return p.thirsty end, good = "costa meno mana: oggi ne spendi più di quanto ne recuperi" },
 	{ name = "Lifetap", when = function(p) return p.thirsty end, good = "paghi in vita e non più in mana: oggi ne spendi più di quanto ne recuperi" },
+} or {
+	{ name = "Increased Area of Effect", when = function(p) return p.area or p.wide end, good = "area più grande: ogni colpo prende più nemici" },
+	{ name = "Culling Strike", when = function(p) return not p.minion and not p.dot end, good = "uccide subito chi scende sotto il 10% della vita, boss compresi" },
+	{ name = "Melee Splash", when = function(p) return p.melee and not p.area end, good = "il colpo prende anche chi sta intorno" },
+	{ name = "Ancestral Call", when = function(p) return p.melee and not p.area end, good = "colpisci altri due nemici vicini" },
+	{ name = "Chain", when = function(p) return p.projectile and not p.ground end, good = "i proiettili rimbalzano su altri nemici" },
+	{ name = "Fork", when = function(p) return p.projectile and not p.ground end, good = "i proiettili si dividono: più nemici presi" },
+	{ name = "Pierce", when = function(p) return p.projectile and not p.ground end, good = "i proiettili attraversano i nemici" },
+	{ name = "Greater Multiple Projectiles", when = function(p) return p.projectile end, good = "più proiettili per colpo: copri più spazio" },
+	{ name = "Volley", when = function(p) return p.projectile end, good = "i proiettili partono anche ai tuoi lati: copri più spazio" },
+	{ name = "Blind", when = function(p) return p.hits end, good = "i nemici accecati ti mancano più spesso" },
+	{ name = "Elemental Proliferation", when = function(p) return p.hits and (p.hits.Fire or p.hits.Cold or p.hits.Lightning) end, good = "Ignite, Freeze e Shock passano ai nemici vicini" },
+	{ name = "Life Leech", when = function(p) return p.hits end, good = "recuperi vita mentre fai danno" },
+	{ name = "Inspiration", when = function(p) return p.thirsty end, good = "costa molto meno mana: oggi ne spendi più di quanto ne recuperi" },
+	{ name = "Lifetap", when = function(p) return p.thirsty end, good = "paghi in vita e non più in mana: oggi ne spendi più di quanto ne recuperi" },
 }
-local function plainName(name) return (name:gsub(" [IVX]+$", "")) end
+-- the family of a support: of two in the same one, only one counts
+local function plainName(name) return isPoe2 and (name:gsub(" [IVX]+$", "")) or (name:gsub("^Awakened ", "")) end
 -- how much of what Path of Building sees in a support is there for this build (0-1), and what it costs to use it
 local function senseOf(name)
 	local known = SENSE[plainName(name)] or {}
+	-- `own`: a nuisance for whoever uses the skill, not for minions
+	if known.own and plan and plan.minion then return 1, {} end
 	local share = known.ask and plan and ASK[known.ask](plan) or 1
 	return share, known
 end
@@ -1596,6 +1751,7 @@ function commands.uniques(q)
 			if ok then
 				tested = tested + 1
 				d.unique = item
+				if forOthers(u) then d.others, d.score = true, m_min(d.score, 0) end
 				d.owned = cur and (cur.rarity == "UNIQUE" or cur.rarity == "RELIC") and cur.title == u.title or false
 				t_insert(out, d)
 			end
@@ -2059,7 +2215,7 @@ local function chooseWeapons(q, slots)
 			if ok then out[kind] = { type = kind, value = v + likesRare(slotName), item = item } end
 		end
 		for _, u in ordered(main.uniqueDB.list, true) do
-			if u.base and only(u.base.type) and not skip[u.title] and obtainable(u) and fits(u, slotName) then
+			if u.base and only(u.base.type) and not skip[u.title] and obtainable(u) and not forOthers(u) and fits(u, slotName) then
 				local ok, p = pcall(function() return profile(output(calc, slotName, u)) end)
 				local v = ok and worth(p, q.weight, FREE) + likesUnique(slotName, u)
 				if v and (not out[u.base.type] or v > out[u.base.type].value) then out[u.base.type] = { type = u.base.type, value = v, item = u } end
@@ -2192,7 +2348,7 @@ function commands.bis(q)
 	local seeds, byTitle = {}, {}
 	heed = not q.plain
 	if meta and heed then
-		for _, u in ordered(main.uniqueDB.list, true) do if u.base and u.title and not skip[u.title] and obtainable(u) then byTitle[u.title] = u end end
+		for _, u in ordered(main.uniqueDB.list, true) do if u.base and u.title and not skip[u.title] and obtainable(u) and not forOthers(u) then byTitle[u.title] = u end end
 		for _, s in ipairs(slots) do
 			local m, top = s.kind ~= "Jewel" and metaSlot(s.name), nil
 			for title, share in pairs(m and m.uniques or {}) do
@@ -2357,7 +2513,7 @@ function commands.bis(q)
 		local list = {}
 		if not scanned[s.kind] then
 			for _, u in ordered(main.uniqueDB.list, true) do
-				if u.base and not skip[u.title] and obtainable(u) and fits(u, s.name) and (not want(s.name) or u.base.type == want(s.name)) then
+				if u.base and not skip[u.title] and obtainable(u) and not forOthers(u) and fits(u, s.name) and (not want(s.name) or u.base.type == want(s.name)) then
 					local item = u
 					if q.tier == 1 then item = bestVariant(calc, s.name, u, q.weight, cost) end
 					t_insert(list, { item = item })
@@ -2735,6 +2891,8 @@ function commands.nodes(q)
 				local d = delta(before, calc({ addNodes = path }), q.weight)
 				d.name, d.id, d.path, d.kind, d.points, d.lines = node.dn, node.id, ids, node.type, node.pathDist, node.sd
 				if choices > 0 then d.choices, d.attribute = choices, attribute end
+				-- counted as if nobody ever hit back
+				if table.concat(node.sd or {}, " "):find("haven't been Hit Recently") then d.cost, d.score = "una parte vale solo se non ti hanno colpito da poco", d.score > 0 and d.score / 2 or d.score end
 				d.score = d.score - fromAttributes(path, choices)
 				if d.score > 0.05 and node.pathDist > 1 then
 					-- the place itself has to be worth something, not only the road to it
@@ -2943,10 +3101,21 @@ function commands.supports(q)
 			t_insert(skip, { name = g.name, color = g.grantedEffect.color, dps = d.paper, cost = d.cost, about = strip(g.grantedEffect.description or ""), text = gemText(gemInstance(g)) })
 		end
 	end
+	-- worth it for the damage as well: it stays among those and says there what else it is good for. Otherwise it is only useful.
+	local both = {}
+	for _, u in ipairs(USEFUL) do
+		for _, l in ipairs({ add, swap }) do
+			for i = #l, 1, -1 do
+				if plainName(l[i].name) == u.name and plan and u.when(plan) then
+					if both[u.name] or l[i].dps >= 3 then both[u.name], l[i].good = true, u.good else table.remove(l, i) end
+				end
+			end
+		end
+	end
 	for _, u in ipairs(USEFUL) do
 		local top
 		for name, g in pairs(fitting) do if plainName(name) == u.name and (not top or #name > #top.name) then top = g end end
-		if top and not families[u.name] and plan and u.when(plan) and isPoe2 then
+		if top and not families[u.name] and not both[u.name] and plan and u.when(plan) then
 			local d = try(#group.gemList + 1, gemInstance(top), top.name)
 			if d and d.dps > -25 then d.good = u.good; t_insert(useful, finish(before, describe(d, top))) end
 		end

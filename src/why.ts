@@ -89,6 +89,7 @@ export function verdict(c: Pick<Change, 'dps' | 'ehp' | 'diff' | 'problems'>): s
 /** Why a single line is on the item. */
 export function lineReason(l: LineValue): { text: string; tone: '' | 'up' | 'down' | 'need' | 'unknown' } {
   if (l.unknown) return { text: 'Path of Building non la calcola: valutala tu', tone: 'unknown' }
+  if (l.asks === 'NotHit') return { text: 'vale solo se non ti hanno colpito da poco: non la conto', tone: 'unknown' }
   const none = l.asks && l.asks !== 'crit' ? `la tua build non fa danno da ${{ Cold: 'freddo', Fire: 'fuoco', Lightning: 'fulmine', Chaos: 'caos', Physical: 'fisico' }[l.asks]}: non le serve` : l.asks && !l.dps ? 'la tua build non punta ai critici: quasi niente' : ''
   if (none) return { text: none, tone: 'unknown' }
   if (l.needed?.length) return { text: `serve: senza, ${join(l.needed)}`, tone: 'need' }
