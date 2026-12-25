@@ -281,8 +281,9 @@ describe('the bench', () => {
     let item = white
     for (let i = 0; i < 90; i++) {
       const list = p.options(item), able = list.filter(w => !w.off)
-      expect(able.length).toBeGreaterThan(0)
-      for (const w of list) if (Array.from({ length: 40 }).some(() => play(shop, shop.ways.find(x => x.id === w.id)!, item, rnd)) === !!w.off) wrong.add(`${w.label}: ${w.off ?? 'si può'} | ${item.rarity} ${item.mods.map(m => m.side[0] + (m.fractured ? 'f' : '') + (m.special ? 's' : '')).join('')}`)
+      // a new base can always be taken, whatever became of the item
+      expect(able.map(w => w.id)).toContain(FRESH)
+      for (const w of list) if (Array.from({ length: 60 }).some(() => play(shop, shop.ways.find(x => x.id === w.id)!, item, rnd)) === !!w.off) wrong.add(`${w.label}: ${w.off ?? 'si può'} | ${item.rarity} ${item.mods.map(m => m.side[0] + (m.fractured ? 'f' : '') + (m.special ? 's' : '')).join('')}`)
       // a white base now and then, or everything would soon be full or stuck
       const next = able.filter(w => w.id !== FRESH), id = next[Math.floor(rnd() * next.length)]?.id
       item = i % 9 === 8 || !id ? white : play(shop, shop.ways.find(w => w.id === id)!, item, rnd) ?? item

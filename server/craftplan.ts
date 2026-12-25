@@ -215,8 +215,8 @@ export class Planner {
       seen.add(w.id)
       const way = this.show(w), out = w.id === FRESH ? new Map([[model.code({ rarity: 0, status: shop.wants.map(() => 0), junk: [0, 0] }), 1]]) : item.corrupted || !now || !model.fits(w.needs, code) ? null : model.run(w.ops, code)
       // the plan knows of the modifiers nobody wants only how many they are: whether one more can come is asked to the item itself
-      if (!now || !(w.id === FRESH || (w.apart ? out : tryOut(shop, w, item, Math.random)))) return [{ ...way, off: whyNot(w, item, now, !!now && model.fits(w.needs, code)) }]
-      if (!k || !out) return [way]
+      if (w.id !== FRESH && (!now || !(w.apart ? out : tryOut(shop, w, item, Math.random)))) return [{ ...way, off: whyNot(w, item, now, !!now && model.fits(w.needs, code)) }]
+      if (!k || !out || !now) return [way]
       let gain = 0, lose = 0, total = shop.cost(w) ?? Infinity
       for (const [c, p] of out) {
         const status = c === GOAL ? now.status.map(() => 1) : c === LOST ? now.status.map(() => 0) : model.state(c).status, had = now.status
@@ -256,15 +256,17 @@ export class Planner {
 }
 
 const IS = ['bianco', 'magico', 'raro']
-/** An action on the item; a few of them may find no place by chance, and are worth another try. */
+/** An action on the item. Some find no place by chance, above all when only one modifier in six makes room: enough tries that a possible one never looks impossible. */
 function tryOut(shop: Workshop, w: Way, item: CraftItem, rnd: () => number, seen?: Witness) {
-  for (let i = 0; i < 12; i++) { if (seen) { seen.offered = []; seen.spent = [] } const next = play(shop, w, item, rnd, seen); if (next) return next }
+  for (let i = w.ops.some(o => o.do === 'remove') ? 60 : 12; i--;) { if (seen) { seen.offered = []; seen.spent = [] } const next = play(shop, w, item, rnd, seen); if (next) return next }
   return null
 }
 /** Why the game would refuse an action now, in a few words. `fits`: it is not for how the item is. */
 function whyNot({ needs: n, ops }: Way, item: CraftItem, s: State | null, fits: boolean): string {
   if (item.corrupted || !s) return 'l\'item è corrotto'
-  if (fits) return ops[0]?.do === 'flux' ? `nessuna resistenza può diventare ${ops[0].to}` : ops.some(o => o.do === 'give' || o.do === 'either') ? 'il suo mod c\'è già, o non ha posto' : 'non c\'è posto per un altro mod'
+  const adds = ops.filter(o => o.do === 'add'), side = adds[0]?.side, on = side === undefined ? '' : side ? ' tra i suffissi' : ' tra i prefissi'
+  const full = adds.length > 1 ? `servono ${adds.length} posti liberi${on}` : `non c'è posto per un altro mod${on}`
+  if (fits) return ops[0]?.do === 'flux' ? `nessuna resistenza può diventare ${ops[0].to}` : ops.some(o => o.do === 'give' || o.do === 'either') ? 'il suo mod c\'è già, o non ha posto' : full
   if (!n.rarity.includes(s.rarity)) return `serve un item ${n.rarity.map(r => IS[r]).join(' o ')}`
   if (n.zone !== undefined && n.zone !== s.zone) return n.zone ? 'serve prima l\'influenza' : 'l\'item ha già l\'influenza'
   if (n.unfractured && s.fractured) return 'ha già un mod fratturato'
@@ -275,7 +277,7 @@ function whyNot({ needs: n, ops }: Way, item: CraftItem, s: State | null, fits: 
   if (n.spare) return 'non ci sono abbastanza mod da segnare su quel lato'
   if (n.count) return `servono esattamente ${n.count[1]} ${n.count[0] ? 'suffissi' : 'prefissi'}`
   if (n.clean) return 'serve un item con solo mod che vuoi'
-  return n.room !== undefined || n.misses ? 'non c\'è posto per un altro mod' : 'adesso non si può usare'
+  return n.room !== undefined || n.misses ? full : 'adesso non si può usare'
 }
 
 const main = ['chaos', 'alter', 'essence', 'fossil', 'harvest', 'veiled', 'recomb', 'awakener', 'dominance', 'beast']
