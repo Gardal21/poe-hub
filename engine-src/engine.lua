@@ -547,7 +547,7 @@ end
 -- What some unique items ask for in exchange, that no figure shows. `out`: they need a build made for them, so they are not
 -- proposed unless they are already worn. To look at every league, together with the supports below.
 PRICE = isPoe2 and {
-	["Nightscale"] = { out = function(p) return p.crit == false end, cost = "senza critici recenti non rigeneri più mana" },
+	["Nightscale"] = { out = function(p) return not p.crit end, cost = "senza critici recenti non rigeneri più mana" },
 	["Southbound"] = { out = function(p) return not (p.hits and p.hits.Cold) end, cost = "i tuoi colpi uccidono solo nemici congelati" },
 	["Spinehail"] = { out = function(p) return not p.minion end, cost = "ogni attacco sacrifica un minion: senza minion non dà niente" },
 	["Hiltless"] = { cost = "ogni attacco ti toglie l'8% della vita massima" },

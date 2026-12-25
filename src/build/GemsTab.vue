@@ -91,7 +91,7 @@ const PANELS = [{ id: 'worn', title: 'Le gemme che hai', w: 6 }, { id: 'swap', t
       <p v-if="!s.data.value" class="muted" role="status">Guardo cosa serve alla build…</p>
       <p v-else-if="!s.data.value.useful?.length" class="empty">Per questa abilità non ho niente da segnalare oltre ai numeri.</p>
       <template v-else>
-        <p class="muted small">Quello che danno non si vede nel danno contro un bersaglio solo: decidi tu se ti serve.</p>
+        <p class="muted small">Il loro effetto non si vede nel danno contro un bersaglio solo: decidi tu se ti serve.</p>
         <ul class="list"><li v-for="x in s.data.value.useful" :key="x.name">
           <button class="line" :aria-expanded="open === `u${x.name}`" @click="toggle(`u${x.name}`)"><Art :game="b.game" :name="x.name" :size="34" /><span><b>{{ x.name }}</b><span class="small block">{{ x.good }}</span><span v-if="x.cost" class="small block warn">{{ x.cost }}</span></span><span class="muted small">{{ Math.abs(x.dps) < .5 ? 'danno uguale' : `${change(x.dps)} danno` }}</span></button>
           <div v-if="open === `u${x.name}`" class="stack more"><GemCard :about="x.about" :text="x.text" /><div class="row"><button :disabled="trying(x)" @click="tryGem(x, weakest)">{{ trying(x) ? 'In prova' : weakest ? `Provala al posto di ${weakest}` : 'Provala' }}</button><TradeLink :game="b.game" :league="b.state().config.current" :gem="{ name: x.name, support: true }" /></div></div>

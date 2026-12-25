@@ -227,6 +227,7 @@ onUnmounted(() => { clearTimeout(soon); ahead?.stop.abort(); work.abort() })
 let work = new AbortController()
 watch([request, start], () => { work.abort(); looking.value = 0; plan.value = null; route.value = 'best'; target.value = null; effect.value = null; said.value = '' }, { deep: true })
 const asked = ref<{ request: Record<string, unknown>; start: CraftItem } | null>(null)
+const board = ref<InstanceType<typeof Board>>()
 async function calculate() {
   work.abort()
   const { signal } = work = new AbortController(), body = question(), { item, ...full } = body
@@ -305,7 +306,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
   <template v-else>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-if="!bases && !error" class="muted" role="status">Leggo i mod dai dati di gioco…</p>
-    <Board v-if="bases" id="craft-2" :panels="PANELS">
+    <Board v-if="bases" ref="board" id="craft-2" :panels="PANELS">
       <template #mods><div class="stack">
         <div class="row">
           <label>Tipo <select v-model="type"><option v-for="t in types" :key="t">{{ t }}</option></select></label>
@@ -345,7 +346,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
         <p v-if="!owned && rival" class="small muted">Oggi in questo slot hai {{ itemName(rival.item) }}, {{ rival.item.base }}. <button class="quiet" @click="owned = true; pick(rival.key)">Parti da quello</button></p>
         <StartItem v-if="owned" :game="game" :base="base" :pool="pool" :item="mine" :wants="wants" :gear="gear" :picked="picked" :error="trouble" @change="mine = $event" @pick="pick" @paste="paste" @want="want" />
         <label class="buy">Una base bianca nuova ti costa, in {{ unit }} <input v-model.number="basePrice" type="number" min="0" step="any" /></label>
-        <div class="row"><button class="primary" :disabled="!chosen.length || busy" @click="calculate">{{ busy ? 'Cerco la strategia…' : 'Trova la strategia migliore' }}</button><span v-if="!chosen.length" class="muted small">Scegli i mod con il + nella tabella.</span></div>
+        <div class="row"><button class="primary" :disabled="!chosen.length || busy" @click="calculate">{{ busy ? 'Cerco la strategia…' : 'Trova la strategia migliore' }}</button><button @click="board?.show('bench')">Prova al banco</button><span v-if="!chosen.length" class="muted small">Scegli i mod con il + nella tabella.</span></div>
       </div></template>
 
       <template #plan><div v-if="plan" class="stack">
