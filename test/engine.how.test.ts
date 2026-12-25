@@ -62,7 +62,8 @@ describe.skipIf(!engineInfo(g))('how a build works', () => {
     expect(add.length).toBeGreaterThan(5)
     expect(add.filter(n => /Critical/.test(n.lines.join()) && n.lines.length === 1)).toEqual([])
     const far = add.find(n => n.points > 2)!
-    expect(far.steps!.map(x => x.id)).toEqual(far.path.filter(x => x !== far.id))
+    // in the order they are taken, the first next to what is already there
+    expect(far.steps!.map(x => x.id).reverse()).toEqual(far.path.filter(x => x !== far.id))
   }, 60_000)
   it('takes the word of the player', async () => {
     editBuild({ id, prefs: { locks: {}, skip: [], plan: { crit: true, style: 'moving', part: 1, skill: 'Gas Arrow', nonsense: 1 } } })

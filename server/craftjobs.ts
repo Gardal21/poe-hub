@@ -11,6 +11,15 @@ import { BadRequest, asGame } from './errors.ts'
 const IDLE = 10 * 60_000
 type Task = Omit<Job, 'id'> & { resolve: (x: any) => void; reject: (e: Error) => void; signal?: AbortSignal }
 
+/** The maps of the last goals, in memory that every worker reads: the other strategies start from them, and the bench tells one action from another. */
+class Shelf {
+  known: Known[] = []
+  private forget?: NodeJS.Timeout
+  put(k: Known) {
+    this.known = [k, ...this.known.filter(x => x.key !== k.key)].slice(0, 2)
+    clearTimeout(this.forget); this.forget = setTimeout(() => { this.known = [] }, IDLE).unref()
+  }
+}
 interface Hand { worker: Worker; dropped: Int32Array; timer?: NodeJS.Timeout }
 export class Crew {
   private free: Hand[] = []
@@ -18,10 +27,8 @@ export class Crew {
   private busy = 0
   private last = 0
   private size: number
-  /** the maps of the last goals, in memory that every worker reads: they are what the other strategies start from */
-  private known: Known[] = []
-  private forget?: NodeJS.Timeout
-  constructor(size: number) { this.size = size }
+  private atlas: Shelf
+  constructor(size: number, atlas = new Shelf()) { this.size = size; this.atlas = atlas }
   do<T>(job: Omit<Job, 'id'>, signal?: AbortSignal) {
     return new Promise<T>((resolve, reject) => { this.queue.push({ ...job, resolve, reject, signal }); this.next() })
   }
@@ -47,15 +54,12 @@ export class Crew {
     signal?.addEventListener('abort', drop)
     w.worker.ref()
     const answer = (d: Done) => {
-      if ('value' in d && d.known) {
-        this.known = [d.known, ...this.known.filter(k => k.key !== d.known!.key)].slice(0, 2)
-        clearTimeout(this.forget); this.forget = setTimeout(() => { this.known = [] }, IDLE).unref()
-      }
+      if ('value' in d && d.known) this.atlas.put(d.known)
       end(true); if ('value' in d) resolve(d.value); else reject(d.user ? new BadRequest(d.error) : new Error(d.error))
     }
     const broken = (e: unknown) => { end(false); reject(e as Error) }
     w.worker.on('message', answer); w.worker.on('error', broken)
-    w.worker.postMessage({ ...job, id, known: this.known } satisfies Job)
+    w.worker.postMessage({ ...job, id, known: this.atlas.known } satisfies Job)
     this.next()
   }
   private start(): Hand {
@@ -63,7 +67,7 @@ export class Crew {
     return { worker: new Worker(new URL('./craftworker.ts', import.meta.url), { workerData: shared }), dropped: new Int32Array(shared) }
   }
 }
-const planners = new Crew(Math.max(1, Math.min(4, os.availableParallelism() - 1))), bench = new Crew(1)
+const atlas = new Shelf(), planners = new Crew(Math.max(1, Math.min(4, os.availableParallelism() - 1)), atlas), bench = new Crew(1, atlas)
 
 const priceTable = (g: Game): PriceTable => Object.fromEntries([...pricesByName(g)].flatMap(([name, r]) => (r.price === null ? [] : [[name, r.price]])))
 export const poolFor = (b: any): Promise<CraftPool> => craftPool(b, priceTable(asGame(b.game)))

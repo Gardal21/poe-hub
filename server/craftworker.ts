@@ -12,7 +12,7 @@ const dropped = new Int32Array(workerData as SharedArrayBuffer)
 parentPort?.on('message', async ({ id, kind, b, table, known }: Job) => {
   let done: Done, found: Known | undefined
   work.dropped = () => Atomics.load(dropped, 0) === id
-  try { done = { id, value: await (kind === 'plan' ? craftPlan(b, table, known, k => { found = k }) : craftPlay(b, table)), known: found } } catch (e) {
+  try { done = { id, value: await (kind === 'plan' ? craftPlan(b, table, known, k => { found = k }) : craftPlay(b, table, Math.random, known)), known: found } } catch (e) {
     const expected = e instanceof BadRequest || e instanceof Dropped
     if (!expected) console.error(e)
     done = { id, error: (e as Error).message, user: expected }

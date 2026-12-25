@@ -209,7 +209,7 @@ for k in ([[TotalDPS IgniteDPS PoisonDPS BleedDPS TotalDot Speed CritChance Crit
 
 -- How the build is played, worked out when it is loaded, and an item without what such a build can get nothing from:
 -- see "how the build works".
-local plan, useful
+local plan, useful, unfit
 local still -- the modifiers that hold critical hits as they are, while a search is on
 -- "Inevitable" critical hits step over them: every hit counts as critical, and with it the whole bonus
 local function inevitable(o) return still and num(o.CritChance) >= 100 and plan.critNow and plan.critNow / m_max(num(o.CritMultiplier), 1) or 1 end
@@ -432,7 +432,7 @@ local function testItem(calc, before, slotName, item, weight) return delta(befor
 -- how much each line of an item is worth where it is worn: the build with it against the same item without it
 local function lineValues(calc, slotName, item, with, weight)
 	local out = {}
-	local function without(text, remove)
+	local function without(text, remove, asks)
 		local copy = newItem(item:BuildRaw())
 		if not copy or not remove(copy) then return end
 		copy:BuildAndParseRaw()
@@ -441,14 +441,14 @@ local function lineValues(calc, slotName, item, with, weight)
 		if not ok then return end
 		local bare = profile(o)
 		local d = change(bare, with, weight)
-		t_insert(out, { text = text, dps = d.dps, ehp = d.ehp, score = d.score, diff = diff(bare, with), needed = problems(with, bare) })
+		t_insert(out, { text = text, dps = d.dps, ehp = d.ehp, score = d.score, diff = diff(bare, with), needed = problems(with, bare), asks = asks })
 	end
 	for _, kind in ipairs({ "enchantModLines", "implicitModLines", "explicitModLines" }) do
 		for i, l in ipairs(item[kind] or {}) do
 			if item:CheckModLineVariant(l) then
 				local text = strip(itemLib.formatModLine(l) or l.line)
 				if l.extra or not l.modList or not l.modList[1] then t_insert(out, { text = text, unknown = true })
-				else without(text, function(copy) return copy[kind][i] and table.remove(copy[kind], i) end) end
+				else without(text, function(copy) return copy[kind][i] and table.remove(copy[kind], i) end, unfit(l.modList)) end
 			end
 		end
 	end
@@ -538,6 +538,15 @@ local ASKS = { ChillEffectIncDamageTaken = "Cold" }
 local function barren(mod)
 	local asks = plan and plan.hits and ASKS[mod.name]
 	return asks and not plan.hits[asks]
+end
+-- why a line does nothing here: the damage it asks for, or "crit"
+function unfit(list)
+	local crit = plan and plan.crit == false
+	for _, m in ipairs(list) do
+		if barren(m) then return ASKS[m.name] end
+		crit = crit and (m.name == "CritChance" or m.name == "CritMultiplier")
+	end
+	return crit and "crit" or nil
 end
 local lean = setmetatable({}, { __mode = "k" })
 -- the item without what the build can get nothing from
@@ -2736,7 +2745,8 @@ function commands.nodes(q)
 				end
 				if d.score > 0.05 then
 					d.steps, d.unknown = {}, unread(node)
-					for _, id in ipairs(ids) do local n = spec.nodes[id]; if n and id ~= node.id then t_insert(d.steps, { id = id, name = n.isAttribute and attribute or n.dn, lines = not n.isAttribute and linesOf(n.sd) or nil }) end end
+					-- Path of Building lists the way from the end
+					for i = #ids, 1, -1 do local id = ids[i]; local n = spec.nodes[id]; if n and id ~= node.id then t_insert(d.steps, { id = id, name = n.isAttribute and attribute or n.dn, lines = not n.isAttribute and linesOf(n.sd) or nil }) end end
 					t_insert(add, d)
 				end
 			elseif node.alloc and node.depends and node.type ~= "Keystone" then -- a keystone is a choice, not a spare point

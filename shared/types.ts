@@ -63,7 +63,9 @@ export interface GameState {
   /** a later version of Path of Building than the one installed */
   engineNewer: string | null
 }
-export interface AppState { policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: { running: boolean; error: string | null }; games: Record<Game, GameState> }
+/** The version of the hub itself; `failed`: why the last updates did not come. */
+export interface HubVersion { date: string; id: string; failed?: string }
+export interface AppState { hub: HubVersion | null; policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: { running: boolean; error: string | null }; games: Record<Game, GameState> }
 
 /** Path of Building release the calculations run on. */
 export interface EngineInfo { version: string; commit: string; date: string }
@@ -130,7 +132,7 @@ export interface Diff { k: string; a: number; b: number }
  */
 export interface Change { dps: number; ehp: number; life: number; es: number; problems: string[]; score: number; diff: Diff[] }
 /** What one line of an item brings: the build with it against the same item without it. */
-export interface LineValue { text: string; unknown?: boolean; dps?: number; ehp?: number; score?: number; diff?: Diff[]; needed?: string[] }
+export interface LineValue { text: string; unknown?: boolean; dps?: number; ehp?: number; score?: number; diff?: Diff[]; needed?: string[]; /** the build has no use for it: the damage it asks for, or "crit" */ asks?: string }
 export interface SlotChange extends Change { slot: string; replaces?: string; gives?: LineValue[]; loses?: LineValue[] }
 export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; gives: LineValue[] }
 export interface BaseChoice { name: string; type: string; subType?: string; level: number; score?: number }
@@ -321,7 +323,17 @@ export interface CraftStep {
 export interface CraftRoute { id: string; name: string; cost: number; unlucky: number; actions: number; steps: CraftStep[]; buy: CraftPart[] }
 /** `more`: the other strategies, to be asked for one by one. `manual`: what the exchange does not trade, with the price typed by the user. */
 export interface CraftPlan { routes: CraftRoute[]; more: { id: string; name: string }[]; divPrice: number | null; manual: { name: string; price: number | null }[]; done: boolean }
-export interface CraftWay { id: string; family: string; label: string; parts: CraftPart[]; note?: string; /** what the items made apart cost on average */ apart?: number }
+export interface CraftWay {
+  id: string; family: string; label: string; parts: CraftPart[]; note?: string; /** what the items made apart cost on average */ apart?: number
+  /** on the bench: why the item as it is now does not take it */
+  off?: string
+  /** chance of one more of the wanted modifiers, and of losing one that is already there */
+  gain?: number; lose?: number
+  /** what it costs on average to get to the end starting with this, then always choosing well; missing while the strategy is not known */
+  total?: number
+  /** its place among the actions possible now, from the most convenient: 1, 2, 3… Only with a goal */
+  place?: number
+}
 export interface CraftAdvice { way: CraftWay; chance: number; left: number }
 export interface CraftPlay {
   item: CraftItem; ways: CraftWay[]; advice: CraftAdvice | null; done: boolean

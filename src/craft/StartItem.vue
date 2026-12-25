@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { CraftItem, CraftMod, CraftPool, CraftSeries, Game, GearItem } from '../../shared/types.ts'
 import Art from '../ui/Art.vue'
 import PickItem from './PickItem.vue'
@@ -8,14 +8,20 @@ import { brief } from './words.ts'
 /** The item the craft starts from: one of those already owned, one pasted from the game, or written here modifier by modifier. */
 const props = defineProps<{ game: Game; base: string; pool: CraftPool | null; item: CraftItem; wants: Map<string, number>; gear: GearItem[] | null; picked: string; error: string }>()
 const emit = defineEmits<{ change: [item: CraftItem]; pick: [key: string]; paste: [text: string]; want: [key: string, tier: number] }>()
-const most = computed(() => props.pool?.most ?? 3), cap = computed(() => (props.item.rarity === 2 ? most.value : props.item.rarity)), room = (side: string) => props.item.mods.filter(m => m.side === side).length < cap.value
-const set = (mods: CraftMod[], rarity = props.item.rarity) => emit('change', { ...props.item, rarity, mods })
+const most = computed(() => props.pool?.most ?? 3), room = (side: string) => props.item.mods.filter(m => m.side === side).length < most.value
+/** The least an item must be to have these modifiers: none is white, one for each side is magic. */
+const least = (mods: CraftMod[]) => (!mods.length ? 0 : mods.length < 3 && new Set(mods.map(m => m.side)).size === mods.length ? 1 : 2) as 0 | 1 | 2
+/** chosen by hand: until then the rarity is the one the modifiers ask for */
+const byHand = ref(false)
+watch(() => [props.base, props.picked], () => { byHand.value = false })
+const set = (mods: CraftMod[], rarity?: 0 | 1 | 2) => { const low = least(mods); emit('change', { ...props.item, rarity: rarity ?? (byHand.value || props.picked ? Math.max(low, props.item.rarity) as 0 | 1 | 2 : low), mods }) }
 const series = (m: CraftMod) => props.pool?.list.find(s => s.key === m.key)
 function tier(at: number, n: number) { const s = series(props.item.mods[at])!, t = s.tiers[n - 1]; set(props.item.mods.map((m, i) => (i === at ? { ...m, tier: n, level: t.level, affix: t.affix, text: t.text } : m))) }
 const drop = (at: number) => set(props.item.mods.filter((_, i) => i !== at))
 /** Fractured: one modifier at most in PoE 1, any number in PoE 2 thanks to Forgemarks. */
 const lock = (at: number) => set(props.item.mods.map((m, i) => { const { fractured, ...rest } = m; return i === at ? (fractured ? rest : { ...rest, fractured: true }) : props.game === 'poe2' ? m : rest }))
 function rarity(r: 0 | 1 | 2) {
+  byHand.value = true
   const cap = r === 2 ? most.value : r, count = { Prefix: 0, Suffix: 0 }
   set(props.item.mods.filter(m => ++count[m.side] <= cap), r)
 }
@@ -38,7 +44,9 @@ const kept = (m: CraftMod) => props.wants.has(m.key) && m.tier > 0 && m.tier <= 
   <div class="stack tight">
     <PickItem label="Scegli un item che hai già" none="Nessuno, lo scrivo io" :gear="gear" :picked="picked" :error="error" @pick="emit('pick', $event)" @paste="emit('paste', $event)" />
     <div class="have" :class="['', 'b-MAGIC', 'b-RARE'][item.rarity]">
-      <div class="row"><Art :game="game" :base="base" :size="38" /><b class="grow">{{ base }}</b><label class="small">Rarità <select :value="item.rarity" @change="rarity(Number(($event.target as HTMLSelectElement).value) as 0 | 1 | 2)"><option :value="0">Bianco</option><option :value="1">Magico</option><option :value="2">Raro</option></select></label></div>
+      <div class="row"><Art :game="game" :base="base" :size="38" /><b class="grow">{{ base }}</b></div>
+      <div class="segmented" role="group" aria-label="Rarità dell'item"><button v-for="(t, r) in ['Bianco', 'Magico', 'Raro']" :key="t" :aria-pressed="item.rarity === r" @click="rarity(r as 0 | 1 | 2)">{{ t }}</button></div>
+      <p class="muted small">{{ item.rarity === 0 ? 'Senza mod. Se ne aggiungi uno diventa magico.' : item.rarity === 1 ? 'Al massimo un prefisso e un suffisso. Se ne aggiungi un altro diventa raro.' : `Fino a ${most} prefissi e ${most} suffissi.` }}</p>
       <ul v-if="item.mods.length" class="list">
         <li v-for="(m, i) in item.mods" :key="m.key">
           <p><span class="mod">{{ m.text.join(' / ') }}</span><span class="muted small block">{{ m.side === 'Prefix' ? 'Prefisso' : 'Suffisso' }}{{ m.crafted ? (game === 'poe2' ? ', Crafted' : ', dal banco') : '' }}{{ m.special ? (game === 'poe2' ? ', dissacrato' : ', svelato') : '' }}{{ m.fractured ? ', fratturato' : '' }}{{ m.tier || m.crafted ? '' : ', conta come mod che non serve' }}</span></p>

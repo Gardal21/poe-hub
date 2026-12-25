@@ -89,6 +89,8 @@ export function verdict(c: Pick<Change, 'dps' | 'ehp' | 'diff' | 'problems'>): s
 /** Why a single line is on the item. */
 export function lineReason(l: LineValue): { text: string; tone: '' | 'up' | 'down' | 'need' | 'unknown' } {
   if (l.unknown) return { text: 'Path of Building non la calcola: valutala tu', tone: 'unknown' }
+  const none = l.asks && l.asks !== 'crit' ? `la tua build non fa danno da ${{ Cold: 'freddo', Fire: 'fuoco', Lightning: 'fulmine', Chaos: 'caos', Physical: 'fisico' }[l.asks]}: non le serve` : l.asks && !l.dps ? 'la tua build non punta ai critici: quasi niente' : ''
+  if (none) return { text: none, tone: 'unknown' }
   if (l.needed?.length) return { text: `serve: senza, ${join(l.needed)}`, tone: 'need' }
   const parts = [Math.abs(l.dps ?? 0) >= .3 && `${change(l.dps!)} danno`, Math.abs(l.ehp ?? 0) >= .3 && `${change(l.ehp!)} sopravvivenza`].filter(Boolean) as string[]
   if (parts.length < 2) for (const e of effects(l.diff ?? []).filter(e => e.size > .08 && !/DPS$|MaximumHitTaken|EHP/.test(e.k)).slice(0, 2 - parts.length)) parts.push(`${e.label.toLowerCase()} ${e.delta}`)

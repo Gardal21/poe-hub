@@ -120,6 +120,18 @@ const anoints = useAsk(deps, signal => suggested<{ list: AnointResult[]; current
 const key = (n: NodeResult) => `${nodes.data.value?.add.includes(n) ? '+' : '-'}${n.id}`
 const chosen = computed(() => [...nodes.data.value?.add ?? [], ...nodes.data.value?.drop ?? []].find(n => key(n) === open.value) ?? null)
 const isAdd = computed(() => open.value.startsWith('+'))
+/** the way to a suggestion, numbered on the map: it goes away while another node is being looked at */
+const walk = computed(() => (chosen.value && isAdd.value && !seen.value ? [...chosen.value.steps?.map(x => x.id) ?? [], chosen.value.id] : []))
+/** where the way leaves from: a node already taken, next to the first step */
+const from0 = (n: NodeResult) => {
+  const first = n.steps?.[0]?.id ?? n.id
+  const next = tree.data.value?.links.find(([x, y]) => (x === first && has.value.has(y)) || (y === first && has.value.has(x)))
+  const id = next && (next[0] === first ? next[1] : next[0])
+  if (!id) return ''
+  const name = nameOf(id)
+  return id === start.value?.id ? 'l\'inizio dell\'albero' : name === 'Attribute' ? 'un nodo attributo che hai già' : name
+}
+const showWay = (n: NodeResult) => { picked.value = null; void look(null); map.value?.bring(); map.value?.fit(n.path, 1.6) }
 const perDiv = (a: AnointResult) => (a.costDiv ? a.score / a.costDiv : 0)
 const ranked = computed(() => (anoints.data.value?.list ?? []).filter(a => a.score > 0).sort((x, y) => (byCost.value ? perDiv(y) - perDiv(x) : y.score - x.score)).slice(0, 12))
 const adds = computed(() => (nodes.data.value?.add ?? []).filter(n => !has.value.has(n.id)))
@@ -233,10 +245,11 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
           <label v-if="poe2" class="inline small muted">Nodi attributo <select v-model="attribute"><option v-for="(t, k) in NAMES" :key="k" :value="k">{{ t }}</option></select></label>
           <span class="row hist"><button :disabled="!d.steps.value.length" @click="d.undo()">Annulla</button><button :disabled="!d.undone.value.length" @click="d.redo()">Ripeti</button></span>
         </div>
+        <p v-if="!words.length && !d.steps.value.length" class="small muted">Clicca un nodo per prenderlo o toglierlo: i nodi per arrivarci si prendono da soli. Trascina per spostarti, rotella o due dita per lo zoom.</p>
         <p v-if="words.length" class="small muted hits">{{ found.length ? `${found.length} ${found.length === 1 ? 'nodo' : 'nodi'}` : 'Nessun nodo con queste parole.' }} <button v-for="n in listed" :key="n.id" class="tag" @click="show(n.id)">{{ n.name }}</button></p>
         <div class="frame"><TreeMap
           ref="map" :tree="tree.data.value" label="Albero dei talenti con i punti presi: clicca un nodo per prenderlo o toglierlo" :taken="taken" :own="now?.own" :sets="now?.sets" :grown="now?.grown" :start="start" :ascendancies="ascendancies" :found="found"
-          :add="seen ? change.add : chosen && isAdd ? chosen.path : []" :drop="seen ? change.drop : chosen && !isAdd ? chosen.path : []" :focus="chosen?.id ?? picked" @pick="pick" @hover="id => { if (!picked) look(id) }"
+          :add="seen ? change.add : chosen && isAdd ? chosen.path : []" :drop="seen ? change.drop : chosen && !isAdd ? chosen.path : []" :walk="walk" :focus="chosen?.id ?? picked" @pick="pick" @hover="id => { if (!picked) look(id) }"
         ><template #tip="{ node }">
           <div v-if="wants(node) && !has.has(node.id)" class="small opts"><p v-for="o in node.options" :key="o.value" class="muted">{{ o.lines.join(', ') || o.name }}</p><p>Clicca per scegliere.</p></div>
           <p v-else-if="seen?.id !== node.id" class="small muted effect">Calcolo…</p>
@@ -306,7 +319,10 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
             <div class="row"><button :disabled="d.busy.value > 0" @click="doSwap">Fai questo scambio</button></div></div>
           <ul class="list"><li v-for="n in adds.slice(0, 12)" :key="n.id">
             <button class="line" :aria-expanded="open === key(n)" @click="open = open === key(n) ? '' : key(n)"><span><b>{{ n.name }}</b><span class="muted small block">{{ points(n.points) }}</span></span><Chips :c="n" /></button>
-          <div v-if="open === key(n)" class="stack more"><p class="small mods"><span v-for="l in n.lines" :key="l">{{ l }}</span></p><Both :c="n" /><p v-if="n.choices" class="muted small">Sul percorso {{ n.choices === 1 ? 'c\'è un nodo attributo, contato' : `ci sono ${n.choices} nodi attributo, contati` }} come {{ ({ Strength: 'Forza', Dexterity: 'Destrezza', Intelligence: 'Intelligenza' } as Record<string, string>)[n.attribute!] }}.</p><p v-if="n.problems.length" class="notice">{{ mend(n.problems, b.goal.value, '') }}.</p><p v-if="over(n) > 0" class="notice">Ti mancano {{ over(n) }} {{ over(n) === 1 ? 'punto' : 'punti' }}: libera qualcosa o sali di livello, altrimenti la build va oltre il tuo personaggio.</p><div class="row"><button :disabled="d.busy.value > 0" @click="doNode(n)">Prendilo</button></div></div>
+          <div v-if="open === key(n)" class="stack more"><p class="small mods"><span v-for="l in n.lines" :key="l">{{ l }}</span></p><p v-if="n.unknown?.length" class="muted small">Path of Building non conta: {{ n.unknown.join('; ') }}.</p>
+            <div class="stack tight"><div class="row spread"><h4>Il percorso</h4><button class="small" @click="showWay(n)">Mostra sulla mappa</button></div>
+              <ol class="way small"><li v-if="from0(n)" class="muted from">Parti da {{ from0(n) }}</li><li v-for="(x, i) in n.steps" :key="x.id"><span class="n">{{ i + 1 }}</span><span>{{ NAMES[x.name] ?? x.name }}<span v-if="x.lines?.length" class="muted">: {{ x.lines.join('; ') }}</span></span></li><li><span class="n">{{ (n.steps?.length ?? 0) + 1 }}</span><b>{{ n.name }}</b></li></ol></div>
+            <h4>Cosa cambia, percorso compreso</h4><Both :c="n" /><p v-if="n.choices" class="muted small">Sul percorso {{ n.choices === 1 ? 'c\'è un nodo attributo, contato' : `ci sono ${n.choices} nodi attributo, contati` }} come {{ ({ Strength: 'Forza', Dexterity: 'Destrezza', Intelligence: 'Intelligenza' } as Record<string, string>)[n.attribute!] }}.</p><p v-if="n.problems.length" class="notice">{{ mend(n.problems, b.goal.value, '') }}.</p><p v-if="over(n) > 0" class="notice">Ti mancano {{ over(n) }} {{ over(n) === 1 ? 'punto' : 'punti' }}: libera qualcosa o sali di livello, altrimenti la build va oltre il tuo personaggio.</p><div class="row"><button :disabled="d.busy.value > 0" @click="doNode(n)">Prendilo</button></div></div>
           </li></ul>
         </template>
       </template>
@@ -338,6 +354,7 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
   </Board>
 </template>
 <style scoped>
+.way { display: grid; gap: .25rem; padding: 0; margin: 0; list-style: none; } .way li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: .5rem; align-items: start; border: 0; } .way .from { display: block; } .way .n { display: grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: var(--series-1); color: var(--sunk); font-weight: 700; font-size: .78rem; }
 .trade li { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); padding: .2rem 0; }
 .more { padding: .4rem .35rem 1rem; }
 .next { margin: .6rem 0; padding: .6rem .8rem; border-radius: 8px; background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }

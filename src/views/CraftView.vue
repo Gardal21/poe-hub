@@ -78,7 +78,7 @@ watch(setup, async s => {
     wants.value = new Map([...wants.value].flatMap(([k, t]) => { const x = series(k); return x ? [[k, Math.min(t, x.tiers.length)] as [string, number]] : [] }))
     // the item in hand belongs to its base: on another one it means nothing
     if (source?.base === s.base) read(); else lost.value = null
-    if (held !== s.base) { picked.value = ''; mine.value = { rarity: 2, mods: [] }; held = s.base }
+    if (held !== s.base) { picked.value = ''; mine.value = { rarity: 0, mods: [] }; held = s.base }
     else mine.value = { ...mine.value, mods: mine.value.mods.filter(m => !m.tier || series(m.key)) }
   } catch (e) { if (turn === ticket) { pool.value = null; loaded = ''; error.value = (e as Error).message } }
 })
@@ -107,7 +107,7 @@ const setTier = (k: string, t: number) => { if (wants.value.has(k)) wants.value 
 const redoing = ref(false), copied = ref(''), lost = ref<{ of: number; list: string[] } | null>(null)
 
 // ---- where the work starts: a white base, or an item already in hand
-const owned = ref(false), mine = ref<CraftItem>({ rarity: 2, mods: [] }), gear = ref<GearItem[] | null>(null), picked = ref(''), trouble = ref('')
+const owned = ref(false), mine = ref<CraftItem>({ rarity: 0, mods: [] }), gear = ref<GearItem[] | null>(null), picked = ref(''), trouble = ref('')
 /** an item just chosen, to be read as soon as the modifiers of its base are in */
 let source: { base: string; read: (list: CraftSeries[]) => void } | null = null, held = ''
 function read() { const s = source!; source = null; s.read(pool.value!.list) }
@@ -135,7 +135,7 @@ const RARITY: Record<string, 0 | 1 | 2> = { NORMAL: 0, MAGIC: 1, RARE: 2 }
 function pick(key: string, again = false) {
   if (again) copied.value = key; else picked.value = key
   const g = gear.value?.[parseInt(key)], b = g && find(g.item.base)
-  if (!g || !b) { source = null; if (!again) mine.value = { rarity: 2, mods: [] }; return }
+  if (!g || !b) { source = null; if (!again) mine.value = { rarity: 0, mods: [] }; return }
   void take(b, g.item.ilvl, g.influences, list => { const mods = explain(g.mods, list, b.type === 'Jewel' ? 2 : 3); if (again) copy(mods); else begin(b, { rarity: RARITY[g.item.rarity] ?? 2, mods }) })
 }
 /** The worn item that a target of the build would replace: a craft can start from it too. */
@@ -156,6 +156,8 @@ function copy(mods: CraftMod[]) {
   wants.value = r.wants; warn.value = ''; from.value = ''; owned.value = false
   lost.value = { of: mods.length, list: r.lost }
 }
+/** From the bench: what just came out is the item to go on with. */
+const goOn = (item: CraftItem) => { picked.value = ''; mine.value = item; owned.value = true }
 /** From the bench: how what just came out could have been made. */
 async function redo(item: CraftItem) {
   redoing.value = true; copied.value = ''; copy(item.mods)
@@ -199,17 +201,19 @@ function setPrice(name: string, text: string) {
 const wanted = computed(() => [...wants.value].map(([key, tier]) => ({ key, tier })))
 const request = computed(() => ({ ...setup.value, wants: wanted.value, basePrice: Number(basePrice.value) || 0 }))
 /** For the bench: a new base has to load before the choices made on the old one can be checked against it. */
-const settled = ref(request.value)
-watch([request, pool], () => { if (loaded === JSON.stringify(setup.value)) settled.value = request.value })
+const full = computed(() => ({ ...request.value, prices: own.value })), settled = ref(full.value)
+watch([full, pool], () => { if (loaded === JSON.stringify(setup.value)) settled.value = full.value })
 /** The answer is looked for as soon as the goal stands still, so that it is there, or nearly, when somebody asks for it. */
 let ahead: { key: string; stop: AbortController; plan: Promise<CraftPlan> } | null = null, soon: ReturnType<typeof setTimeout> | undefined
+const known = ref('')
 const question = () => ({ ...request.value, prices: own.value, item: start.value })
 function look() {
   const body = question(), key = JSON.stringify(body)
   if (ahead?.key === key) return ahead.plan
   ahead?.stop.abort()
   const stop = new AbortController(), plan = api<CraftPlan>('/craft/plan', body, { signal: stop.signal, quiet: true }), mine = ahead = { key, stop, plan }
-  plan.catch(() => { if (ahead === mine) ahead = null })
+  // from now on the bench can tell what every next step leads to
+  plan.then(() => { if (ahead === mine) known.value = key }, () => { if (ahead === mine) ahead = null })
   return plan
 }
 watch([request, start, own, pool], () => {
@@ -286,9 +290,11 @@ const verdict = computed(() => {
     : r < 0.7 ? `Conviene craftarlo: costa in media ${num(craft)} divine. Con sfortuna può arrivare a ${num(inDiv(best.unlucky)!)}.`
       : `Siamo lì: craftarlo costa in media ${num(craft)} divine, ma con il rischio di spendere molto di più. Comprarlo è più sicuro.`
 })
+/** The least an item must be to have what was asked. */
+const enough = computed(() => (chosen.value.length && chosen.value.length < 3 && new Set(chosen.value.map(s => s.side)).size === chosen.value.length ? 'Magico o raro' : 'Raro'))
 const missing = computed(() => plan.value?.manual.filter(m => m.price === null).length ?? 0)
 const slotsLeft = (side: string) => Math.max(0, most.value - chosen.value.filter(s => s.side === side).length)
-const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }, { id: 'goal', title: 'L\'item che vuoi', w: 4 }, { id: 'plan', title: 'Strategia migliore', w: 7 }, { id: 'bench', title: 'Banco di prova', w: 5 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 7 }, { id: 'buy', title: 'Craftare o comprare', w: 5 }].filter(p => plan.value || ['mods', 'goal', 'bench'].includes(p.id)))
+const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }, { id: 'goal', title: 'L\'item che vuoi', w: 4 }, { id: 'bench', title: 'Banco di prova', w: 12 }, { id: 'plan', title: 'Strategia migliore', w: 7 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 5 }, { id: 'buy', title: 'Craftare o comprare', w: 5 }].filter(p => plan.value || ['mods', 'goal', 'bench'].includes(p.id)))
 </script>
 
 <template>
@@ -299,7 +305,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
   <template v-else>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-if="!bases && !error" class="muted" role="status">Leggo i mod dai dati di gioco…</p>
-    <Board v-if="bases" id="craft" :panels="PANELS">
+    <Board v-if="bases" id="craft-2" :panels="PANELS">
       <template #mods><div class="stack">
         <div class="row">
           <label>Tipo <select v-model="type"><option v-for="t in types" :key="t">{{ t }}</option></select></label>
@@ -322,7 +328,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
         <p v-if="lost && chosen.length" class="notice ok small">{{ lost.list.length ? `Ho copiato ${lost.of - lost.list.length} mod su ${lost.of}. Non si possono chiedere: ${lost.list.join('; ')}.` : 'Ho copiato tutti i mod.' }} Togli con ✕ quelli che non ti servono: ogni mod in più alza molto il costo.</p>
         <p v-else-if="lost" class="notice small">Non ho trovato mod da rifare su questo item.</p>
         <div class="target b-RARE">
-          <div class="row"><Art :game="game" :base="base" :size="62" /><div><p class="name big r-RARE">{{ base }}</p><p class="muted small">Raro, livello item {{ ilvl }}</p></div></div>
+          <div class="row"><Art :game="game" :base="base" :size="62" /><div><p class="name big r-RARE">{{ base }}</p><p class="muted small">{{ enough }}, livello item {{ ilvl }}</p></div></div>
           <div v-for="side in (['Prefix', 'Suffix'] as const)" :key="side" class="affixes">
             <h4>{{ side === 'Prefix' ? 'Prefissi' : 'Suffissi' }}</h4>
             <div v-for="s in chosen.filter(x => x.side === side)" :key="s.key" class="want">
@@ -360,7 +366,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
         </details>
       </div></template>
 
-      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :request="asked && plan ? asked.request : settled" :start="asked && plan ? asked.start : start" :route="plan ? current?.id ?? 'best' : 'best'" :steps="plan ? current?.steps.map(s => s.id) : undefined" :money="cost" @redo="redo" /></template>
+      <template #bench><Bench v-if="pool && base" :game="game" :base="base" :most="most" :request="asked && plan ? asked.request : settled" :start="asked && plan ? asked.start : start" :route="plan ? current?.id ?? 'best' : 'best'" :steps="plan ? current?.steps.map(s => s.id) : undefined" :known="known" :money="cost" @redo="redo" @start="goOn" /></template>
 
       <template #build>
         <p v-if="!build" class="empty">Importa una build per vedere cosa cambia con questo item.</p>
