@@ -34,6 +34,9 @@ const ROLE: Record<NonNullable<WornGem['role']>, string> = {
   minion: 'Evoca chi combatte al posto tuo.', guard: 'Ti protegge per qualche istante.', warcry: 'Potenzia le abilità che usi dopo.', buff: 'Resta attiva: ti dà un bonus continuo.', other: 'Un\'abilità in più, accanto a quella principale.',
 }
 const roleOf = (x: WornGem) => (x.role === 'detonator' ? `Fa esplodere ${plan.value?.skill}: senza, la build non fa danno.` : x.role ? ROLE[x.role] : '')
+/** The game tells which skills are socketed, not which are on: those that reserve Spirit can be switched off here. */
+const canSwitch = (x: WornGem, g: Group) => !x.support && (x.spirit || !x.on) && g.index !== main.value && g.source !== 'Item' && !b.entry.value?.fromPob
+const flip = (g: Group, i: number) => b.apply({ groups: [{ index: g.index, gems: b.trial.own(g.index).map((x, at) => (at === i ? { ...x, on: !x.on } : x)) }] }, `${g.gems[i].name} è ${g.gems[i].on ? 'spenta' : 'accesa'} nella build.`)
 const worth = (x: WornGem, g: Group) => (g.index === main.value && x.support ? s.data.value?.present.find(p => p.name === x.name) : undefined)
 /** what the build loses without it, said the other way round: what it is giving */
 const lost = (p: SupportResult) => (Math.abs(p.dps) >= .5 ? `${change(p.dps)} danno` : Math.abs(p.ehp) >= .5 ? `${change(p.ehp)} soprav.` : 'non cambia i numeri')
@@ -53,7 +56,7 @@ const PANELS = [{ id: 'worn', title: 'Le gemme che hai', w: 6 }, { id: 'swap', t
           <ul class="list"><li v-for="(x, i) in g.gems" :key="i" :class="{ dim: !x.on }">
             <button class="line gem" :class="{ support: x.support }" :aria-expanded="open === `w${g.index}/${i}`" @click="toggle(`w${g.index}/${i}`)">
               <Art :game="b.game" :name="x.name" :size="x.support ? 30 : 42" />
-              <span><span :class="{ strong: !x.support }">{{ x.name }}</span><span v-if="!x.support" class="muted small block">{{ g.source === 'Item' ? 'dall\'equipaggiamento, ' : '' }}livello {{ x.text?.level ?? x.level }}<template v-if="x.quality">, qualità {{ x.quality }}%</template></span></span>
+              <span><span :class="{ strong: !x.support }">{{ x.name }}</span><span v-if="!x.support" class="muted small block">{{ g.source === 'Item' ? 'dall\'equipaggiamento, ' : '' }}livello {{ x.text?.level ?? x.level }}<template v-if="x.quality">, qualità {{ x.quality }}%</template><template v-if="x.spirit">, riserva {{ Math.round(x.spirit) }} Spirit</template></span></span>
               <span v-if="worth(x, g)" class="tag" :class="tone(-worth(x, g)!.dps)" title="Cosa perdi togliendola">senza: {{ lost(worth(x, g)!) }}</span><span v-else-if="g.index === main && !x.support" class="tag">principale</span><span v-else-if="!x.on || !g.on" class="tag">spenta</span><span v-else-if="x.role === 'detonator'" class="tag up">fa esplodere</span>
             </button>
             <div v-if="open === `w${g.index}/${i}`" class="stack more tight">
@@ -61,6 +64,7 @@ const PANELS = [{ id: 'worn', title: 'Le gemme che hai', w: 6 }, { id: 'swap', t
               <p v-if="worth(x, g)?.good" class="small up">{{ worth(x, g)!.good }}.</p>
               <p v-if="worth(x, g)?.cost" class="small warn">{{ worth(x, g)!.cost }}.</p>
               <GemCard :about="x.about" :text="x.text" :part="x.role === 'main' ? part : undefined" />
+              <div v-if="canSwitch(x, g)" class="row"><button :disabled="b.busy.value" @click="flip(g, i)">{{ x.on ? 'In gioco la tengo spenta' : 'Riaccendila' }}</button></div>
               <template v-if="worth(x, g)"><h4>Cosa succede se la togli</h4><Both :c="worth(x, g)!" :limit="4" quiet /></template>
             </div>
           </li></ul>

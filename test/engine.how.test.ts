@@ -81,6 +81,9 @@ describe.skipIf(!engineInfo(g))('how a build works', () => {
     expect(r.kept.map(k => k.slot).sort()).toEqual(expect.arrayContaining(['Boots', 'Weapon 1']))
     expect(r.kept.find(k => k.slot === 'Boots')!.reason).toMatch(/Flamewalker fa esplodere Gas Arrow/)
     expect(r.items.flatMap(i => i.item.lines).filter(l => /Critical/.test(l))).toEqual([])
+    // what stays is still the same item: only its runes may change
+    for (const i of r.items.filter(i => i.runes)) expect(r.kept.map(k => [k.slot, k.item!.name])).toContainEqual([i.slot, i.item.name])
+    expect(['Fire', 'Cold', 'Lightning'].map(e => r.profile[`${e}Resist`] >= 75)).toEqual([true, true, true])
     const quiver = r.items.find(i => i.slot === 'Weapon 2')!
     expect([quiver.item.name, quiver.others[0]?.item.name]).not.toContain("Asphyxia's Wrath")
   }, 120_000)
@@ -90,5 +93,25 @@ describe.skipIf(!engineInfo(g))('how a build works', () => {
     const p = (await askBuild(g, bare, null))!.plan!
     expect(p.needs[0].ok).toBe(false)
     expect(p.needs[0].by).toEqual([{ node: 'Leave No Trace', idle: true }])
+  }, 60_000)
+  it('knows the ground a body armour sets on fire through a charm, and who fights up close', async () => {
+    const pieces = `<Item id="900">Rarity: UNIQUE\nPragmatism\nMaji Platemail\nImplicits: 0\n230% increased Armour and Evasion\nCharms cannot be Used\nGrants Wildwood Empowerment Bonuses based on your Charms\n+2 Charm Slot</Item>`
+      + `<Item id="901">Rarity: UNIQUE\nBeira's Anguish\nDousing Charm\nImplicits: 0\n(20-25)% Chance to gain a charge when you kill an enemy</Item>`
+    const xml = GAS.replace(/<Slot itemId="6"[^>]*\/>/, '').replace(/<Slot [^>]*name="Body Armour"\/>/, '').replace(/<Slot [^>]*name="Charm 1"\/>/, '').replace('<ItemSet ', `${pieces}<ItemSet `)
+      .replace(/(<ItemSet [^>]*>)/, '$1<Slot itemId="900" name="Body Armour"/><Slot active="true" itemId="901" name="Charm 1"/>').replace('Heavy Projectiles II', 'Close Combat II')
+    const b = (await askBuild(g, { key: 'charm', xml, group: null }, null))!, p = b.plan!
+    expect(p.needs[0].ok).toBe(true)
+    expect(p.needs[0].by).toContainEqual(expect.objectContaining({ item: 'Pragmatism', charm: "Beira's Anguish", slot: 'Body Armour' }))
+    expect(p.pieces).toContainEqual({ slot: 'Body Armour', item: 'Pragmatism', skill: "Beira's Anguish", why: 'ground' })
+    expect([p.style, p.styleWhy]).toEqual(['melee', 'Close Combat II'])
+    // what the charm gives for good, and the lines a trade search needs
+    const charm = b.slots.find((x: { slot: string }) => x.slot === 'Charm 1')!.item!
+    expect(charm.always!.join()).toMatch(/Ignited Ground/)
+    expect(charm.trade).toContainEqual(expect.objectContaining({ lo: '20% Chance to gain a charge when you kill an enemy', hi: '25% Chance to gain a charge when you kill an enemy' }))
+  }, 60_000)
+  it('counts nothing that only lasts as long as a charm', async () => {
+    const jewel = (a: string) => `Rarity: RARE\nProva\nRuby Ring\nImplicits: 0\n${a}`, slot = 'Ring 1'
+    const [none, some] = (await run({ id, cmd: 'compare', params: { items: [{ raw: jewel('+1 to Strength'), slot }, { raw: jewel('30% increased Damage while you have an active Charm'), slot }] } })).list
+    expect(Math.abs(some.slots[0].dps - none.slots[0].dps)).toBeLessThan(.1)
   }, 60_000)
 })

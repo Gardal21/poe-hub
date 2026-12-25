@@ -16,7 +16,6 @@ const b = useBuild(), league = b.state().config.current, open = ref(false)
 const tried = useAsk(() => [open.value, props.slot, props.raw, b.revision.value, b.context.value, b.goal.value?.madeAt], async signal => (open.value ? (await b.compareGoal(props.raw, props.slot, { signal })).list[0] : null), () => props.raw)
 const c = computed(() => tried.data.value?.slots?.[0] ?? null)
 const trying = computed(() => b.trial.state.value.items[props.slot]?.raw === props.raw)
-const link = computed(() => (isGoal(props.item) ? { wish: props.wish } : { unique: props.item }))
 </script>
 
 <template>
@@ -31,7 +30,7 @@ const link = computed(() => (isGoal(props.item) ? { wish: props.wish } : { uniqu
       <p v-if="c?.problems.length" class="notice"><b>Prima di metterlo:</b> {{ mend(c.problems, b.goal.value, slot) }}.</p>
       <ItemCard :game="b.game" :item="item" :values="c?.gives" small />
       <div class="row">
-        <TradeLink :game="b.game" :league="league" v-bind="link" />
+        <TradeLink :game="b.game" :league="league" :item="item" :wish="wish" />
         <button :aria-pressed="trying" @click="b.trial.setItem(slot, raw, item)">{{ trying ? 'In prova' : 'Provalo' }}</button>
         <button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="b.apply({ items: [{ slot, raw }] }, `${itemName(item)} è nella build.`)">Mettilo nella build</button>
         <button class="quiet" @click="b.save(slot, itemName(item), raw)">Tienilo da valutare</button>

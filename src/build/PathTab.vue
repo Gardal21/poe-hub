@@ -57,7 +57,7 @@ const openSeen = ref(0)
                 <ItemCard :game="b.game" :item="s.item" :values="s.gives" label="Metti" small />
                 <ItemCard v-if="s.old && !s.onlyRunes" :game="b.game" :item="s.old" :values="s.loses" label="Al posto di" small />
               </div>
-              <div class="row"><TradeLink v-if="!s.onlyRunes" primary :game="b.game" :league="b.state().config.current" :unique="isUnique(s.item) ? s.item : undefined" :wish="wish(s.slot)" /><button @click="b.trial.setItem(s.slot, s.raw, s.item)">Provalo</button><button class="quiet" @click="look(s.slot)">Crafta o vedi alternative</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(i)">Fatto, mettilo nella build</button></div>
+              <div class="row"><TradeLink v-if="!s.onlyRunes" primary :game="b.game" :league="b.state().config.current" :item="s.item" :wish="wish(s.slot)" /><button @click="b.trial.setItem(s.slot, s.raw, s.item)">Provalo</button><button class="quiet" @click="look(s.slot)">Crafta o vedi alternative</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(i)">Fatto, mettilo nella build</button></div>
               <p v-if="b.entry.value?.fromPob" class="muted small">Quando l'hai preso, aggiornalo in Path of Building e salva: il diario lo registra da solo.</p>
             </div>
           </li>

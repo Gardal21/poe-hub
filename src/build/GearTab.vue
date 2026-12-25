@@ -25,7 +25,7 @@ const totals = computed(() => {
     return { k, label: STATS[k].t, a: show(k, a), z: show(k, z), pa: Math.max(0, a / top) * 100, pz: Math.max(0, z / top) * 100, good, moved: show(k, a) !== show(k, z), pct: a > 0 && STATS[k].u === undefined ? change((z / a - 1) * 100) : '' }
   })
 })
-const weak = computed(() => weaknesses(profile.value))
+const weak = computed(() => weaknesses(profile.value, b.summary.value?.groups))
 /** what the target does for each weak point */
 const left = computed(() => (b.goal.value ? weaknesses(b.goal.value.profile).map(w => w.title.replace(/[\d.,]+[KM%]?|−/g, '')) : null))
 const share = computed(() => { const l = (b.goal.value?.items ?? []).flatMap(i => { const p = progress(i); return p === null || !i.empty ? [] : [{ p, w: -i.empty }] }), t = l.reduce((n, x) => n + x.w, 0); return t ? l.reduce((n, x) => n + x.p * x.w, 0) / t : null })

@@ -82,12 +82,12 @@ export interface BuildPlan {
   area: boolean; melee: boolean; projectile: boolean; spell: boolean; minion: boolean; dot?: boolean; thirsty?: boolean
   /** not there when there is too little to tell */
   crit?: boolean; critAuto?: boolean; critWhy?: { nodes: number; points: number; now: number; gem?: string }
-  style: 'still' | 'moving' | 'melee' | 'minion'; styleAuto: string
+  style: 'still' | 'moving' | 'melee' | 'minion'; styleAuto: string; /** the support that gives it away */ styleWhy?: string
   damage: { type: string; share: number }[]
   /** what has to happen for the damage to be there */
-  needs: { what: 'detonator'; ok: boolean; by: { skill?: string; slot?: string; node?: string; idle?: boolean }[] }[]
+  needs: { what: 'detonator'; ok: boolean; by: { skill?: string; slot?: string; node?: string; idle?: boolean; /** gear that sets the ground on fire, thanks to a charm or by itself */ item?: string; charm?: string; text?: string }[] }[]
   /** unique items worn for the skill they give */
-  pieces: { slot: string; item: string; skill: string; why: 'detonator' | 'copies' | 'skill' }[]
+  pieces: { slot: string; item: string; skill: string; why: 'detonator' | 'ground' | 'copies' | 'skill' }[]
   /** what Path of Building counts and this build never gets: a line of an item, or a state of the enemy ticked in the configuration */
   ignored: { slot?: string; item?: string; line?: string; state?: string; asks: string }[]
 }
@@ -100,10 +100,14 @@ export interface Version { id: number; name: string; /** points spent on a tree,
 export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; options: Version[]; now: { tree: number; items: number; gems: number; options: number }; /** what is in use but is not the one made for this tree */ apart?: ('items' | 'gems' | 'options')[] }
 
 /** `price`: what a unique item asks for in exchange, that no figure shows. */
-export interface BuildItem { name: string; price?: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[] }
+/** A line of an item for a trade search: `lo` and `hi` are the same line at its lowest and highest roll, `pick` one that not every copy of a unique has. */
+export interface TradeLine { text: string; lo?: string; hi?: string; kind?: string; pick?: boolean }
+/** The same line as the trade site knows it: more than one id when it could be any of them. `lo` and `hi`: worst and best value it can have. */
+export interface TradeMod { ids: string[]; text: string; value?: number; lo?: number; hi?: number; pick?: boolean; /** implicit or enchant */ base?: boolean }
+export interface BuildItem { name: string; price?: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[]; trade?: TradeLine[]; gear?: 'weapon' | 'armour' | 'other'; /** what a charm gives all the time, with the body armour worn */ always?: string[] }
 /** Path of Building's results by their own name: DPS, TotalEHP, Life, FireResist... */
 export type Profile = Record<string, number>
-export interface WornGem { name: string; level: number; quality: number; support: boolean; on: boolean; about?: string; color?: number; text?: GemText
+export interface WornGem { name: string; level: number; quality: number; support: boolean; on: boolean; /** Spirit it reserves */ spirit?: number; about?: string; color?: number; text?: GemText
   /** what an active skill is there for */
   role?: 'main' | 'detonator' | 'curse' | 'move' | 'meta' | 'minion' | 'guard' | 'warcry' | 'buff' | 'other' }
 export interface BuildSummary {

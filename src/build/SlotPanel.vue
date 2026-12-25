@@ -68,7 +68,7 @@ const tryIt = (raw: string, item: BuildItem) => { b.trial.setItem(props.slot, ra
 const trying = (raw: string) => b.trial.state.value.items[props.slot]?.raw === raw
 const setLock = (v: boolean) => { const locks = { ...b.entry.value!.prefs.locks }; if (v !== piece.value) locks[props.slot] = v; else delete locks[props.slot]; void b.prefs({ locks }) }
 const exclude = (name: string) => b.prefs({ skip: [...new Set([...b.entry.value!.prefs.skip, name])] })
-const rareItem = (r: RareResult): BuildItem => ({ name: 'BiS', base: r.base, rarity: 'RARE', level: 0, lines: r.mods.filter(m => m.type !== 'Rune').map(m => `${m.lines.join(' / ')}${m.tier ? `  (T${m.tier})` : ''}`) })
+const rareItem = (r: RareResult): BuildItem => ({ name: 'BiS', base: r.base, rarity: 'RARE', level: 0, lines: r.mods.filter(m => m.type !== 'Rune').map(m => `${m.lines.join(' / ')}${m.tier ? `  (T${m.tier})` : ''}`), trade: r.mods.filter(m => m.type !== 'Rune').flatMap(m => m.lines.map(text => ({ text }))) })
 const RARES = [{ v: 1, t: 'Il massimo (T1)' }, { v: 2, t: 'Alto (T2)' }, { v: 3, t: 'Medio (T3)' }, { v: 5, t: 'Facile (T5)' }]
 const isChase = (n: string) => b.target.value?.chase.includes(n)
 </script>
@@ -95,9 +95,10 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
             <p v-if="alone.data.value.problems.length" class="notice"><b>Prima di metterlo:</b> {{ mend(alone.data.value.problems, b.goal.value, slot) }}.</p>
           </div>
           <Wait v-else-if="alone.loading.value" :rows="3">Provo il pezzo sulla build…</Wait>
+          <p v-if="goal.runes" class="small">È il pezzo che hai già: cambia solo le rune.</p>
           <p v-if="inPath && b.path.value" class="next"><b>Prossimo passo.</b> {{ step === 0 ? 'È il primo pezzo da cambiare.' : `È il passo ${step + 1} di ${b.path.value.steps.length}: prima conviene ${slotName(b.path.value.steps[0].slot, b.path.value.steps[0].item).toLowerCase()}.` }} {{ afterStep(b.path.value, step) }}</p>
           <div class="row">
-            <TradeLink primary :game="game" :league="league" :unique="isGoal(goal.item) ? undefined : goal.item" :wish="goal.valuable" />
+            <TradeLink v-if="!goal.runes" primary :game="game" :league="league" :item="goal.item" :wish="goal.valuable" />
             <button :aria-pressed="trying(goal.raw)" @click="tryIt(goal.raw, goal.item)">{{ trying(goal.raw) ? 'In prova' : 'Provalo' }}</button>
             <button v-if="craftable" @click="craft">Craftalo</button>
             <details class="menu"><summary class="button">Altro</summary><div class="pop">
@@ -136,7 +137,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
               <Impact :c="u" />
               <p v-if="u.problems.length" class="notice"><b>Prima di metterlo:</b> {{ mend(u.problems, b.goal.value, slot) }}.</p>
               <ItemCard :game="game" :item="u.item" :values="u.gives" small />
-              <div class="row"><TradeLink :game="game" :league="league" :unique="u.item" /><button @click="tryIt(u.raw, u.item)">Provalo</button><button class="quiet" v-if="!b.entry.value?.fromPob" :disabled="b.busy.value" @click="put(u.raw, u.item.name)">Mettilo nella build</button><button class="quiet" @click="b.save(slot, u.item.name, u.raw)">Tienilo da valutare</button><button class="quiet" @click="exclude(u.item.name)">Non proporlo più</button></div>
+              <div class="row"><TradeLink :game="game" :league="league" :item="u.item" /><button @click="tryIt(u.raw, u.item)">Provalo</button><button class="quiet" v-if="!b.entry.value?.fromPob" :disabled="b.busy.value" @click="put(u.raw, u.item.name)">Mettilo nella build</button><button class="quiet" @click="b.save(slot, u.item.name, u.raw)">Tienilo da valutare</button><button class="quiet" @click="exclude(u.item.name)">Non proporlo più</button></div>
             </div>
           </li>
         </ul>
@@ -153,7 +154,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
           <ItemCard :game="game" :item="rareItem(rare.data.value)" />
           <Impact :c="rare.data.value.result" />
           <p v-if="rare.data.value.result.problems.length" class="notice">{{ mend(rare.data.value.result.problems, b.goal.value, slot) }}.</p>
-          <div class="row"><TradeLink primary :game="game" :league="league" :wish="{ type: rare.data.value.itemType, chosen: rare.data.value.chosen, mods: rare.data.value.valuable }" /><button @click="tryIt(rare.data.value.raw, rareItem(rare.data.value))">Provalo</button><button v-if="craftable" @click="craft">Craftalo</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(rare.data.value.raw, `Raro su ${rare.data.value.base}`)">Mettilo nella build</button><button class="quiet" @click="b.save(slot, `Raro ${rare.data.value.base}`, rare.data.value.raw)">Tienilo da valutare</button></div>
+          <div class="row"><TradeLink primary :game="game" :league="league" :item="rareItem(rare.data.value)" :wish="{ type: rare.data.value.itemType, chosen: rare.data.value.chosen, mods: rare.data.value.valuable }" /><button @click="tryIt(rare.data.value.raw, rareItem(rare.data.value))">Provalo</button><button v-if="craftable" @click="craft">Craftalo</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(rare.data.value.raw, `Raro su ${rare.data.value.base}`)">Mettilo nella build</button><button class="quiet" @click="b.save(slot, `Raro ${rare.data.value.base}`, rare.data.value.raw)">Tienilo da valutare</button></div>
           <details v-if="search"><summary>Cerca questi mod esatti</summary><div class="stack tight drop"><TradeSearch :game="game" :league="league" :item="search" :category="tradeCategory(rare.data.value.itemType, game)" :share="85" /></div></details>
         </div>
       </template>
