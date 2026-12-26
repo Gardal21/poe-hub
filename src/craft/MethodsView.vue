@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { CraftMethod, CraftMethods, Game } from '../../shared/types.ts'
+import { stepsOfMethod, type Step } from '../float/follow.ts'
 import Art from '../ui/Art.vue'
 import Reasons from './Reasons.vue'
 import { leads, odds, situation, times, title } from './words.ts'
 
 /** The ways to change the item in hand without losing what is good on it: one line each, and the steps of the chosen one. */
 const props = defineProps<{ game: Game; found: CraftMethods; names: string[]; sides: ('Prefix' | 'Suffix')[]; most: number; money: (n: number | null) => string }>()
+const emit = defineEmits<{ follow: [steps: Step[], cost: string] }>()
 const at = ref(0)
 watch(() => props.found, () => { at.value = 0; all.value = false })
 const m = computed<CraftMethod | undefined>(() => props.found.methods[at.value] ?? props.found.methods[0])
@@ -30,6 +32,7 @@ const word = computed(() => {
     <div v-if="found.methods.length > main.length" class="row"><button class="quiet" :aria-expanded="all" @click="all = !all">{{ all ? 'Mostra solo i principali' : `Mostra ${found.methods.length - main.length === 1 ? 'un altro metodo' : `altri ${found.methods.length - main.length} metodi`}` }}</button></div>
     <template v-if="m">
       <p class="small muted">Ci riesci nel {{ odds(m.chance) === 'sicuro' ? '100%' : odds(m.chance) }} dei casi senza perdere i mod che tieni, spendendo in media {{ money(m.cost) }}.</p>
+      <div class="row"><button class="small" @click="emit('follow', stepsOfMethod(m, names, sides, most, money), money(m.cost))">Seguila nell'overlay</button></div>
       <ol class="list steps">
         <li v-for="(s, i) in m.steps" :key="s.id">
           <div class="body">

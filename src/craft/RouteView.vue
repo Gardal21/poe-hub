@@ -2,12 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import type { CraftRoute, CraftStep, Game } from '../../shared/types.ts'
 import { short } from '../lib.ts'
+import { stepsOfRoute, type Step } from '../float/follow.ts'
 import Art from '../ui/Art.vue'
 import Reasons from './Reasons.vue'
 import { describe, odds, times } from './words.ts'
 
 /** A strategy step by step: what to use, on what, and where each outcome leads. */
 const props = defineProps<{ game: Game; route: CraftRoute; names: string[]; money: (n: number | null) => string; base: string }>()
+const emit = defineEmits<{ follow: [steps: Step[], cost: string] }>()
 const label = (name: string) => (name === 'base' ? `Base nuova (${props.base})` : name)
 const icon = (s: CraftStep) => (s.id === 'base' ? { base: props.base } : { name: s.parts[0].name })
 /** the first steps are the ones done most: the others are one click away */
@@ -25,6 +27,7 @@ const where = (n: number) => (n < 0 ? 'finito' : `passo ${n + 1}`)
       <div v-if="route.safe !== undefined"><dt>Senza perdere i mod buoni</dt><dd>{{ odds(route.safe) }}</dd></div>
       <div><dt>Usi in tutto</dt><dd>{{ short(Math.max(1, Math.round(route.actions))) }}</dd></div>
     </dl>
+    <div class="row"><button class="small" @click="emit('follow', stepsOfRoute(route, names, game, base, money), money(route.cost))">Seguila nell'overlay</button></div>
     <ol class="list steps">
       <template v-for="(s, i) in shown" :key="s.id">
         <li v-if="i === repairAt()" class="divide muted small">Se va storto</li>

@@ -18,6 +18,16 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 
 **Incollare da qualunque pagina:** con Ctrl+V un item si apre nella pagina Item, o nel Crafting se sei lì; un codice di Path of Building o un link pobb.in apre l'importazione, dove puoi anche aggiornare la build attiva.
 
+## Overlay
+
+Il pulsante **Overlay**, in alto a destra in ogni pagina, apre una finestra piccola che resta sopra il gioco. Servono Chrome o Edge, il gioco in «Windowed Fullscreen» e la scheda dell'hub aperta: se la chiudi o la ricarichi, si chiude anche la finestra.
+
+- **Pin:** la puntina in alto a sinistra la tiene sempre in primo piano. Con un clic la sganci e diventa una finestra normale; per fissarla di nuovo il browser chiede un clic nella pagina dell'hub, che si apre da sola con le istruzioni.
+- **Item:** copia un item in gioco, poi clicca sulla finestra: dice se è meglio di quello che indossi e quanto si avvicina al BiS. Di ciò che si scambia sul currency exchange dice il prezzo. La prima volta dai il permesso di leggere gli appunti dal menu «⋯» accanto a «Overlay»; senza, funziona Ctrl+V. Se negli appunti non c'è un item, non fa niente.
+- **Crafting:** in una strategia premi «Seguila nell'overlay». Vedi un passo alla volta e clicchi cosa è uscito per sapere il prossimo. Resta salvata anche se chiudi l'hub.
+- **Prossimo upgrade e Prezzi:** i pezzi da prendere in ordine, con il link al trade, e i tuoi preferiti del mercato.
+- **Regolazioni:** scegli i riquadri, il loro ordine (anche trascinandoli dal titolo) e la grandezza del testo. Allargando la finestra i riquadri si affiancano; abbassandola, o con la freccia in alto, resta una riga sola con l'ultimo risultato.
+
 ## Build e Crafting: cosa sapere
 
 - **Come fa danno la build:** l'hub legge quale parte dell'abilità fa il danno, con quale elemento, chi fa esplodere ciò che lasci a terra, se la build punta ai critici, se attacca da ferma, addosso ai nemici o in movimento. Lo riassume in una riga in cima alla pagina Build: aprila per correggerlo, e tutti i suggerimenti si adeguano. Tutto il resto viene giudicato da lì:
@@ -107,7 +117,8 @@ I pannelli si trascinano dal titolo, si ridimensionano dall'angolo e si nascondo
 
 ## Regole che il progetto rispetta
 
-- Nessun contatto con client, memoria, file o log del gioco. Nessun tasto simulato, nessun overlay.
+- Nessun contatto con client, memoria, file o log del gioco. Nessun tasto simulato.
+- L'overlay è una finestra del browser separata, tenuta in primo piano: non legge lo schermo e non si aggancia al gioco. Legge solo quello che hai copiato, quando ci clicchi sopra. GGG non garantisce per nessuno strumento esterno: usarlo è una tua scelta.
 - Nessuna chiamata all'API del trade, che GGG non documenta, e nessun cookie di sessione. I link al trade si aprono nel browser.
 - Nessun uso commerciale.
 

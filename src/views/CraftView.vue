@@ -26,6 +26,8 @@ import { tryOn, type TryOn } from '../ui/tryon.ts'
 import Wait from '../ui/Wait.vue'
 import { NOTHING, readItems } from '../found.ts'
 import { craftRequest } from '../ui/request.ts'
+import { followed, type Step } from '../float/follow.ts'
+import { openPane, pane, taste } from '../float/pane.ts'
 import { itemName, mend, slotInText, slotName } from '../why.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState; sub?: string }>()
@@ -412,6 +414,12 @@ async function others(p: CraftPlan, body: object, signal: AbortSignal) {
   }))
 }
 const current = computed(() => plan.value?.routes.find(r => r.id === route.value) ?? plan.value?.routes[0])
+/** Takes the strategy to the window over the game, one step at a time. */
+function follow(steps: Step[], price: string) {
+  followed.value = { game: props.game, name: title.value, base: base.value, goal: names.value, cost: price, steps, at: 0 }
+  taste.off = taste.off.filter(x => x !== 'craft'); taste.shut = taste.shut.filter(x => x !== 'craft')
+  if (!pane.value) void openPane().catch(e => { error.value = (e as Error).message })
+}
 /** The cheapest strategy does not start from the item in hand, it buys another base. */
 const scrapped = computed(() => !!asked.value?.start.mods.length && current.value?.id === 'best' && current.value.steps[0]?.id === 'base'), mineToo = computed(() => plan.value?.routes.find(r => r.id === 'mine'))
 const finished = computed(() => chosen.value.map(s => { const tier = wants.value.get(s.key)!; return { type: s.side, affix: s.tiers[tier - 1].affix, tier, lines: s.tiers[tier - 1].text } }))
@@ -517,7 +525,7 @@ const NONE = { done: 'L\'item ha già tutti i mod che vuoi.', stuck: 'Così non 
                 <p v-if="spare.length && !methods?.none" class="small spare row"><span class="grow">{{ spare.length > 1 ? 'Anche questi mod non servono' : 'Anche questo mod non serve' }} alla build: {{ spare.map(s => s.mod!.text.join(' / ')).join('; ') }}. Se {{ spare.length > 1 ? 'possono' : 'può' }} andare via, riesce più spesso.</span><button @click="letGo">{{ spare.length > 1 ? 'Lasciali andare' : 'Lascialo andare' }}</button></p>
                 <Wait v-if="lookingShort && !methods" :rows="4">Provo blocchi, omen e ordine dei passi…</Wait>
                 <p v-else-if="methods?.none" class="notice">{{ NONE[methods.none] }}</p>
-                <MethodsView v-else-if="methods" :game="game" :found="methods" :names="names" :sides="chosen.map(s => s.side)" :most="most" :money="cost" />
+                <MethodsView v-else-if="methods" :game="game" :found="methods" :names="names" :sides="chosen.map(s => s.side)" :most="most" :money="cost" @follow="follow" />
               </template>
               <component :is="short ? 'details' : 'div'" class="whole" :open="short ? wholeOpen : undefined" @toggle="short && (wholeOpen = ($event.target as HTMLDetailsElement).open)">
                 <summary v-if="short">Strategia completa: insisti finché esce, anche con basi nuove</summary>
@@ -530,7 +538,7 @@ const NONE = { done: 'L\'item ha già tutti i mod che vuoi.', stuck: 'Così non 
                       <label v-if="plan.routes.length > 1" class="alt">Strategia <select v-model="route"><option v-for="r in plan.routes" :key="r.id" :value="r.id">{{ r.name }}: {{ cost(r.cost) }}</option></select></label>
                       <p v-if="looking > 0" class="muted small" role="status">{{ looking === 1 ? 'Ne manca ancora una…' : `Calcolo altre ${looking} alternative…` }}</p>
                       <p v-if="scrapped" class="notice">{{ mineToo && mineToo.cost < current.cost * 1.05 ? 'Qui si riparte da una base nuova, ma continuare sul tuo item costa quasi uguale.' : 'Conviene ripartire da una base nuova.' }} {{ mineToo ? `Continuare sul tuo item costa in media ${cost(mineToo.cost)}.` : looking > 0 ? 'Calcolo quanto costa continuare sul tuo item…' : 'Continuare sul tuo item costerebbe più di 50 volte tanto, o non è possibile.' }} <button v-if="mineToo" @click="route = 'mine'">Mostrami come</button></p>
-                      <RouteView :game="game" :route="current" :names="names" :money="cost" :base="base" />
+                      <RouteView :game="game" :route="current" :names="names" :money="cost" :base="base" @follow="follow" />
                       <p v-if="poe1 && current.steps.some(s => s.prepare)" class="muted small">Le chance del Recombinator sono quelle misurate dai giocatori nella modalità Unpredictable.</p>
                     </template>
                   </template>
