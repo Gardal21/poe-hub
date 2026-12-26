@@ -13,7 +13,7 @@ export const STATS: Record<string, Stat> = {
   TotalDPS: { t: 'Danno dei colpi', g: 'Danno', w: 1.4 }, IgniteDPS: { t: 'Danno da ignite', g: 'Danno', w: 1.2 }, PoisonDPS: { t: 'Danno da veleno', g: 'Danno', w: 1.2 }, BleedDPS: { t: 'Danno da bleed', g: 'Danno', w: 1.2 }, TotalDot: { t: 'Danno nel tempo', g: 'Danno', w: 1.2 },
   Speed: { t: 'Usi al secondo', g: 'Danno', w: 2 }, CritChance: { t: 'Probabilità di critico', g: 'Danno', w: .8, u: '%' }, CritMultiplier: { t: 'Moltiplicatore critico', g: 'Danno', w: .8, u: '×' }, HitChance: { t: 'Precisione', g: 'Danno', w: 1.5, u: '%' },
   AreaOfEffectRadiusMetres: { t: 'Raggio dell\'area', g: 'Danno', w: 1.8, u: ' m' }, ProjectileCount: { t: 'Proiettili', g: 'Danno', w: 1.5 },
-  ManaCost: { t: 'Costo in mana', g: 'Risorse', w: .5, low: true }, ManaPerSecondCost: { t: 'Mana speso al secondo', g: 'Risorse', w: .9, low: true },
+  ManaCost: { t: 'Costo in mana', g: 'Risorse', w: .5, low: true }, ManaPerSecondCost: { t: 'Mana speso al secondo', g: 'Risorse', w: .9, low: true }, LifePerSecondCost: { t: 'Vita spesa al secondo', g: 'Risorse', w: .9, low: true },
   PhysicalMaximumHitTaken: hit('fisico', 2.2), FireMaximumHitTaken: hit('di fuoco', 1.2), ColdMaximumHitTaken: hit('di freddo', 1.2), LightningMaximumHitTaken: hit('di fulmine', 1.2), ChaosMaximumHitTaken: hit('di caos', .8),
   Life: { t: 'Vita', g: 'Difesa', w: 2 }, EnergyShield: { t: 'Energy Shield', g: 'Difesa', w: 2 }, Ward: { t: 'Ward', g: 'Difesa', w: 1.5 }, Mana: { t: 'Mana', g: 'Risorse', w: .8 },
   Armour: { t: 'Armatura', g: 'Difesa', w: .5 }, Evasion: { t: 'Evasione', g: 'Difesa', w: .5 }, PhysicalDamageReduction: { t: 'Riduzione del danno fisico', g: 'Difesa', w: 1.5, u: '%', flat: 40 }, EvadeChance: { t: 'Colpi schivati', g: 'Difesa', w: 1.4, u: '%', flat: 60 }, DeflectChance: { t: 'Colpi deviati', g: 'Difesa', w: 1, u: '%', flat: 60 },
@@ -112,6 +112,8 @@ export function slotName(s: string, item?: { base: string } | null): string {
   if (slot === 'Weapon 2' && item && /Quiver/.test(item.base)) return `Faretra${set}`
   return (SLOT[slot] ?? (slot.startsWith('Jewel') ? 'Gioiello' : slot)) + set
 }
+/** The same in the middle of a sentence. */
+export const slotInText = (s: string, item?: { base: string } | null) => { const n = slotName(s, item); return n[0].toLowerCase() + n.slice(1) }
 /** PoE 2: the name the game gives to a weapon set. */
 export const setName = (n?: number) => ['', 'I', 'II', 'III'][n ?? 1]
 /** Which of two items to keep; `c` is the build with the first in place of the second. */
@@ -134,11 +136,11 @@ export function afterStep(p: BuildPath, i: number): string {
   const fix = s.problems.flatMap(text => {
     const re = WORD.find(([w]) => w.test(text))?.[1]
     const by = re && p.steps.slice(i + 1).find(x => x.item.lines.some(l => re.test(l)))
-    return by ? [`${text}: lo rimettono a posto ${slotName(by.slot, by.item).toLowerCase()} (passo ${p.steps.indexOf(by) + 1})`] : [`${text}: ti serve da un altro pezzo, prima di metterlo`]
+    return by ? [`${text}: lo rimettono a posto ${slotInText(by.slot, by.item)} (passo ${p.steps.indexOf(by) + 1})`] : [`${text}: ti serve da un altro pezzo, prima di metterlo`]
   })
-  if (s.together && next && s.together === next.slot) return `Da solo non conviene: ${s.onlyRunes ? 'fallo' : 'compralo'} insieme al passo ${i + 2} (${slotName(next.slot, next.item).toLowerCase()}).${fix.length ? ` Nel frattempo ${fix.join('; ')}.` : ''}`
+  if (s.together && next && s.together === next.slot) return `Da solo non conviene: ${s.onlyRunes ? 'fallo' : 'compralo'} insieme al passo ${i + 2} (${slotInText(next.slot, next.item)}).${fix.length ? ` Nel frattempo ${fix.join('; ')}.` : ''}`
   if (fix.length) return `Attenzione a ${fix.join('; ')}.`
-  return next ? `Poi passa a ${slotName(next.slot, next.item).toLowerCase()}: ${itemName(next.item)}.` : 'È l\'ultimo pezzo: da qui in poi conviene un livello di spesa più alto, oppure albero e gemme.'
+  return next ? `Poi passa a ${slotInText(next.slot, next.item)}: ${itemName(next.item)}.` : 'È l\'ultimo pezzo: da qui in poi conviene un livello di spesa più alto, oppure albero e gemme.'
 }
 /** The same for a change seen on its own, looking for the missing stat in the target gear. */
 export function mend(problems: string[], target: Target | null | undefined, slot: string): string {
@@ -146,7 +148,7 @@ export function mend(problems: string[], target: Target | null | undefined, slot
   return problems.map(text => {
     const re = WORD.find(([w]) => w.test(text))?.[1]
     const by = re && target ? target.items.filter(i => i.slot !== slot && !i.own && i.item.lines.some(l => re.test(l))).slice(0, 2) : []
-    return `${text}${by.length ? `: nel BiS arriva da ${join(by.map(i => slotName(i.slot, i.item).toLowerCase()))}` : ': da recuperare con un altro pezzo'}`
+    return `${text}${by.length ? `: nel BiS arriva da ${join(by.map(i => slotInText(i.slot, i.item)))}` : ': da recuperare con un altro pezzo'}`
   }).join('; ')
 }
 
@@ -157,19 +159,27 @@ const spirit = (groups: BuildSummary['groups']) => {
   const list = groups.flatMap(g => (g.on ? g.gems.filter(x => x.on && x.spirit) : [])).sort((a, b) => b.spirit! - a.spirit!)
   return list.length ? `: ${join(list.map(x => `${x.name} ${Math.round(x.spirit!)}`))}` : ''
 }
-export interface Weak { level: 'down' | 'warn' | 'muted'; title: string; text: string }
+export interface Weak { /** the same trouble, whatever the figures */ id: string; level: 'down' | 'warn' | 'muted'; title: string; text: string }
+/** What becomes of a weak point with another set of gear on. */
+export function weakThen(w: Weak, then: Weak[], what: string): { text: string; good: boolean } {
+  const same = then.find(x => x.id === w.id)
+  if (!same) return { text: `${what[0].toUpperCase()}${what.slice(1)} lo risolve.`, good: true }
+  return { text: same.title === w.title ? `Resta anche con ${what}.` : `Con ${what}: ${same.title.replace(/^(?!Spirit)./, x => x.toLowerCase())}.`, good: false }
+}
 /** Where the build is thin, worst first. Rules of thumb, not Path of Building's opinion. */
 export function weaknesses(p: Profile, groups: BuildSummary['groups'] = []): Weak[] {
   const out: Weak[] = []
-  for (const [k, n] of Object.entries(RES)) if (p[k] < 75) out.push({ level: 'down', title: `Resistenza ${n} a ${p[k]}%`, text: `Mancano ${75 - p[k]} punti al 75%: è la prima cosa da sistemare.` })
-  for (const [k, n] of [['LackStr', 'Forza'], ['LackDex', 'Destrezza'], ['LackInt', 'Intelligenza']]) if (p[k] > 0) out.push({ level: 'down', title: `Mancano ${Math.ceil(p[k])} ${n}`, text: 'Qualche pezzo o gemma non si può usare.' })
+  for (const [k, n] of Object.entries(RES)) if (p[k] < 75) out.push({ id: k, level: 'down', title: `Resistenza ${n} a ${p[k]}%`, text: `Mancano ${75 - p[k]} punti al 75%: è la prima cosa da sistemare.` })
+  for (const [k, n] of [['LackStr', 'Forza'], ['LackDex', 'Destrezza'], ['LackInt', 'Intelligenza']]) if (p[k] > 0) out.push({ id: k, level: 'down', title: `Mancano ${Math.ceil(p[k])} ${n}`, text: 'Qualche pezzo o gemma non si può usare.' })
   const elem = Math.min(p.FireMaximumHitTaken, p.ColdMaximumHitTaken, p.LightningMaximumHitTaken)
-  if (p.PhysicalMaximumHitTaken < elem * .5) out.push({ level: 'warn', title: `Un colpo fisico da ${short(p.PhysicalMaximumHitTaken)} ti uccide`, text: `Contro gli elementi reggi ${short(elem)}. Aiutano più vita o ES, armatura, o danno fisico preso come altro elemento.` })
-  if (!p.immune && p.ChaosResist < 30) out.push({ level: p.ChaosResist < 0 ? 'down' : 'warn', title: `Resistenza caos a ${p.ChaosResist}%`, text: `Il colpo di caos più grande che reggi è ${short(p.ChaosMaximumHitTaken)}. È la resistenza che si recupera più in fretta.` })
+  if (p.PhysicalMaximumHitTaken < elem * .5) out.push({ id: 'phys', level: 'warn', title: `Un colpo fisico da ${short(p.PhysicalMaximumHitTaken)} ti uccide`, text: `Contro gli elementi reggi ${short(elem)}. Aiutano più vita o ES, armatura, o danno fisico preso come altro elemento.` })
+  if (!p.immune && p.ChaosResist < 30) out.push({ id: 'chaos', level: p.ChaosResist < 0 ? 'down' : 'warn', title: `Resistenza caos a ${p.ChaosResist}%`, text: `Il colpo di caos più grande che reggi è ${short(p.ChaosMaximumHitTaken)}. È la resistenza che si recupera più in fretta.` })
   const net = p.ManaPerSecondCost - p.ManaRegenRecovery - p.ManaLeechGainRate
-  if (p.ManaPerSecondCost > 0 && net > 0) out.push({ level: p.Mana / net < 6 ? 'warn' : 'muted', title: `Il mana dura ${num(Math.round(p.Mana / net))} secondi di attacchi`, text: `Spendi ${show('ManaCost', p.ManaPerSecondCost)} al secondo e ne recuperi ${show('ManaCost', p.ManaRegenRecovery + p.ManaLeechGainRate)}, flask esclusa.` })
-  if (p.EffectiveMovementSpeedMod < 1.2) out.push({ level: 'warn', title: `Velocità di movimento ${show('EffectiveMovementSpeedMod', p.EffectiveMovementSpeedMod)}`, text: 'In mappa vale quanto una difesa: gli stivali arrivano a +30–35%.' })
-  if (p.LackSpirit > 0) out.push({ level: 'muted', title: `Spirit: ${Math.round(p.LackSpirit)} oltre il disponibile`, text: `Path of Building conta accese tutte le abilità che riservano Spirit${spirit(groups)}. Quelle che in gioco tieni spente, spegnile anche qui dalla pagina Gemme: il danno e le difese saranno quelli veri.` })
+  if (p.ManaPerSecondCost > 0 && net > 0) out.push({ id: 'mana', level: p.Mana / net < 6 ? 'warn' : 'muted', title: `Il mana dura ${num(Math.round(p.Mana / net))} secondi di attacchi`, text: `Spendi ${show('ManaCost', p.ManaPerSecondCost)} al secondo e ne recuperi ${show('ManaCost', p.ManaRegenRecovery + p.ManaLeechGainRate)}, flask esclusa.${p.Mana / net < 6 ? ' Aiutano rigenerazione e mana massimo su anelli, amuleto e cintura, o un support che costi meno.' : ''}` })
+  const paid = p.LifePerSecondCost - p.LifeRegenRecovery - p.LifeLeechGainRate
+  if (p.LifePerSecondCost > 0 && paid > 0) out.push({ id: 'paid', level: p.Life / paid < 10 ? 'warn' : 'muted', title: `Attaccando finisci la vita in ${num(Math.round(p.Life / paid))} secondi`, text: `Le abilità ti costano ${show('ManaCost', p.LifePerSecondCost)} vita al secondo e ne recuperi ${show('ManaCost', p.LifeRegenRecovery + p.LifeLeechGainRate)}, flask esclusa.` })
+  if (p.EffectiveMovementSpeedMod < 1.2) out.push({ id: 'speed', level: 'warn', title: `Velocità di movimento ${show('EffectiveMovementSpeedMod', p.EffectiveMovementSpeedMod)}`, text: 'In mappa vale quanto una difesa: gli stivali arrivano a +30–35%.' })
+  if (p.LackSpirit > 0) out.push({ id: 'spirit', level: 'muted', title: `Spirit: ${Math.round(p.LackSpirit)} oltre il disponibile`, text: `Path of Building conta accese tutte le abilità che riservano Spirit${spirit(groups)}. Quelle che in gioco tieni spente, spegnile anche qui dalla pagina Gemme: il danno e le difese saranno quelli veri.` })
   return out
 }
 export type { PathStep }

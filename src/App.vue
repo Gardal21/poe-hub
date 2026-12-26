@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from 'vue'
 import type { AppState, Game } from '../shared/types.ts'
 import { api, waiting, when } from './lib.ts'
 import Icon from './ui/Icon.vue'
-import { craftTimes } from './ui/request.ts'
+import { looksLikeItem } from './found.ts'
+import { craftRequest, craftTimes, handed, looksLikeBuild } from './ui/request.ts'
 import BuildView from './views/BuildView.vue'
 import CraftView from './views/CraftView.vue'
 import FarmingView from './views/FarmingView.vue'
@@ -31,7 +32,21 @@ const read = () => {
 }
 const here = ref(read())
 const go = (g: Game, t: string) => { location.hash = `${g}/${t}` }
+/** the part of each section left open: coming back finds it there, and one more click on the section goes to its first part */
+const left = reactive<Record<string, string>>({})
+watch(here, h => { left[`${h.game}/${h.tab.id}`] = h.sub }, { immediate: true })
+const linkTo = (id: string) => { const h = here.value, sub = id !== h.tab.id && left[`${h.game}/${id}`]; return `#${h.game}/${id}${sub ? `/${sub}` : ''}` }
 const onHash = () => { const was = here.value; here.value = read(); if (was.tab !== here.value.tab) scrollTo(0, 0) }
+/** Ctrl+V anywhere: an item or a build goes to the page that knows what to do with it. Fields keep what is pasted in them. */
+function onPaste(e: ClipboardEvent) {
+  const text = e.clipboardData?.getData('text') ?? '', { game, tab } = here.value
+  if (e.defaultPrevented || (e.target as Element | null)?.closest?.('input, textarea, [contenteditable]')) return
+  if (looksLikeItem(text)) {
+    if (tab.id === 'item') return
+    if (tab.id === 'crafting' && cur.value?.engine) craftRequest.value = { game, text, improve: true }
+    else { handed.value = { game, kind: 'item', text }; go(game, 'item') }
+  } else if (looksLikeBuild(text)) { handed.value = { game, kind: 'build', text: text.trim() }; if (tab.id !== 'build') go(game, 'build') }
+}
 watchEffect(() => { document.documentElement.dataset.game = here.value.game; document.title = `${here.value.tab.label}, PoE Hub` })
 
 /** Shown only when an answer takes longer than a blink. */
@@ -50,15 +65,15 @@ async function load() {
   try { state.value = await api<AppState>('/state'); error.value = '' } catch (e) { error.value = (e as Error).message }
   timer = window.setTimeout(load, state.value?.syncing || state.value?.engineUpdate.running ? 5_000 : 60_000)
 }
-onMounted(() => { addEventListener('hashchange', onHash); void load() })
-onUnmounted(() => { removeEventListener('hashchange', onHash); clearTimeout(timer) })
+onMounted(() => { addEventListener('hashchange', onHash); addEventListener('paste', onPaste); void load() })
+onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListener('paste', onPaste); clearTimeout(timer) })
 </script>
 
 <template>
   <div class="shell">
     <div class="busy" :class="{ on: slow }" aria-hidden="true" />
     <nav class="rail" aria-label="Sezioni">
-      <a v-for="t in TABS" :key="t.id" :href="`#${here.game}/${t.id}`" :aria-current="here.tab.id === t.id ? 'page' : undefined"><Icon :name="t.id" /><span>{{ t.label }}</span></a>
+      <a v-for="t in TABS" :key="t.id" :href="linkTo(t.id)" :aria-current="here.tab.id === t.id ? 'page' : undefined"><Icon :name="t.id" /><span>{{ t.label }}</span></a>
     </nav>
     <div class="page">
       <header class="top">

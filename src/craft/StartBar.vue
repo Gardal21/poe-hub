@@ -25,12 +25,12 @@ const say = (g: GearItem) => (g.mirrored ? 'specchiato' : g.unique ? 'unico' : g
       <p v-else-if="!gear.length" class="muted">Nella build non ci sono item da craftare.</p>
       <div v-for="[name, list] in groups" :key="name" class="stack tight">
         <h4 v-if="groups.length > 1">{{ name }}</h4>
-        <div class="gear"><button v-for="x in list" :key="x.key" :aria-pressed="picked === x.key" @click="emit('pick', x.key)"><Art :game="game" :name="x.g.item.name" :base="x.g.item.base" :size="38" /><span><span class="small muted block">{{ slotName(x.g.slot, x.g.item) }}{{ say(x.g) ? `, ${say(x.g)}` : '' }}</span><span class="who" :class="`r-${x.g.item.rarity}`">{{ itemName(x.g.item) }}</span></span></button></div>
+        <div class="gear"><button v-for="x in list" :key="x.key" :aria-pressed="picked === x.key" @click="emit('pick', x.key)"><Art :game="game" :name="x.g.item.name" :base="x.g.item.base" :rarity="x.g.item.rarity" :size="38" /><span><span class="small muted block">{{ slotName(x.g.slot, x.g.item) }}{{ say(x.g) ? `, ${say(x.g)}` : '' }}</span><span class="who" :class="`r-${x.g.item.rarity}`">{{ itemName(x.g.item) }}</span></span></button></div>
       </div>
     </template>
     <template v-else-if="from === 'paste'">
       <textarea v-model="text" rows="4" placeholder="Item Class: …" aria-label="Testo dell'item" />
-      <div class="row"><button class="primary" :disabled="!text.trim()" @click="emit('paste', text)">Leggi l'item</button><span class="muted small">Nel gioco passa sull'item e premi Ctrl+Alt+C, così ci sono anche i nomi dei mod. Va bene qualunque item: a metà, finito, unico o corrotto.</span></div>
+      <div class="row"><button class="primary" :disabled="!text.trim()" @click="emit('paste', text)">Leggi l'item</button><span class="muted small">Va bene qualunque item, a metà, finito, unico o corrotto, copiato dal gioco o dal sito del trade. Con Ctrl+Alt+C ci sono anche i nomi dei mod: è la lettura più precisa.</span></div>
     </template>
     <slot v-else />
     <p v-if="error" class="notice" role="alert">{{ error }}</p>

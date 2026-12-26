@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { BuildPlan, PlanWish } from '../../shared/types.ts'
 import { short } from '../lib.ts'
-import { setName, slotName } from '../why.ts'
+import { setName, slotInText } from '../why.ts'
 import { useBuild } from './store.ts'
 
 /** How the hub thinks the build works, in one line; open, the reasons and the choices to put it right. Every suggestion follows from here. */
@@ -15,7 +15,7 @@ const STYLES: [NonNullable<PlanWish['style']>, string][] = [['still', p.value.sp
 const part = computed(() => (p.value.part && p.value.parts ? p.value.parts[p.value.part - 1] : null))
 const what = computed(() => (part.value && part.value.name !== p.value.skill ? `${part.value.name} di ${p.value.skill}` : p.value.skill))
 const types = computed(() => p.value.damage.filter(d => d.share >= .05).map(d => (d.share > .97 ? `tutto ${KIND[d.type]}` : `${Math.round(d.share * 100)}% ${KIND[d.type]}`)).join(', '))
-const by = (n: BuildPlan['needs'][number]) => n.by.filter(x => !x.idle).map(x => (x.item ? `il terreno in fiamme che lasci con ${x.charm ? `${x.charm} e ${x.item}` : x.item}` : `${x.skill}${x.slot ? ` (${slotName(x.slot).toLowerCase()})` : ''}`)).join(' e ')
+const by = (n: BuildPlan['needs'][number]) => n.by.filter(x => !x.idle).map(x => (x.item ? `il terreno in fiamme che lasci con ${x.charm ? `${x.charm} e ${x.item}` : x.item}` : `${x.skill}${x.slot ? ` (${slotInText(x.slot)})` : ''}`)).join(' e ')
 const line = computed(() => [
   p.value.area ? 'colpisce un\'area' : '',
   ...p.value.needs.map(n => (n.ok ? `la fa esplodere ${by(n)}` : '')),

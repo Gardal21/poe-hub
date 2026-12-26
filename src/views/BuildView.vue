@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { AppState, BuildSummary, Game, GameState, PobFile } from '../../shared/types.ts'
 import DiaryTab from '../build/DiaryTab.vue'
 import FollowTab from '../build/FollowTab.vue'
@@ -15,6 +15,7 @@ import TrialTab from '../build/TrialTab.vue'
 import Versions from '../build/Versions.vue'
 import Wait from '../ui/Wait.vue'
 import { createBuild, provideBuild } from '../build/store.ts'
+import { handed } from '../ui/request.ts'
 import { api, when } from '../lib.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState; sub: string }>()
@@ -34,6 +35,12 @@ onDeactivated(() => { live.value = false })
 onMounted(() => b.run(async () => { files.value = await api<PobFile[]>(`/pob-files?game=${props.game}`); await b.reload() }))
 watch(tab, () => { said.value = ''; void nextTick(() => nav.value?.querySelector('[aria-current]')?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })) })
 const nav = ref<HTMLElement>()
+/** a code pasted anywhere: what to do with it is asked here */
+watch(() => [live.value, handed.value], () => { const h = handed.value; if (live.value && h?.kind === 'build' && h.game === props.game) { handed.value = null; code.value = h.text; form.value = 'new'; scrollTo({ top: 0, behavior: 'smooth' }) } }, { immediate: true })
+/** Once what is on screen has settled, the other tabs are worked out: opening them shows them at once. */
+let soon = 0
+watch(() => [live.value, b.revision.value, b.context.value, b.goal.value?.madeAt, b.target.value?.job?.running], () => { clearTimeout(soon); if (live.value) soon = window.setTimeout(() => void b.ahead(), 2500) })
+onUnmounted(() => clearTimeout(soon))
 const add = (body: object) => b.run(async () => { said.value = ''; await api('/builds', { game: props.game, ...body }); form.value = ''; code.value = name.value = ''; await b.reload(); several('La build importata'); if (said.value && builds.value!.length > 1) said.value += ' Se è una guida, metti come build attiva il tuo personaggio e apri «Confronto»: la segui tappa per tappa.' })
 /** a code can hold more than what is shown: say so where it can be chosen */
 const several = (what: string) => { const v = summary.value?.versions; if (v && v.tree.length > 1) said.value += `${said.value && ' '}${what} ha ${v.tree.length} alberi: ora vedi «${v.tree.find(x => x.id === v.now.tree)!.name}». Scegline un altro qui sotto.` }
@@ -85,7 +92,7 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
         <p v-else class="muted">Incolla il codice nuovo dello stesso personaggio: il diario scrive cosa è cambiato.</p>
         <label>Codice di Path of Building o link pobb.in <textarea v-model="code" rows="4" spellcheck="false" /></label>
         <label v-if="form !== 'update'" class="name-in">Nome <input v-model="name" placeholder="Es. Winter Orb da mapping" /></label>
-        <div class="row"><button class="primary" :disabled="busy || !code.trim()">{{ busy ? 'Leggo…' : form === 'update' ? 'Aggiorna' : 'Importa' }}</button></div>
+        <div class="row"><button class="primary" :disabled="busy || !code.trim()">{{ busy ? 'Leggo…' : form === 'update' ? 'Aggiorna' : 'Importa' }}</button><button v-if="form === 'new' && entry && !entry.fromPob" type="button" :disabled="busy || !code.trim()" @click="update">È «{{ entry.name }}» di oggi: aggiornala</button></div>
       </form>
     </section>
 

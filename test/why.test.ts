@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { compareStates, titleOf } from '../server/diary.ts'
 import { gameText } from '../src/gametext.ts'
-import { lineReason, mend, verdict, winner } from '../src/why.ts'
+import { ticks } from '../src/lib.ts'
+import { looksLikeBuild } from '../src/ui/request.ts'
+import { lineReason, mend, slotInText, verdict, weakThen, winner } from '../src/why.ts'
 import type { BuildState, Target } from '../shared/types.ts'
 
 const change = (dps: number, ehp: number, diff: { k: string; a: number; b: number }[] = []) => ({ dps, ehp, diff, problems: [] })
@@ -61,5 +63,29 @@ describe('crafted item', () => {
     expect(t).toContain('{ Implicit Modifier }\n9(8-10)% increased Attack Speed (implicit)')
     expect(t).toContain('Quality: +20%')
     expect(gameText('poe2', { type: 'Quiver', base: 'Primed Quiver', ilvl: 82, mods: [] })).not.toContain('Implicit')
+  })
+})
+
+describe('words in a sentence', () => {
+  it('writes the name of a slot small, but not that of a weapon set', () => {
+    expect([slotInText('Ring 1'), slotInText('Weapon 1 Swap')]).toEqual(['anello 1', 'arma (set II)'])
+  })
+  it('says what the best gear does to a problem', () => {
+    const chaos = { id: 'chaos', level: 'warn' as const, title: 'Resistenza caos a 17%', text: '' }
+    expect(weakThen(chaos, [], 'il BiS').text).toBe('Il BiS lo risolve.')
+    expect(weakThen(chaos, [{ ...chaos }], 'il BiS').text).toBe('Resta anche con il BiS.')
+    expect(weakThen(chaos, [{ ...chaos, title: 'Resistenza caos a 25%' }], 'il BiS').text).toBe('Con il BiS: resistenza caos a 25%.')
+  })
+  it('tells a code of Path of Building from anything else that is pasted', () => {
+    expect(['https://pobb.in/abc123', 'eN' + 'aZ09-_'.repeat(90)].map(looksLikeBuild)).toEqual([true, true])
+    expect(['Rarity: RARE\nEagle Turn\nUnset Ring', 'https://www.pathofexile.com/trade2/search', 'ciao', ''].map(looksLikeBuild)).toEqual([false, false, false, false])
+  })
+})
+
+describe('the scale of a chart', () => {
+  it('keeps a line that does not move in the middle', () => {
+    const t = ticks(201_700, 201_700, 4)
+    expect([t[0] < 201_700, t.at(-1)! > 201_700, t.at(-1)! < 250_000]).toEqual([true, true, true])
+    expect(ticks(0, 0)[0]).toBe(0)
   })
 })

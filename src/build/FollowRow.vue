@@ -8,7 +8,7 @@ import Chips from '../ui/Chips.vue'
 import Impact from '../ui/Impact.vue'
 import ItemCard from '../ui/ItemCard.vue'
 import TradeLink from '../ui/TradeLink.vue'
-import { brings, itemName, mend, setName, slotName } from '../why.ts'
+import { brings, itemName, mend, setName, slotInText, slotName } from '../why.ts'
 import { useAsk, useBuild } from './store.ts'
 import WornCard from './WornCard.vue'
 
@@ -46,12 +46,12 @@ const brief = computed(() => {
   <li class="fr" :class="{ open }">
     <button class="head" :aria-expanded="open" @click="open = !open">
       <span class="n" :class="{ none: !n }">{{ n ?? '' }}</span>
-      <span class="pics"><Art v-if="s.mine" :game="b.game" :name="s.mine.name" :base="s.mine.base" :size="38" /><span v-else class="hole" aria-hidden="true" /><span class="muted" aria-hidden="true">→</span><Art v-if="s.theirs" :game="b.game" :name="s.theirs.name" :base="s.theirs.base" :size="38" /><span v-else class="hole" aria-hidden="true" /></span>
+      <span class="pics"><Art v-if="s.mine" :game="b.game" :name="s.mine.name" :base="s.mine.base" :rarity="s.mine.rarity" :size="38" /><span v-else class="hole" aria-hidden="true" /><span class="muted" aria-hidden="true">→</span><Art v-if="s.theirs" :game="b.game" :name="s.theirs.name" :base="s.theirs.base" :rarity="s.theirs.rarity" :size="38" /><span v-else class="hole" aria-hidden="true" /></span>
       <span class="what"><span class="muted small">{{ name }}</span><span><span v-if="s.theirs" class="name" :class="`r-${s.theirs.rarity}`">{{ itemName(s.theirs) }}</span><span v-if="!s.same" class="muted small for">{{ s.mine ? `al posto di ${itemName(s.mine)}` : 'al posto di niente' }}</span></span><span v-if="brief" class="small" :class="s.same || s.from ? 'up' : s.holds && s.holds.why !== 'copies' || early || counts && c?.problems.length ? 'warn' : 'muted'">{{ brief }}</span></span>
       <Chips v-if="counts && c" :c="c" />
     </button>
     <div v-if="open" class="stack body">
-      <p v-if="s.holds" class="notice"><b>{{ s.holds.item }} {{ HOLDS[s.holds.why](skill) }}.</b> <template v-if="s.from || s.holds.why === 'copies'">Non buttarla: funziona anche dall'altro set di armi.</template><template v-else-if="instead">Da loro lo fa {{ instead.theirs!.name }} ({{ slotName(instead.slot, instead.theirs).toLowerCase() }}): mettilo prima, poi cambia questo.</template><template v-else>Path of Building non lo conta: se lo togli, il danno non parte più.</template></p>
+      <p v-if="s.holds" class="notice"><b>{{ s.holds.item }} {{ HOLDS[s.holds.why](skill) }}.</b> <template v-if="s.from || s.holds.why === 'copies'">Non buttarla: funziona anche dall'altro set di armi.</template><template v-else-if="instead">Da loro lo fa {{ instead.theirs!.name }} ({{ slotInText(instead.slot, instead.theirs) }}): mettilo prima, poi cambia questo.</template><template v-else>Path of Building non lo conta: se lo togli, il danno non parte più.</template></p>
       <p v-if="s.brings && !s.holds" class="notice ok"><b>{{ s.brings.item }} {{ HOLDS[s.brings.why](skill) }}</b>{{ s.brings.why === 'skill' ? '' : ': è un pezzo su cui si regge la loro build' }}.</p>
       <p v-if="early" class="notice">Lo puoi mettere dal livello {{ early }}: tu sei al {{ b.summary.value!.level }}.</p>
       <p v-if="counts && c?.problems.length" class="notice"><b>Prima di metterlo:</b> {{ mend(c.problems, b.goal.value, s.slot) }}.</p>

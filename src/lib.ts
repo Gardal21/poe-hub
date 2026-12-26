@@ -56,7 +56,8 @@ export function farmStats(all: Session[], league: string): FarmStats | null {
 
 /** Round axis ticks covering [min, max]. */
 export function ticks(min: number, max: number, count = 5) {
-  if (max <= min) max = min + (Math.abs(min) || 1)
+  // nothing moves: the line in the middle, not along the bottom of a scale up to twice as much
+  if (max <= min) { const room = Math.abs(min) / 10; max = min + (room || 1); min -= room }
   const raw = (max - min) / count, mag = 10 ** Math.floor(Math.log10(raw))
   const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw)!
   const out: number[] = []

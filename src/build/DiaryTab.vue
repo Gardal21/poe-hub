@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { DiaryChange, DiaryEntry } from '../../shared/types.ts'
 import LineChart from '../LineChart.vue'
-import { api, change, short, tone, when } from '../lib.ts'
+import { api, change, tone, when } from '../lib.ts'
 import Board from '../ui/Board.vue'
 import { STATS, effects, show, slotName } from '../why.ts'
 import { useAsk, useBuild } from './store.ts'
@@ -63,7 +63,6 @@ const PANELS = [{ id: 'log', title: 'Cosa è cambiato', w: 7 }, { id: 'trend', t
       <template v-else>
         <LineChart :lines="[{ key: metric, label: STATS[metric].t, role: 'main', points }]" :min-x="0" :max-x="old.length - 1" :height="220" :x-label="x => `${when(old[x].at)}: ${old[x].title}`" :x-ticks="[{ x: 0, t: 'Inizio' }, { x: old.length - 1, t: 'Oggi' }]" :format="n => show(metric, n)" :title="`${STATS[metric].t} nel tempo`" dots />
         <table><thead><tr><th>Dall'inizio</th><th class="num">Prima</th><th class="num">Oggi</th></tr></thead><tbody><tr v-for="m in METRICS" :key="m"><td>{{ STATS[m].t }}</td><td class="num muted">{{ show(m, first.profile[m] ?? 0) }}</td><td class="num">{{ show(m, latest.profile[m] ?? 0) }}</td></tr></tbody></table>
-        <p class="muted small">Danno: da {{ short(first.profile.DPS) }} a {{ short(latest.profile.DPS) }}.</p>
       </template>
     </template>
   </Board>

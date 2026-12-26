@@ -13,7 +13,12 @@ const busy = new Map<string, Promise<string | null>>()
  * from RePoE, kept on this computer and used only here.
  */
 export async function artFile(g: Game, name: string): Promise<string | null> {
-  const art = gameData(g)?.art?.[name]
+  const art = gameData(g)?.art?.[name], own = await stored(g, art)
+  // some new supports have no picture there yet: the plain stone of a support tells more than nothing
+  return own ?? (g === 'poe2' && /Support\//.test(art ?? '') ? stored(g, BLANK) : null)
+}
+const BLANK = 'Art/2DArt/SkillIcons/Support/4k/BlankWhiteSupport'
+async function stored(g: Game, art?: string): Promise<string | null> {
   if (!art || !/^[\w /'&.,-]+$/.test(art) || art.includes('..')) return null
   const file = path.join(DIR, g, `${art}.webp`)
   if (!file.startsWith(DIR + path.sep)) return null

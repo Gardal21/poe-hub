@@ -7,7 +7,7 @@ import Art from '../ui/Art.vue'
 import Board from '../ui/Board.vue'
 import Impact from '../ui/Impact.vue'
 import ItemCard from '../ui/ItemCard.vue'
-import { afterStep, isGoal, itemName, mend, slotName, verdict } from '../why.ts'
+import { afterStep, isGoal, itemName, mend, slotInText, slotName, verdict } from '../why.ts'
 import { isUnique } from '../../shared/slots.ts'
 import TradeLink from '../ui/TradeLink.vue'
 import Wait from '../ui/Wait.vue'
@@ -29,7 +29,7 @@ const seen = useAsk(() => [b.revision.value, b.said.value], () => (b.entry.value
 const perDiv = (u: Upgrade) => (u.price && u.change && u.change.score > 0 ? u.change.score / u.price : null)
 const sorted = computed(() => [...seen.data.value ?? []].sort((x, y) => (perDiv(y) ?? -1e9) - (perDiv(x) ?? -1e9) || (y.change?.score ?? -1e9) - (x.change?.score ?? -1e9)))
 const upd = (path: string, body: object) => b.run(async () => { await api(path, body); seen.data.value = await api<Upgrade[]>(`/upgrades?build=${b.entry.value!.id}`) })
-const PANELS = [{ id: 'steps', title: 'Dal tuo equipaggiamento al BiS, un pezzo alla volta', w: 8 }, { id: 'curve', title: 'Dove ti porta', w: 4 }, { id: 'seen', title: 'Item che stai valutando', w: 12 }]
+const PANELS = [{ id: 'steps', title: 'Dal tuo equipaggiamento al BiS, un pezzo alla volta', w: 8 }, { id: 'curve', title: 'Dove ti porta', w: 4, beside: 'steps' }, { id: 'seen', title: 'Item che stai valutando', w: 12 }]
 const openSeen = ref(0)
 </script>
 
@@ -45,7 +45,7 @@ const openSeen = ref(0)
           <li v-for="(s, i) in steps" :key="s.slot" :class="{ open: open === i }">
             <button class="head" :aria-expanded="open === i" @click="open = open === i ? -1 : i">
               <span class="n">{{ i + 1 }}</span>
-              <Art :game="b.game" :name="s.item.name" :base="s.item.base" :size="46" />
+              <Art :game="b.game" :name="s.item.name" :base="s.item.base" :rarity="s.item.rarity" :size="46" />
               <span class="what"><span class="muted small">{{ slotName(s.slot, s.item) }}<template v-if="s.onlyRunes">, cambia solo le rune</template></span><span class="name" :class="`r-${s.item.rarity}`">{{ itemName(s.item) }}</span></span>
               <span class="chips"><span class="tag" :class="tone(s.dps)">{{ change(s.dps) }} danno</span><span class="tag" :class="tone(s.ehp)">{{ change(s.ehp) }} soprav.</span><span v-if="s.problems.length || s.together" class="tag warn">{{ s.together ? 'in coppia' : 'attenzione' }}</span></span>
             </button>
@@ -53,7 +53,7 @@ const openSeen = ref(0)
             <div v-else class="stack body">
               <Impact :c="s" />
               <p class="next"><b>Prossimo passo.</b> {{ afterStep(b.path.value, i) }}</p>
-              <p v-if="s.moves" class="notice ok"><b>{{ s.moves.item.name }} non si butta:</b> passa allo slot {{ slotName(s.moves.slot, s.moves.item).toLowerCase() }}.</p>
+              <p v-if="s.moves" class="notice ok"><b>{{ s.moves.item.name }} non si butta:</b> passa allo slot {{ slotInText(s.moves.slot, s.moves.item) }}.</p>
               <div class="pair">
                 <ItemCard :game="b.game" :item="s.item" :values="s.gives" label="Metti" small />
                 <ItemCard v-if="s.old && !s.onlyRunes" :game="b.game" :item="s.old" :values="s.loses" label="Al posto di" small />
@@ -64,7 +64,7 @@ const openSeen = ref(0)
           </li>
         </ol>
         <div v-if="steps.length > 1" class="row"><button @click="everything">Provali tutti insieme</button></div>
-        <p v-if="b.path.value?.rest.length" class="muted small">Non conviene cambiare, a questo livello: {{ b.path.value.rest.map(s => slotName(s).toLowerCase()).join(', ') }}.</p>
+        <p v-if="b.path.value?.rest.length" class="muted small">Non conviene cambiare, a questo livello: {{ b.path.value.rest.map(s => slotInText(s)).join(', ') }}.</p>
       </div>
     </template>
     <template #curve>
@@ -80,7 +80,7 @@ const openSeen = ref(0)
     </template>
     <template #seen>
       <p v-if="seen.error.value" class="notice" role="alert">{{ seen.error.value }}</p>
-      <p v-else-if="!sorted.length" class="empty">{{ seen.loading.value ? 'Calcolo…' : 'Hai trovato qualcosa sul trade? Incollalo nella pagina Item e aggiungilo: qui vedi quale rende di più per ogni divine.' }}</p>
+      <p v-else-if="!sorted.length" class="empty">{{ seen.loading.value ? 'Calcolo…' : 'Hai trovato qualcosa sul trade? Copialo e premi Ctrl+V in questa pagina, oppure usa «Hai trovato altro?» accanto al pezzo, e tienilo da parte: qui vedi quale rende di più per ogni divine.' }}</p>
       <template v-else>
         <p class="muted small">Provati al posto di quello che indossi oggi. Scrivi il prezzo: in cima va quello che migliora di più la build per ogni divine. <a :href="`#${b.game}/item`">Confrontane due tra loro</a></p>
         <div class="scroll"><table>

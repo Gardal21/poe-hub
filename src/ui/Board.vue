@@ -2,7 +2,7 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
 /** `w` is the width in twelfths of the page, `h` a fixed height in pixels (the content scrolls); without it the panel grows. */
-export interface PanelDef { id: string; title: string; w: number; h?: number }
+export interface PanelDef { id: string; title: string; w: number; h?: number; /** stays in sight while the long panel with this id scrolls past */ beside?: string }
 interface Saved { id: string; w?: number; h?: number | null; closed?: boolean; hidden?: boolean }
 
 const props = defineProps<{ id: string; panels: PanelDef[] }>()
@@ -65,6 +65,9 @@ const grid = ref<HTMLElement>()
 const seen = new ResizeObserver(entries => { for (const e of entries) { const el = e.target as HTMLElement; spans[el.dataset.panel!] = Math.ceil((el.offsetHeight + GAP) / ROW) } })
 const observe = () => nextTick(() => { seen.disconnect(); grid.value?.querySelectorAll<HTMLElement>(':scope > section').forEach(el => seen.observe(el)) })
 watch(() => shown.value.map(p => p.id).join(), observe)
+
+/** Takes the whole height of the panel it stays beside, and slides along it; not when it is wider than what is left there. */
+const along = (p: PanelDef & { closed: boolean }) => { const q = p.beside && !p.closed ? shown.value.find(x => x.id === p.beside) : undefined; return q && q.w + p.w <= 12 && !q.closed && (spans[q.id] ?? 0) > (spans[p.id] ?? 0) ? spans[q.id] : 0 }
 
 // ---- moving and resizing by hand
 const drag = ref<{ id: string; over: string | null; after: boolean } | null>(null)
@@ -132,8 +135,8 @@ const WIDTHS = [[4, '⅓'], [6, '½'], [8, '⅔'], [12, 'Intera']] as const
     <div ref="grid" class="board" :class="{ dragging: drag }">
       <section
         v-for="p in shown" :key="p.id" class="panel" :data-panel="p.id" :aria-label="p.title"
-        :class="{ moved: drag?.id === p.id, before: drag?.over === p.id && !drag.after, after: drag?.over === p.id && drag.after, closed: p.closed }"
-        :style="{ '--w': p.w, '--span': spans[p.id] ?? 60, '--i': shown.indexOf(p), viewTransitionName: gliding ? `p-${id}-${p.id}` : undefined }"
+        :class="{ moved: drag?.id === p.id, before: drag?.over === p.id && !drag.after, after: drag?.over === p.id && drag.after, closed: p.closed, along: along(p) }"
+        :style="{ '--w': p.w, '--span': along(p) || (spans[p.id] ?? 60), '--i': shown.indexOf(p), viewTransitionName: gliding ? `p-${id}-${p.id}` : undefined }"
       >
         <header>
           <h2 title="Trascina per spostare" @pointerdown="startDrag($event, p.id)"><span class="grip" aria-hidden="true" />{{ p.title }}</h2>
@@ -162,6 +165,7 @@ const WIDTHS = [[4, '⅓'], [6, '½'], [8, '⅔'], [12, 'Intera']] as const
 .board { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 4px; grid-auto-flow: row dense; column-gap: 16px; }
 .panel { position: relative; grid-column: span var(--w); grid-row: span var(--span); align-self: start; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .panel > header { display: flex; align-items: center; gap: .35rem; min-height: 46px; padding: .35rem .5rem .35rem .9rem; border-bottom: 1px solid var(--line); }
+.panel.along { position: sticky; top: 14px; max-height: calc(100vh - 28px); overflow: auto; }
 .panel { animation: rise .28s cubic-bezier(.2, .8, .3, 1) backwards; animation-delay: calc(min(var(--i), 6) * 22ms); }
 .panel.closed > header { border-bottom-color: transparent; }
 h2 { flex: 1; min-width: 0; font: 600 1rem/1.25 var(--display); font-stretch: 88%; letter-spacing: .01em; cursor: grab; touch-action: none; user-select: none; display: flex; align-items: center; gap: .55rem; padding: .3rem 0; }
@@ -178,7 +182,7 @@ h2:hover .grip { opacity: .9; }
 .before::before, .after::before { content: ''; position: absolute; inset-block: 0; width: 3px; border-radius: 2px; background: var(--accent); }
 .before::before { left: -10px; } .after::before { right: -10px; }
 @media (max-width: 900px) {
-  .board { grid-auto-rows: auto; row-gap: 14px; } .panel { grid-column: 1 / -1; grid-row: auto; } .corner { display: none; }
+  .board { grid-auto-rows: auto; row-gap: 14px; } .panel { grid-column: 1 / -1; grid-row: auto; } .panel.along { position: relative; top: 0; max-height: none; overflow: visible; } .corner { display: none; }
   h2 { cursor: default; touch-action: auto; pointer-events: none; } .grip { display: none; }
 }
 </style>

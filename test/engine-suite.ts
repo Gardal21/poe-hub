@@ -4,7 +4,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { forget } from '../server/answers.ts'
-import { addBuild, buildSummary as summaryOf, chooseVersion, getBuild, loaded, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, listBuilds, listGear, listUpgrades, run, saveUpgrade, treeFrom } from '../server/builds.ts'
+import { addBuild, buildSummary as summaryOf, chooseVersion, getBuild, loaded, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, listBuilds, listGear, listUpgrades, readGear, run, saveUpgrade, treeFrom } from '../server/builds.ts'
 import { db } from '../server/db.ts'
 import { change, changedCode, editDiary, listDiary, restore } from '../server/diary.ts'
 import { askBuild, engineInfo, stopEngine, study } from '../server/engine.ts'
@@ -99,6 +99,8 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     expect(kept).toHaveLength(1)
     expect(kept[0].slot).toBe('Ring 1')
     expect(kept[0].mods.length).toBeGreaterThan(1)
+    expect(await readGear({ build: id, raw: ring })).toMatchObject({ item: { base: kept[0].item.base }, mods: kept[0].mods })
+    await expect(readGear({ build: id, raw: 'niente' })).rejects.toThrow('Non riconosco')
     for (const u of await listUpgrades(id)) deleteUpgrade(u.id)
   }, 60_000)
   it.skipIf(!has)('converts into a copy and keeps the original', async () => {

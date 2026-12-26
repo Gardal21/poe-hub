@@ -198,7 +198,7 @@ end
 
 -- what a player looks at when an item changes; the names are PoB's own
 local KEYS = {}
-for k in ([[TotalDPS IgniteDPS PoisonDPS BleedDPS TotalDot Speed CritChance CritMultiplier HitChance AreaOfEffectRadiusMetres ProjectileCount ManaCost ManaPerSecondCost
+for k in ([[TotalDPS IgniteDPS PoisonDPS BleedDPS TotalDot Speed CritChance CritMultiplier HitChance AreaOfEffectRadiusMetres ProjectileCount ManaCost ManaPerSecondCost LifePerSecondCost
 	TotalEHP PhysicalMaximumHitTaken FireMaximumHitTaken ColdMaximumHitTaken LightningMaximumHitTaken ChaosMaximumHitTaken
 	Life EnergyShield Ward Mana Armour Evasion PhysicalDamageReduction EvadeChance MeleeEvadeChance DeflectChance EffectiveBlockChance EffectiveSpellBlockChance EffectiveSpellSuppressionChance
 	FireResist ColdResist LightningResist ChaosResist FireResistOverCap ColdResistOverCap LightningResistOverCap ChaosResistOverCap MissingFireResist MissingColdResist MissingLightningResist MissingChaosResist
@@ -238,6 +238,10 @@ end
 -- more than any damage in its place. One item alone may leave a gap that the others fill: it costs less, and it is told.
 local CAP = { set = 10, item = 1.5 }
 local FULL = { res = CAP.item, chaos = 0.15, attr = 2, spirit = 1.5, mana = 0.5 }
+-- PoE 2: attacks that empty the mana in a couple of seconds are damage only on paper. Eight seconds are enough for a flask to
+-- do the rest; every time the mana lasts half as long costs as much as losing about a fifth of the damage. What is paid with
+-- life has to last longer, because life is also what keeps the character standing: moving the cost there is no way out.
+local LASTS, LIFE_LASTS, THIRST = 8, 40, 18
 local function worth(p, w, cost)
 	cost = cost or FULL
 	local function ln(v) return 100 * math.log(m_max(v, 1)) end
@@ -257,6 +261,11 @@ local function worth(p, w, cost)
 	end
 	if p.immune == 0 then v = v - cost.chaos * p.MissingChaosResist end
 	v = v - cost.attr * (p.LackStr + p.LackDex + p.LackInt) - cost.spirit * m_max(p.LackSpirit - spiritAllowed, 0) - cost.mana * p.LackMana
+	if isPoe2 then
+		local function thirst(net, pool, lasts) return net > 0 and THIRST * math.log(m_max(lasts * net / m_max(pool, 1), 1)) or 0 end
+		v = v - thirst(p.ManaPerSecondCost - p.ManaRegenRecovery - p.ManaLeechGainRate, p.Mana, LASTS)
+		v = v - thirst(p.LifePerSecondCost - p.LifeRegenRecovery - p.LifeLeechGainRate, p.Life, LIFE_LASTS)
+	end
 	-- the same sum done in another order differs in the last digits
 	return math.floor(v * 1e6 + 0.5) / 1e6
 end
@@ -2465,9 +2474,10 @@ end
 -- so that whoever asks something quick in the meantime does not wait for the end.
 local function inParts(q, list, each)
 	local began = os.clock()
-	for i = q.from or 1, #list do
+	local step = q.step or 1
+	for i = q.from or 1, #list, step do
 		each(list[i])
-		if q.budget and i < #list and os.clock() - began > q.budget then return i + 1 end
+		if q.budget and i + step <= #list and os.clock() - began > q.budget then return i + step end
 	end
 end
 -- the best anoint for an amulet; `allowed` holds the oils that can be paid for
@@ -3331,8 +3341,8 @@ function commands.supports(q)
 		d.text = gemText(gemInstance(g))
 		return d
 	end
-	local list, fitting = {}, {}
-	for _, g in pairs(data.gems) do
+	local list, fitting, fit = {}, {}, {}
+	for id, g in ordered(data.gems, true) do
 		local e = g.grantedEffect
 		-- supports that trigger the skill change how it is played: their numbers do not compare
 		local trigger = e and (e.isTrigger or g.name:find("^Cast "))
@@ -3342,13 +3352,27 @@ function commands.supports(q)
 			for _, skill in ipairs(group.displaySkillList) do
 				if calcLib.canGrantedEffectSupportActiveSkill(e, skill) then
 					fitting[g.name] = g
-					-- another step of a support already there takes its place
-					local d = try(families[plainName(g.name)] or #group.gemList + 1, gemInstance(g), g.name)
-					if d then d.gem = g; t_insert(list, d) end
+					t_insert(fit, { id = id, gem = g })
 					break
 				end
 			end
 		end
+	end
+	-- another step of a support already there takes its place
+	local function added(g) return try(families[plainName(g.name)] or #group.gemList + 1, gemInstance(g), g.name) end
+	-- `scan`: only how much each one is worth, a bit at a time; `known`: what the scan has found, to be ranked and told in full
+	if q.scan then
+		local next = inParts(q, fit, function(c)
+			local d = added(c.gem)
+			if d then t_insert(list, { id = c.id, score = d.score, dps = d.dps, paper = d.paper, cost = d.cost, share = d.share }) end
+		end)
+		return { found = list, next = next }
+	end
+	local known = {}
+	for _, d in ipairs(q.known or {}) do known[d.id] = d end
+	for _, c in ipairs(fit) do
+		local d = q.known and known[c.id] or not q.known and added(c.gem)
+		if d then d.gem = c.gem; t_insert(list, d) end
 	end
 	t_sort(list, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.gem.name < b.gem.name end)
 	local add, swap, skip, useful, seen = {}, {}, {}, {}, {}
@@ -3359,6 +3383,7 @@ function commands.supports(q)
 			seen[family] = true
 			local step = families[family]
 			d.gem = nil
+			if not d.p then d = added(g) end
 			if step then d.replaces = group.gemList[step].gemData.name end
 			t_insert(add, finish(before, describe(d, g)))
 			local best

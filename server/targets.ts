@@ -6,7 +6,7 @@ import type { BuildPath, Target, TargetState, Tier } from '../shared/types.ts'
 import { type Row, getBuild, loaded, prefsOf } from './builds.ts'
 import { ROOT } from './config.ts'
 import { db } from './db.ts'
-import { answered, remember } from './answers.ts'
+import { answer } from './answers.ts'
 import { askBuild, solve } from './engine.ts'
 import { BadRequest } from './errors.ts'
 import { market } from './market.ts'
@@ -28,7 +28,7 @@ export const affordable = (rows: { name: string; priceDiv: number }[], tier: Tie
 const chase = (g: 'poe1' | 'poe2'): string[] => JSON.parse(fs.readFileSync(path.join(ROOT, 'chase.json'), 'utf8'))[g]
 
 /** Grows when the search changes so much that the sets found before are worth looking for again. */
-const SEARCH = 6
+const SEARCH = 7
 /** What the target depends on: tree, gems, options, choices and the builds to learn from, but not the gear worn. */
 export function core(row: Row, xml: string) {
   const parts = ['Build', 'Tree', 'Skills', 'Config'].map(tag => xml.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '')
@@ -79,9 +79,11 @@ export async function findTarget(b: any) {
     const best = all.reduce((a, b) => (b.value > a.value ? b : a))
     db.prepare('INSERT OR REPLACE INTO targets (build_id, tier, made_at, core, result) VALUES (?, ?, ?, ?, ?)').run(row.id, name, new Date().toISOString(), key, JSON.stringify(best))
     share(1)
+    // the order of the changes is the first thing the page shows
+    void targetPath(row.id, name).catch(() => {})
   }
-  // half the processor at most
-  const queue = names.flatMap(name => ways.map(plain => ({ name, plain }))), parts: Record<string, number> = {}, lanes = Math.max(1, Math.min(3, Math.floor(os.cpus().length / 2) - 1))
+  // half the processor at most, and only what fits in the free memory: each takes some 700 MB
+  const queue = names.flatMap(name => ways.map(plain => ({ name, plain }))), parts: Record<string, number> = {}, lanes = Math.max(1, Math.min(3, Math.floor(os.availableParallelism() / 2), Math.floor(os.freemem() / 1e9) - 1))
   const lane = async () => { for (let n; (n = queue.shift());) await one(n) }
   Promise.all(Array.from({ length: lanes }, lane)).then(() => jobs.delete(row.id), e => {
     if (job.stop.signal.aborted) return
@@ -102,6 +104,5 @@ export function targetItems(id: number, tier: unknown) {
 /** What to change first, from the gear worn today to the target. */
 export async function targetPath(id: unknown, tier: unknown, signal?: AbortSignal): Promise<BuildPath> {
   const row = getBuild(id), l = loaded(row), items = targetItems(row.id, tier)
-  const key = [l.key, 'path', String(row.weight), JSON.stringify(items)]
-  return (answered(row.game, key) as BuildPath | null) ?? remember(row.game, key, await askBuild(row.game, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }, { signal }))
+  return answer(row.game, [l.key, 'path', String(row.weight), JSON.stringify(items)], signal, signal => askBuild(row.game, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }, { signal, long: true }))
 }

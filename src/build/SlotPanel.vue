@@ -11,7 +11,7 @@ import ItemCard from '../ui/ItemCard.vue'
 import { craftRequest } from '../ui/request.ts'
 import TradeLink from '../ui/TradeLink.vue'
 import Wait from '../ui/Wait.vue'
-import { afterStep, isGoal, itemName, mend, setName, slotName } from '../why.ts'
+import { afterStep, isGoal, itemName, mend, setName, slotInText, slotName } from '../why.ts'
 import Choice from './Choice.vue'
 import FoundHere from './FoundHere.vue'
 import Others from './Others.vue'
@@ -102,7 +102,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
     <template v-if="other">
       <p class="muted">Il calcolo riguarda {{ b.summary.value?.skill }}, che usi con il set {{ mainSet }}: quello che metti qui non cambia danno e sopravvivenza. {{ from.length ? `Da qui usi ${from.join(', ')}.` : 'Serve per le abilità che lanci da qui: usandone una il gioco cambia arma da solo, e torna indietro quando riprendi quella principale.' }}</p>
       <template v-if="arrives">
-        <p class="notice ok">È il pezzo che hai già: passa qui dallo slot {{ slotName(arrives.from, goal!.item).toLowerCase() }}.<template v-if="granted && arrives.reason"> Continua a dare {{ granted }}, e nel set {{ mainSet }} si libera il posto per un'arma che faccia danno.</template><template v-else> Una qualunque va bene: serve solo ad accompagnare l'arma.</template></p>
+        <p class="notice ok">È il pezzo che hai già: passa qui dallo slot {{ slotInText(arrives.from, goal!.item) }}.<template v-if="granted && arrives.reason"> Continua a dare {{ granted }}, e nel set {{ mainSet }} si libera il posto per un'arma che faccia danno.</template><template v-else> Una qualunque va bene: serve solo ad accompagnare l'arma.</template></p>
         <p v-for="l in arrives.lost ?? []" :key="l.skill" class="notice"><b>Cosa perdi:</b> {{ l.skill }} vuole {{ asked(l.asks) }}, quindi da questo set non la usi più. Se ci tieni, apri lo slot dell'arma e scegli «resta qui».</p>
         <ItemCard :game="game" :item="goal!.item" label="Cosa ci va nel BiS" />
         <p v-if="arrives.out" class="muted small">Escono {{ arrives.out.join(' e ') }}.</p>
@@ -129,7 +129,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
           </div>
           <Wait v-else-if="alone.loading.value" :rows="3">Provo il pezzo sulla build…</Wait>
           <p v-if="goal.runes" class="small">È il pezzo che hai già: cambia solo le rune.</p>
-          <p v-if="inPath && b.path.value" class="next"><b>Prossimo passo.</b> {{ step === 0 ? 'È il primo pezzo da cambiare.' : `È il passo ${step + 1} di ${b.path.value.steps.length}: prima conviene ${slotName(b.path.value.steps[0].slot, b.path.value.steps[0].item).toLowerCase()}.` }} {{ afterStep(b.path.value, step) }}</p>
+          <p v-if="inPath && b.path.value" class="next"><b>Prossimo passo.</b> {{ step === 0 ? 'È il primo pezzo da cambiare.' : `È il passo ${step + 1} di ${b.path.value.steps.length}: prima conviene ${slotInText(b.path.value.steps[0].slot, b.path.value.steps[0].item)}.` }} {{ afterStep(b.path.value, step) }}</p>
           <div class="row">
             <TradeLink v-if="!goal.runes" primary :game="game" :league="league" :item="goal.item" :wish="goal.valuable" />
             <button :aria-pressed="trying(goal.raw)" @click="tryIt(goal.raw, goal.item)">{{ trying(goal.raw) ? 'In prova' : 'Provalo' }}</button>
@@ -165,7 +165,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
         <ul v-else class="list uniques" :class="{ stale: uniques.loading.value }">
           <li v-for="u in uniques.data.value?.list" :key="u.item.name + u.item.base">
             <button class="line" :aria-expanded="open === u.item.name" @click="open = open === u.item.name ? '' : u.item.name">
-              <Art :game="game" :name="u.item.name" :base="u.item.base" :size="40" />
+              <Art :game="game" :name="u.item.name" :base="u.item.base" :rarity="u.item.rarity" :size="40" />
               <span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.owned ? 'lo indossi, qui con roll medi' : u.item.base }}<template v-if="isChase(u.item.name)">, di solito molto caro</template></span><span v-if="u.others" class="small block warn">{{ u.item.price }}</span></span>
               <span class="chips"><span class="tag" :class="tone(u.dps)">{{ change(u.dps) }} danno</span><span class="tag" :class="tone(u.ehp)">{{ change(u.ehp) }} soprav.</span></span>
             </button>
