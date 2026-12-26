@@ -140,7 +140,11 @@ export interface Diff { k: string; a: number; b: number }
 export interface Change { dps: number; ehp: number; life: number; es: number; problems: string[]; score: number; diff: Diff[] }
 /** What one line of an item brings: the build with it against the same item without it. */
 export interface LineValue { text: string; unknown?: boolean; dps?: number; ehp?: number; score?: number; diff?: Diff[]; needed?: string[]; /** the build has no use for it: the damage it asks for, or "crit" */ asks?: string }
-export interface SlotChange extends Change { slot: string; replaces?: string; gives?: LineValue[]; loses?: LineValue[] }
+/** Something the build still lacks with an item on: `n` is how much. */
+export interface Gap { k: string; n: number; text: string }
+export interface SlotChange extends Change { slot: string; replaces?: string; /** taken from what is worn, to judge it as it will be worn */ kept?: string[]
+  /** like the score, without counting what is missing: that is in `gaps` */
+  strength: number; gaps?: Gap[]; gives?: LineValue[]; loses?: LineValue[] }
 export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; /** made for another kind of build */ others?: boolean; gives: LineValue[] }
 export interface BaseChoice { name: string; type: string; subType?: string; level: number; score?: number }
 /** A modifier or, when type is Rune, a rune. `key` is the one the crafting page uses. */
@@ -322,6 +326,11 @@ export interface TrialPart extends Change { slot?: string; group?: number; item?
 export interface TrialResult { total: Change; before: Profile; after: Profile; parts: TrialPart[] }
 export interface GemInfo { name: string; support: boolean; color?: number; about?: string; level: number; tags?: string }
 
+/**
+ * An item read from a text copied anywhere, written again the way the game does. `price` is what the seller asks, in divine
+ * orbs when the market knows the currency; `unknown` are the lines nobody could make sense of.
+ */
+export interface FoundItem { raw: string; name: string; base: string; rarity: string; price?: { text: string; div: number | null }; unknown: string[] }
 export interface Compared { error?: string; item?: BuildItem; slots?: SlotChange[] }
 export interface Upgrade { id: number; slot: string; name: string; raw: string; price: number | null; item?: BuildItem; change: SlotChange | null }
 

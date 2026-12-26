@@ -70,6 +70,12 @@ function find(list: Map<string, string[]> | undefined, line: string, gear?: Buil
   }
   return null
 }
+/** Whether the site has a modifier written like this, wherever it comes from. */
+export function isMod(g: Game, line: string) {
+  if (/#/.test(line) || !/\p{L}{2}/u.test(line)) return false
+  const all = stats(g)
+  return ['explicit', 'implicit', 'enchant', 'rune', 'desecrated', 'fractured', 'crafted', 'skill'].some(k => find(all.get(k), line))
+}
 /** The value the site compares: the average when a line has more than one. */
 function valueOf(line: string | undefined, which: number[], sign: number) {
   const all = [...(line ?? '').matchAll(/[+-]?\d+(?:\.\d+)?/g)].map(m => Number(m[0])), some = which.map(i => all[i])

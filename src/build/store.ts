@@ -1,5 +1,5 @@
 import { computed, inject, onActivated, onDeactivated, onScopeDispose, onUnmounted, provide, ref, shallowRef, watch, type InjectionKey } from 'vue'
-import type { BuildEntry, BuildPath, BuildSummary, Compared, Game, GameState, PathStep, RefsState, TargetState, Tier } from '../../shared/types.ts'
+import type { BuildEntry, BuildPath, BuildSummary, Compared, FoundItem, Game, GameState, PathStep, RefsState, TargetState, Tier } from '../../shared/types.ts'
 import { api, type ApiOptions } from '../lib.ts'
 import { createDraft } from './draft.ts'
 import { createTrial } from './trial.ts'
@@ -9,6 +9,9 @@ export const TIERS: { id: Tier; t: string; about: string }[] = [
   { id: 'buono', t: 'Buono', about: 'rari con 5 mod utili di tier 2, rune fino a 1,5 divine, niente unici da collezione' },
   { id: 'massimo', t: 'Massimo', about: 'rari con 6 mod utili di tier 1, qualsiasi unico, rune fino a 10 divine' },
 ]
+
+/** What was pasted for each slot of each build, until the page is closed: what is worth keeping goes among the upgrades. */
+export const found = shallowRef<Record<string, FoundItem[]>>({})
 
 /** The build being looked at, its target gear and the way there: shared by every page of the build section and by the home page. */
 export function createBuild(game: Game, state: () => GameState) {
@@ -90,7 +93,7 @@ export function createBuild(game: Game, state: () => GameState) {
   const edit = (body: object) => run(async () => { await api('/builds/edit', { id: entry.value!.id, ...body }); await reload() })
   /** Changes the build kept in the hub; the diary writes it down. */
   const apply = (body: object, done: string) => run(async () => { await api('/build/change', { id: entry.value!.id, ...body }); await reload(); said.value = `${done} Il cambio è nel diario.` })
-  const save = (slot: string, name: string, raw: string) => run(async () => { await api('/upgrades', { buildId: entry.value!.id, slot, name, raw }); said.value = `${name} è tra gli item da valutare, nella pagina Upgrade.` })
+  const save = (slot: string, name: string, raw: string, price?: number | null) => run(async () => { await api('/upgrades', { buildId: entry.value!.id, slot, name, raw, price }); said.value = `${name} è tra gli item da valutare, nella pagina Upgrade.` })
   const prefs = (change: Partial<BuildEntry['prefs']>) => edit({ prefs: { ...entry.value!.prefs, ...change } })
 
   const trial = createTrial({ entry, summary, revision, ask })

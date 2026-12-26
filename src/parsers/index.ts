@@ -76,6 +76,12 @@ export async function parseItem(game: Game, text: string): Promise<Item> {
   return toItem(res.value)
 }
 
+/** An item the readers cannot make out, known only by its name and base: enough to try it on a build. */
+export const bareItem = (raw: string, i: { name: string; base: string; rarity: string }): Item => ({
+  name: i.name, base: i.base, rarity: i.rarity[0] + i.rarity.slice(1).toLowerCase(), itemLevel: Number(raw.match(/^Item Level: (\d+)/m)?.[1]) || null, quality: Number(raw.match(/^Quality[^:]*: \+?(\d+)/m)?.[1]) || null,
+  corrupted: /^(?:Twice )?Corrupted$/m.test(raw), mirrored: /^Mirrored$/m.test(raw), unidentified: /^Unidentified$/m.test(raw), needsAdvanced: true, mods: [], unknown: [], tradeStats: [], rawText: raw,
+})
+
 function toItem(it: VendorItem): Item {
   const lines = plainLines(it.rawText)
 

@@ -121,6 +121,8 @@ export function winner(c: Pick<Change, 'dps' | 'ehp' | 'score'>, a: string, b: s
   const best = c.score > 0 ? a : b, even = c.dps * c.ehp < 0 && Math.min(Math.abs(c.dps), Math.abs(c.ehp)) > 1.5
   return `Per questa build è meglio ${best}${even ? ', ma è uno scambio tra danno e sopravvivenza: dipende da cosa ti serve' : ''}.`
 }
+/** What an item was judged with, though it comes without: "l'anoint e le rune". */
+export const keptText = (kept?: string[]) => (Array.isArray(kept) && kept.length ? `Conto anche ${join(kept.map(k => (k === 'rune' ? 'le rune' : /^i/.test(k) ? `gli ${k}` : `l'${k}`)))} che hai ora: sul nuovo item vanno rimessi.` : '')
 /** Rare targets have no name of their own. */
 export const itemName = (i: { name: string; base: string }) => (i.name === 'BiS' || i.name === 'Obiettivo' ? i.base : i.name)
 export const isGoal = (i: { name: string; rarity: string }) => i.rarity === 'RARE' && (i.name === 'BiS' || i.name === 'Obiettivo')

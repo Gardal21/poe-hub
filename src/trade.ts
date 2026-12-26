@@ -16,7 +16,7 @@ const MOST = 28
 interface Filter { id: string; value?: { min?: number; max?: number; weight?: number }; disabled?: boolean }
 interface Group { type: 'and' | 'count' | 'weight'; value?: { min: number }; filters: Filter[]; disabled?: boolean }
 /** Modifiers where more is worse, or where it cannot be told: never asked for by how high they are. */
-const WORSE = /\b(?:reduced|less|slower|fewer|taken(?! from| as)|lose|requirements?|cannot|bathed|commanded|denoted|carved|commissioned|remembrancing|glorifying)\b/i
+export const WORSE = /\b(?:reduced|less|slower|fewer|taken(?! from| as)|lose|requirements?|cannot|bathed|commanded|denoted|carved|commissioned|remembrancing|glorifying)\b/i
 /** An item proposed is looked for with its own values, a tenth lower at most: enough room to see what is there. */
 export const CLOSE = .9
 const near = (v: number, ...like: number[]) => (Math.abs(v) >= 50 || like.every(Number.isInteger) ? Math.round(v) : Math.round(v * 100) / 100)

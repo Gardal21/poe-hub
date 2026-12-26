@@ -266,6 +266,17 @@ local function change(a, b, weight)
 	return { dps = pct(b.DPS, a.DPS), ehp = pct(b.TotalEHP, a.TotalEHP), life = b.Life - a.Life, es = b.EnergyShield - a.EnergyShield,
 		problems = problems(a, b), score = worth(b, weight) - worth(a, weight), p = b }
 end
+-- what is still missing with an item on, wherever it should come from: another piece can bring it, so it is told apart from
+-- how strong the item is
+local STRENGTH = { res = 0, chaos = 0.15, attr = 0, spirit = 0, mana = 0 }
+local function gapsOf(p)
+	local list = {}
+	for _, e in ipairs(CAPPED) do if p[e .. "Resist"] < 75 then t_insert(list, { k = e, n = 75 - p[e .. "Resist"], text = string.format("resistenza %s a %d%%", NAMES[e], p[e .. "Resist"]) }) end end
+	for _, a in ipairs(ATTRIBUTES) do if p["Lack" .. a] > 0 then t_insert(list, { k = a, n = p["Lack" .. a], text = string.format("mancano %d %s", math.ceil(p["Lack" .. a]), a) }) end end
+	local short = p.LackSpirit - spiritAllowed
+	if short > 0 then t_insert(list, { k = "Spirit", n = short, text = string.format("mancano %d Spirit", math.ceil(short)) }) end
+	return list
+end
 local function delta(before, o, weight) return change(before, profile(o), weight) end
 -- the full list of differences is long: only for the results that are sent
 local function finish(before, d)
@@ -467,13 +478,28 @@ local function owned(slotName)
 	local slot = build.itemsTab.slots[slotName]
 	return slot and build.itemsTab.items[original and original.slots[slotName] or slot.selItemId]
 end
--- keeps the anoint and eldritch implicits already paid for
-local function carry(item, slotName)
+-- keeps the anoint, the eldritch implicits and, in empty sockets, the runes of what is worn: an item found around is judged as it
+-- will be worn. Returns what it took from there. `bare`: without the runes, for a search that chooses its own.
+local function carry(item, slotName, bare)
+	local tab, copyFrom = build.itemsTab, build.itemsTab.CopyAnointsAndAugments or build.itemsTab.CopyAnointsAndEldritchImplicits
+	if not copyFrom then error("questa versione di PoB non sa riportare anoint e rune") end
+	local function has()
+		local runes = 0
+		for _, r in ipairs(item.runes or {}) do if r ~= "None" then runes = runes + 1 end end
+		return #(item.enchantModLines or {}), runes, #(item.implicitModLines or {})
+	end
+	local enchants, runes, implicits = has()
 	local slot = build.itemsTab.slots[slotName]
 	local now = slot.selItemId
 	slot.selItemId = original and original.slots[slotName] or now
-	pcall(function() build.itemsTab:CopyAnointsAndEldritchImplicits(item, true, false, slotName) end)
+	pcall(copyFrom, tab, item, not bare or not isPoe2, false, slotName)
 	slot.selItemId = now
+	local e, r, i = has()
+	local kept = {}
+	if e > enchants then t_insert(kept, item.type == "Amulet" and "anoint" or "enchant") end
+	if r > runes then t_insert(kept, "rune") end
+	if i ~= implicits then t_insert(kept, "impliciti dell'Exarch e dell'Eater") end
+	return kept[1] and kept or nil
 end
 
 local function output(calc, slotName, item)
@@ -1849,10 +1875,11 @@ function commands.compare(q)
 				if (not entry.slot or entry.slot == slot.slotName) and (slotShown(slot) or entry.slot and arms.spare(entry.slot)) and fits(item, slot.slotName) then
 					local old = build.itemsTab.items[slot.selItemId]
 					local candidate = newItem(item:BuildRaw())
-					if old then carry(candidate, slot.slotName) end
+					local kept = old and carry(candidate, slot.slotName) or nil
 					candidate:BuildModList()
 					local d = testItem(calc, before, slot.slotName, candidate, q.weight or 0.5)
-					d.slot, d.replaces = slot.slotName, old and nameOf(old) or nil
+					d.slot, d.replaces, d.kept = slot.slotName, old and nameOf(old) or nil, kept
+					d.strength, d.gaps = worth(d.p, q.weight or 0.5, STRENGTH) - worth(before, q.weight or 0.5, STRENGTH), gapsOf(d.p)
 					if q.explain then
 						d.gives = lineValues(calc, slot.slotName, candidate, d.p, q.weight or 0.5)
 						d.loses = old and lineValues(calc, slot.slotName, old, before, q.weight or 0.5) or nil
@@ -2162,7 +2189,7 @@ local function bestRare(calc, slotName, baseName, q, cost)
 	local cur = not q.fresh and owned(slotName) or nil
 	if cur and cur.type == base.type then
 		local copy = newItem(template)
-		carry(copy, slotName)
+		carry(copy, slotName, true)
 		if isPoe2 and copy.enchantModLines and #copy.enchantModLines > 0 or not isPoe2 then template = copy:BuildRaw() end
 	end
 	local blank = newItem(template)
