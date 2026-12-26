@@ -69,7 +69,7 @@ export class Crew {
 }
 const atlas = new Shelf(), planners = new Crew(Math.max(1, Math.min(4, os.availableParallelism() - 1)), atlas), bench = new Crew(1, atlas)
 
-const priceTable = (g: Game): PriceTable => Object.fromEntries([...pricesByName(g)].flatMap(([name, r]) => (r.price === null ? [] : [[name, r.price]])))
+export const priceTable = (g: Game): PriceTable => Object.fromEntries([...pricesByName(g)].flatMap(([name, r]) => (r.price === null ? [] : [[name, r.price]])))
 export const poolFor = (b: any): Promise<CraftPool> => craftPool(b, priceTable(asGame(b.game)))
 async function hand<T>(crew: Crew, kind: Job['kind'], b: any, signal?: AbortSignal) {
   // what has to be downloaded or read from the engine gets here first, once for all

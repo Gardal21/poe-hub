@@ -25,7 +25,7 @@ const HARVEST: [string, string[], string, number][] = [
   ['Chaos', ['chaos'], 'Vivid', 100], ['Speed', ['speed'], 'Vivid', 150], ['Critical', ['critical'], 'Primal', 150],
 ]
 /** Catalysts by the type of modifier they help, and how many bring a rare to 20% of quality: the game gives little per use on a high item level, how much is not published. */
-const CATALYSTS: [string, string[], string][] = [
+export const CATALYSTS: [string, string[], string][] = [
   ['vita', ['life'], 'Flesh Catalyst'], ['mana', ['mana'], 'Neural Catalyst'], ['difese', ['defences', 'defence'], 'Carapace Catalyst'], ['fisico', ['physical'], "Uul-Netol's Catalyst"], ['fuoco', ['fire'], "Xoph's Catalyst"],
   ['freddo', ['cold'], "Tul's Catalyst"], ['fulmine', ['lightning'], "Esh's Catalyst"], ['caos', ['chaos'], "Chayula's Catalyst"], ['attacco', ['attack'], 'Reaver Catalyst'], ['incantesimi', ['caster'], 'Sibilant Catalyst'],
   ['velocità', ['speed'], 'Skittering Catalyst'], ['attributi', ['attribute'], 'Adaptive Catalyst'], ['minion', ['minion'], 'Necrotic Catalyst'],

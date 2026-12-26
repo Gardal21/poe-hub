@@ -354,8 +354,44 @@ export interface Want { key: string; tier: number }
 export interface CraftMod { key: string; side: 'Prefix' | 'Suffix'; group: string; tier: number; level: number; affix: string; text: string[]; fractured?: boolean; crafted?: boolean; /** unveiled in PoE 1, desecrated in PoE 2: an item has one at most */ special?: boolean }
 export interface CraftItem { rarity: 0 | 1 | 2; mods: CraftMod[]; /** an influence was added to a base that had none */ influenced?: boolean; corrupted?: boolean }
 
-/** An item one already has, to start a craft from. `kept`: put aside to be judged, not worn. */
-export interface GearItem { slot: string; kept?: boolean; item: BuildItem; corrupted?: boolean; influences: string[]; mods: { text: string; side?: 'Prefix' | 'Suffix'; fractured?: boolean; crafted?: boolean; desecrated?: boolean }[] }
+/** An item one already has, to start a craft from. `kept`: put aside to be judged, not worn. `raw`: as Path of Building writes it. */
+export interface GearItem { slot: string; kept?: boolean; item: BuildItem; raw: string; corrupted?: boolean; mirrored?: boolean; unique?: boolean; influences: string[]; mods: { text: string; side?: 'Prefix' | 'Suffix'; fractured?: boolean; crafted?: boolean; desecrated?: boolean }[] }
+
+/** What a change to one item does to the build. `fixes`: what is wrong today and would no longer be. */
+export type Gain = Pick<Change, 'dps' | 'ehp' | 'score' | 'problems' | 'diff'>
+export interface ImproveStep {
+  id: string
+  /** the first four change the modifiers, and what they cost is up to the strategy: `add` in an empty place, `swap` for a weak one, `tier` the same one but better, `all` everything together */
+  kind: 'add' | 'swap' | 'tier' | 'all' | 'quality' | 'catalyst' | 'runes' | 'reroll' | 'eldritch' | 'anoint' | 'bench'
+  gain: Gain
+  gives: { side?: 'Prefix' | 'Suffix'; text: string[]; tier?: number }[]
+  /** what goes away, by its place among the modifiers of the item, or by name */
+  takes: string[]
+  /** for the strategy: what the item must have in the end */
+  wants?: Want[]
+  /** useful modifiers the strategy does not know how to make again: it may lose them */
+  risks?: string[]
+  parts?: CraftPart[]
+  /** with the best values that can come out */
+  best?: Gain
+}
+export type LineWorth = LineValue & { dps: number; ehp: number; score: number; diff: Diff[] }
+/** What can be done to an item to make it better for a build. */
+export interface Improve {
+  slot: string; slots: string[]
+  /** worn in the set of weapons the main skill does not use */
+  idle?: boolean
+  /** the item as it is now, against what is worn there today */
+  now: { dps: number; ehp: number; score: number }
+  /** what each modifier is worth to the build, in the order of the item */
+  mods: LineWorth[]
+  /** empty places: prefixes and suffixes */
+  free: [number, number]
+  steps: ImproveStep[]
+  /** the piece of the target set, when it is better than this one as it is now */
+  goal: { name: string; gain: Gain } | null
+  divPrice: number | null
+}
 
 /** An item as the strategy sees it: `good` and `bad` are indexes of the wanted modifiers. */
 export interface CraftState { rarity: 0 | 1 | 2; good: number[]; bad: number[]; prefixes: number; suffixes: number; fractured: (number | 'prefix' | 'suffix')[]; special: number | 'prefix' | 'suffix' | null; influenced: boolean; end?: 'done' | 'lost' }
@@ -371,7 +407,8 @@ export interface CraftStep {
   /** what comes out in the most common case, by the step it leads to; -1 is the finished item. `similar`: `state` is only the likeliest of several */
   then: { step: number; chance: number; state: CraftState; similar: boolean }[]
 }
-export interface CraftRoute { id: string; name: string; cost: number; unlucky: number; actions: number; steps: CraftStep[]; buy: CraftPart[] }
+/** `safe`: chance of getting there without ever losing one of the good modifiers the item in hand has already */
+export interface CraftRoute { id: string; name: string; safe?: number; cost: number; unlucky: number; actions: number; steps: CraftStep[]; buy: CraftPart[] }
 /** `more`: the other strategies, to be asked for one by one. `manual`: what the exchange does not trade, with the price typed by the user. */
 export interface CraftPlan { routes: CraftRoute[]; more: { id: string; name: string }[]; divPrice: number | null; manual: { name: string; price: number | null }[]; done: boolean }
 export interface CraftWay {

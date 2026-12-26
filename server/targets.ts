@@ -19,7 +19,10 @@ export const TIERS: Record<Tier, { tier: number; mods: number; rune: number; cha
   buono: { tier: 2, mods: 5, rune: 1.5, chase: false },
   massimo: { tier: 1, mods: 6, rune: 10, chase: true },
 }
-const asTier = (t: unknown) => { if (typeof t !== 'string' || !(t in TIERS)) throw new BadRequest('livello di spesa sconosciuto'); return t as Tier }
+export const asTier = (t: unknown) => { if (typeof t !== 'string' || !(t in TIERS)) throw new BadRequest('livello di spesa sconosciuto'); return t as Tier }
+
+/** What can go in a socket at a spending level; without prices, anything. */
+export const affordable = (rows: { name: string; priceDiv: number }[], tier: Tier) => (rows.length ? rows.filter(r => r.priceDiv <= TIERS[tier].rune).map(r => r.name) : undefined)
 
 /** Uniques that usually cost a fortune: a list kept by hand, to look at again every league. */
 const chase = (g: 'poe1' | 'poe2'): string[] => JSON.parse(fs.readFileSync(path.join(ROOT, 'chase.json'), 'utf8'))[g]
@@ -68,7 +71,7 @@ export async function findTarget(b: any) {
     const result = await solve(row.game, l, {
       cmd: 'bis', meta, plain, weight: row.weight, tier: t.tier, mods: t.mods, ilvl: 82, locks: prefs.locks,
       skip: [...prefs.skip, ...(t.chase ? [] : chase(row.game))],
-      runes: rows.length ? rows.filter(r => r.priceDiv <= t.rune).map(r => r.name) : undefined,
+      runes: affordable(rows, name),
     } as { cmd: string }, (done, text) => { share(Math.min(done, 0.99)); job.text = text }, job.stop.signal)
     if (job.stop.signal.aborted) return
     const all = found[name] = [...found[name] ?? [], result]

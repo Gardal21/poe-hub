@@ -47,7 +47,13 @@ function step(id: string, by: 1 | -1) {
 async function show(id: string) {
   const p = list.value.find(x => x.id === id)
   if (p?.closed || p?.hidden) { set(id, { closed: false, hidden: false }); await nextTick() }
-  document.querySelector(`[data-panel=${id}]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const el = document.querySelector<HTMLElement>(`[data-panel=${id}]`)
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  // panels that have just come find their place a moment later: the page goes after them
+  for (let i = 0, top = el?.offsetTop; el && i < 8; i++) {
+    await new Promise(r => setTimeout(r, 120))
+    if (el.offsetTop !== top) { top = el.offsetTop; el.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+  }
 }
 defineExpose({ show })
 const reset = () => { localStorage.removeItem(KEY); saved.value = []; closeMenus() }

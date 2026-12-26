@@ -197,7 +197,10 @@ export class Planner {
     const add = (w: Way, times: number) => { for (const [n, q] of w.parts) buy.set(n, (buy.get(n) ?? 0) + q * times); for (const s of w.apart ?? []) for (const [x, n] of s.uses) add(x, n * times) }
     for (const r of all) add(ways[r], total(r))
     const actions = all.filter(r => ways[r].id !== FRESH).reduce((n, r) => n + total(r), 0)
-    return { id, name: ROUTES[id]?.name ?? '', cost: sol.cost[start], unlucky: Math.max(sol.cost[start], sp.unlucky(sol, start, all.reduce((n, r) => n + total(r), 0))), actions, steps, buy: this.shop.parts([...buy].sort((a, b) => b[1] - a[1])) }
+    // what is good on the item in hand, and how likely it is to be still there at the end
+    const had = this.state(code).good, status = (c: number) => (c === LOST ? null : this.shop.model.state(c).status)
+    const safe = had.length && ways[first].id !== FRESH ? sp.safely(sol, start, c => { const now = status(c); return !now || had.some(i => now[i] !== 1) }) : undefined
+    return { id, name: ROUTES[id]?.name ?? '', ...(safe === undefined ? {} : { safe }), cost: sol.cost[start], unlucky: Math.max(sol.cost[start], sp.unlucky(sol, start, all.reduce((n, r) => n + total(r), 0))), actions, steps, buy: this.shop.parts([...buy].sort((a, b) => b[1] - a[1])) }
   }
   show(w: Way): CraftWay { return { id: w.id, family: w.family, label: w.label, parts: this.shop.parts(w.parts), note: w.note, ...(w.apart ? { apart: w.apart.reduce((n, s) => n + (s.cost ?? 0), 0) } : {}) } }
 

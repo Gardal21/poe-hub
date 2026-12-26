@@ -3446,6 +3446,131 @@ function commands.trial(q)
 	return { total = finish(before, change(before, all, q.weight)), before = before, after = all, parts = parts }
 end
 
+do -- what can still be done to an item
+-- One item in another version: `lines` are its modifiers (a range counts as `share` of the way from the lowest to the highest),
+-- `rolls` the same for the values of a unique item, `quality`, `runes` what is in the sockets, as many as there are, `implicit` one more.
+local function version(source, v)
+	local copy = newItem(source:BuildRaw())
+	if v.lines then
+		copy.crafted, copy.explicitModLines = false, {}
+		for _, l in ipairs(v.lines) do t_insert(copy.explicitModLines, { line = l, range = v.share or 0.5 }) end
+	end
+	if v.rolls then
+		local known
+		for _, u in pairs(main.uniqueDB.list) do if u.title == source.title and u.baseName == source.baseName then known = u end end
+		local ranged = 0
+		for _, l in ipairs(copy.explicitModLines) do
+			local text = not l.line:find("%(%-?[%d%.]+%-%-?[%d%.]+%)") and copy:CheckModLineVariant(l) and not l.fractured and strip(l.line)
+			for _, k in ipairs(text and known and known.explicitModLines or {}) do
+				if known:CheckModLineVariant(k) and k.line:find("%(%-?[%d%.]+%-%-?[%d%.]+%)") and family(k.line) == family(text) then l.line = k.line; break end
+			end
+			if l.line:find("%(%-?[%d%.]+%-%-?[%d%.]+%)") and copy:CheckModLineVariant(l) and not l.fractured then l.range, ranged = v.rolls, ranged + 1 end
+		end
+		if ranged == 0 then return nil end
+	end
+	if v.quality then copy.quality = v.quality end
+	if v.runes then
+		for i = #copy.sockets + 1, #v.runes do t_insert(copy.sockets, { group = i }) end
+		copy.itemSocketCount = #v.runes
+		for i, name in ipairs(v.runes) do copy.runes[i] = name end
+		copy:UpdateRunes()
+	end
+	if v.implicit then for _, l in ipairs(v.implicit) do t_insert(copy.implicitModLines, { line = l, range = 0.5, [v.kind] = true }) end end
+	copy:BuildAndParseRaw()
+	copy:BuildModList()
+	return copy
+end
+
+-- Several versions of an item, each against the same item with what `base` says.
+function commands.variants(q)
+	local calc, source = calculator(), newItem(q.raw)
+	if not source then error("PoB non riconosce questo item") end
+	local function measure(v) local item = version(source, v); return item and profile(output(calc, q.slot, item)) end
+	local first, list = measure(q.base or {}), {}
+	for i, v in ipairs(q.list) do
+		local ok, p = pcall(measure, v)
+		list[i] = ok and p and finish(first, change(first, p, q.weight)) or false
+	end
+	return { list = list }
+end
+
+-- What an item takes besides its modifiers: quality, sockets with what goes in them, the implicits of the Exarch and the Eater, the anoint.
+function commands.extras(q)
+	local calc, source = calculator(), newItem(q.raw)
+	if not source then error("PoB non riconosce questo item") end
+	local base, frozen = source.base, source.corrupted or source.mirrored
+	local out = { quality = source.quality or 0, catalyst = (source.catalyst or 0) > 0 and (source.catalystQuality or 20) or 0, type = source.type, implicits = {},
+		bare = source.type == "Amulet" and #(source.enchantModLines or {}) == 0 and not frozen or nil }
+	local function measure(v) return profile(output(calc, q.slot, version(source, v))) end
+	local start = measure({})
+	local count = isPoe2 and source.itemSocketCount or 0
+	local most = source.mirrored and 0 or frozen and count or m_max(count, socketsOf(base))
+	if most > 0 then
+		local runes, used, picks = {}, {}, {}
+		for i = 1, most do runes[i] = source.runes[i] or "None"; used[runes[i]] = (used[runes[i]] or 0) + 1 end
+		local pool, state = runeSeries(version(source, { runes = runes }), allowedRunes(q.runes)), start
+		-- the best one for a socket; only the first time all of them are tried
+		local function best(at, few)
+			local top, was = nil, runes[at]
+			for i, r in ipairs(pool) do
+				if (not few or i <= few) and r.rune ~= was and (not r.limit or (used[r.rune] or 0) < r.limit) then
+					runes[at] = r.rune
+					local ok, p = pcall(measure, { runes = runes })
+					local d = ok and change(state, p, q.weight)
+					r.gain = d and d.score or -1
+					-- one that uncovers a resistance is no improvement
+					if d and #d.problems == 0 and (not top or d.score > top.d.score) then top = { rune = r, d = d } end
+				end
+			end
+			runes[at] = was
+			t_sort(pool, function(a, b) return (a.gain or -1) > (b.gain or -1) end)
+			return top
+		end
+		local function put(at, top, replaces)
+			used[runes[at]], used[top.rune.rune] = (used[runes[at]] or 1) - 1, (used[top.rune.rune] or 0) + 1
+			runes[at] = top.rune.rune
+			state = top.d.p
+			t_insert(picks, { rune = top.rune.rune, text = top.rune.text, replaces = replaces })
+		end
+		for at = 1, most do
+			if runes[at] == "None" then
+				local top = best(at, picks[1] and 5)
+				if top and top.d.score > 0.05 then put(at, top) end
+			end
+		end
+		out.sockets, out.most = count, most
+		if picks[1] then out.fill = { picks = picks, change = finish(start, change(start, state, q.weight)) } end
+		-- one already in place comes out only for something clearly better
+		local full = state
+		picks = {}
+		for at = 1, count do
+			local was = source.runes[at]
+			if was and was ~= "None" then
+				local top = best(at, pool[1] and pool[1].gain and 5)
+				if top and top.d.score > 1 then put(at, top, was) end
+			end
+		end
+		if picks[1] then out.swap = { picks = picks, change = finish(full, change(full, state, q.weight)) } end
+	end
+	if not isPoe2 and not frozen and ELDRITCH[source.type] then
+		local influenced, has = false, {}
+		for _, k in ipairs({ "shaper", "elder", "crusader", "basilisk", "eyrie", "adjudicator" }) do influenced = influenced or source[k] end
+		for _, l in ipairs(source.implicitModLines) do has.Exarch, has.Eater = has.Exarch or l.exarch, has.Eater or l.eater end
+		for _, s in ipairs(not influenced and modSeries(source, true) or {}) do
+			if not AFFIX[s.type] and not has[s.type] then
+				local mod = s.mods[tierFor(s, q.tier or 2)]
+				local ok, p = pcall(measure, { implicit = { unpack(mod) }, kind = s.type:lower() })
+				local d = ok and change(start, p, q.weight)
+				local top = out.implicits[1] and out.implicits[1].type == s.type and 1 or out.implicits[2] and out.implicits[2].type == s.type and 2 or #out.implicits + 1
+				if d and d.score > 1 and (not out.implicits[top] or d.score > out.implicits[top].change.score) then out.implicits[top] = { type = s.type, text = { unpack(mod) }, change = d } end
+			end
+		end
+		for _, i in ipairs(out.implicits) do finish(start, i.change) end
+	end
+	return out
+end
+end
+
 -- What separates this build from another one. `items` are the pieces that differ, `gems` the other build's group for the same skill,
 -- `tree` its tree as Path of Building writes it: each is put on this build by itself, then all together, so that the options ticked in the
 -- other one do not count. Jewels go with the tree, because the sockets are there. `slots` is each piece alone, `swaps` the supports one by one.
@@ -3563,7 +3688,7 @@ end
 -- what is worn, and other items given as text, with what matters to craft on them; uniques are left out
 function commands.gear(q)
 	local function describe(item, slot)
-		if not item or not item.base or item.rarity == "UNIQUE" or item.rarity == "RELIC" then return nil end
+		if not item or not item.base then return nil end
 		local mods, influences = {}, {}
 		for _, l in ipairs(item.explicitModLines or {}) do
 			if item:CheckModLineVariant(l) then
@@ -3571,7 +3696,7 @@ function commands.gear(q)
 			end
 		end
 		for _, k in ipairs({ "shaper", "elder", "crusader", "basilisk", "eyrie", "adjudicator" }) do if item[k] then t_insert(influences, k) end end
-		return { slot = slot, item = describeItem(item), mods = mods, influences = influences, corrupted = item.corrupted and true or nil }
+		return { slot = slot, item = describeItem(item), mods = mods, influences = influences, corrupted = item.corrupted and true or nil, mirrored = item.mirrored and true or nil, unique = (item.rarity == "UNIQUE" or item.rarity == "RELIC") or nil, raw = item:BuildRaw() }
 	end
 	local worn, list = {}, {}
 	for _, slot in ipairs(build.itemsTab.orderedSlots) do

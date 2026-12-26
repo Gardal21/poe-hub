@@ -131,3 +131,6 @@ export function externalLinks(game: Game, item: Item) {
     { label: poe1 ? 'PoEDB' : 'PoE2DB', url: `https://${poe1 ? 'poedb' : 'poe2db'}.tw/us/${page}` },
   ]
 }
+
+/** The name an item shows: the reader keeps the base as the name of a rare. */
+export const titleOf = (i: Item) => (i.rarity === 'Rare' && i.name === i.base ? i.rawText.split(/\r?\n/).map(l => l.trim()).find((_, k, l) => /^Rarity:/.test(l[k - 1] ?? '')) ?? i.name : i.name)

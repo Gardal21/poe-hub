@@ -17,6 +17,7 @@ const where = (n: number) => (n < 0 ? 'finito' : `passo ${n + 1}`)
     <dl class="stats">
       <div><dt>Costo medio</dt><dd>{{ money(route.cost) }}</dd></div>
       <div><dt>9 volte su 10 meno di</dt><dd>{{ money(route.unlucky) }}</dd></div>
+      <div v-if="route.safe !== undefined"><dt>Senza perdere i mod buoni</dt><dd>{{ odds(route.safe) }}</dd></div>
       <div><dt>Usi in tutto</dt><dd>{{ short(Math.max(1, Math.round(route.actions))) }}</dd></div>
     </dl>
     <ol class="list steps">
