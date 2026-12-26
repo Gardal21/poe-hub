@@ -85,7 +85,9 @@ export function stageFor(xml: string, me: { level: number; points: number }): { 
 export function withTree(xml: string, tree: number, level?: number): Choice {
   const { now, apart: _, ...v } = versionsOf(xml), own = goesWith(xml, tree), at = v.tree.findIndex(t => t.id === tree)
   const chosen = v.tree[at], upTo = (chosen && levelsIn(chosen.name)?.[1]) ?? level
-  const pick = (part: 'items' | 'gems' | 'options') => own[part] ?? (upTo === undefined ? undefined : atLevel(v[part], upTo)?.id) ?? (v[part].length > 1 && v[part].length === v.tree.length && !v[part][at]?.empty ? v[part][at]?.id : undefined) ?? now[part]
+  // none of its own: that of the first moment after this one that has it, or of the last before; what the code was saved with may be far ahead
+  const near = (part: 'items' | 'gems' | 'options') => [...v.tree.slice(at + 1), ...v.tree.slice(0, Math.max(at, 0)).reverse()].map(t => goesWith(xml, t.id)[part]).find(x => x !== undefined)
+  const pick = (part: 'items' | 'gems' | 'options') => own[part] ?? (upTo === undefined ? undefined : atLevel(v[part], upTo)?.id) ?? (v[part].length > 1 && v[part].length === v.tree.length && !v[part][at]?.empty ? v[part][at]?.id : undefined) ?? (part === 'options' ? undefined : near(part)) ?? now[part]
   return { tree, items: pick('items'), gems: pick('gems'), options: pick('options') }
 }
 

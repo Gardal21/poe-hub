@@ -34,6 +34,8 @@ const f = computed(() => view.data.value), w = computed(() => worth.data.value)
 const now = computed(() => f.value?.versions?.tree.find(t => t.id === f.value!.versions!.now.tree))
 const stages = computed(() => (f.value?.versions?.tree.length ?? 0) > 1 ? f.value!.versions!.tree : [])
 const sets = computed(() => (['items', 'gems'] as const).flatMap(k => { const l = f.value?.versions?.[k] ?? []; return l.length > 1 ? [{ k, t: k === 'items' ? 'Equipaggiamento' : 'Gemme', l, now: f.value!.versions!.now[k] }] : [] }))
+/** the set the guide has named for this moment and left without items */
+const blank = computed(() => { const v = f.value?.versions, here = now.value?.name.toLowerCase(); return v && here ? v.items.find(x => x.empty && here.includes(x.name.toLowerCase())) && v.items.find(x => x.id === v.now.items && !x.empty) : undefined })
 const why = computed(() => {
   const v = f.value
   if (!v || !stages.value.length || !now.value) return ''
@@ -126,6 +128,7 @@ const PANELS = [{ id: 'with', title: 'Con chi ti confronti', w: 12 }, { id: 'gea
             <p class="small"><b>{{ why }}</b> <template v-if="f.later && !stage">Quando ci sei arrivato passa a «{{ f.later.name }}».</template><button v-if="stage" class="quiet small" @click="go(null)">Torna a quella per il tuo livello</button></p>
           </div>
           <div v-if="sets.length" class="row"><label v-for="s in sets" :key="s.k" class="inline small"><span class="muted">{{ s.t }}</span><select :value="s.now" :disabled="view.loading.value" @change="go({ ...f.versions!.now, [s.k]: Number(($event.target as HTMLSelectElement).value) })"><option v-for="x in s.l" :key="x.id" :value="x.id">{{ x.name }}{{ x.empty ? ' (vuoto)' : '' }}</option></select></label></div>
+          <p v-if="blank" class="small">Per questa tappa la guida ha lasciato vuoto l'equipaggiamento: vedi quello di «{{ blank.name }}».</p>
           <p>{{ f.them.ascendancy === 'None' ? f.them.class : f.them.ascendancy }} di livello {{ f.them.level }} con {{ f.them.skill }}, {{ f.them.passives }} punti nell'albero.</p>
           <p v-if="!f.sameSkill" class="notice"><b>Loro fanno danno con {{ f.them.skill }}, tu con {{ me.skill }}.</b> Quanto rendono i loro pezzi è misurato sulla tua abilità, quindi dice poco: per seguirla davvero devi prima passare a {{ f.them.skill }}.</p>
           <p v-if="!f.sameClass" class="notice">{{ f.them.class === me.class ? `Ha un'altra ascendancy: ${f.them.ascendancy}.` : `È un'altra classe (${f.them.class}): il loro albero parte da un altro punto della mappa.` }}</p>

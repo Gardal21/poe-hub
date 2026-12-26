@@ -107,6 +107,11 @@ describe('the moments of a guide', () => {
     expect(withTree(acts, 1)).toMatchObject({ tree: 1, items: 1 })
     expect(stageFor(steps([['Unico', 40]]), { level: 3, points: 3 })).toMatchObject({ by: null, stage: { tree: 1 } })
   })
+  it('takes what is nearest when a moment has nothing of its own', () => {
+    // saved while looking at the endgame: the first acts go with the earliest gear there is, not with that
+    const guide = steps([['Lv 12', 13], ['Lv 30', 40], ['Early', 100], ['Endgame', 125], ['Endgame, corrotto', 130]], ['Endgame', 'Early'])
+    expect([1, 2, 3, 4, 5].map(t => withTree(guide, t).items)).toEqual([2, 2, 2, 1, 1])
+  })
   it('leaves only the tree looked at', () => {
     const acts = steps([['Act 1', 20], ['Act 2', 45], ['Endgame', 120]]), one = withOneTree(using(acts, { tree: 2 }))
     expect(versionsOf(one).tree).toEqual([{ id: 1, name: 'Act 2', nodes: 45, tree: '0.3' }])
