@@ -16,7 +16,7 @@ const b = useBuild(), me = computed(() => b.summary.value!)
 type Stage = Partial<Versions['now']>
 const sources = useAsk(() => [b.entry.value?.id, b.summary.value?.key, b.refs.value?.refs.length], signal => (b.entry.value ? api<FollowSource[]>(`/follow/sources?id=${b.entry.value.id}`, undefined, { signal }) : Promise.resolve(null)), () => b.entry.value?.id)
 const list = computed(() => sources.data.value ?? [])
-const key = computed(() => (list.value.some(s => s.key === b.beside.value) ? b.beside.value : list.value.find(s => s.what !== 'build')?.key ?? ''))
+const key = computed(() => b.besideOf(list.value))
 const LISTS = [{ what: 'ref', t: 'Aggiunte da te' }, { what: 'build', t: 'Le altre build nell\'hub' }, { what: 'self', t: 'Questa build, in un\'altra tappa' }] as const
 
 // ---- the moment of the guide: chosen by the hub until the user says otherwise
@@ -102,7 +102,7 @@ const onMap = () => b.run(async () => {
   await b.draft.add({ act: 'import', value: v.tree.value }, d => `Albero di ${v.source.name}${now.value && stages.value.length ? ` («${now.value.name}»)` : ''}, ${d.used} punti`)
   location.hash = `${b.game}/build/albero`
 })
-const PANELS = [{ id: 'with', title: 'Con chi ti confronti', w: 12 }, { id: 'gear', title: 'Equipaggiamento: cosa cambiare, in ordine', w: 7 }, { id: 'numbers', title: 'Tu e loro', w: 5 }, { id: 'gems', title: 'Gemme', w: 6 }, { id: 'tree', title: 'Albero', w: 6 }]
+const PANELS = [{ id: 'with', title: 'Con chi ti confronti', w: 12 }, { id: 'gear', title: 'Equipaggiamento: cosa cambiare, in ordine', w: 7 }, { id: 'numbers', title: 'Tu e loro', w: 5, beside: 'gear' }, { id: 'gems', title: 'Gemme', w: 6 }, { id: 'tree', title: 'Albero', w: 6 }]
 </script>
 
 <template>

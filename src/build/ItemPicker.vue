@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { BuildItem, Compared, SlotChange } from '../../shared/types.ts'
-import { kindOf } from '../../shared/slots.ts'
+import { isUnique, kindOf } from '../../shared/slots.ts'
 import Art from '../ui/Art.vue'
 import Chips from '../ui/Chips.vue'
 import ItemCard from '../ui/ItemCard.vue'
@@ -24,7 +24,9 @@ const ideas = computed<Idea[]>(() => {
   if (g && !g.own) out.push({ item: g.item, raw: g.raw, why: `BiS «${b.tier.value}»` })
   for (const u of b.refs.value?.slots[kindOf(props.slot)]?.uniques ?? []) if (u.raw && u.item) out.push({ item: u.item, raw: u.raw, why: `lo usano ${u.n} su ${b.refs.value!.n}` })
   for (const o of g?.others ?? []) out.push({ item: o.item, raw: o.raw, why: 'alternativa al BiS' })
-  const seen = new Set<string>()
+  // the unique that is worn already is no idea
+  const mine = worn.value && isUnique(worn.value) ? worn.value.name + worn.value.base : ''
+  const seen = new Set<string>([mine])
   return out.filter(i => { const k = i.item.name + i.item.base; return !seen.has(k) && !!seen.add(k) }).slice(0, 12)
 })
 const worth = useAsk(() => [props.slot, b.revision.value, ideas.value.map(i => i.raw).join()], async signal => (ideas.value.length ? (await b.ask<{ list: Compared[] }>('compare', { with: undefined, items: ideas.value.map(i => ({ raw: i.raw, slot: props.slot })) }, { signal })).list : null), () => props.slot)
@@ -65,14 +67,14 @@ const pasted = () => setTimeout(tryText)
     <template v-if="from === 'idee'">
       <p v-if="!ideas.length" class="empty">Calcola il BiS o aggiungi le build di altri giocatori: qui trovi i loro pezzi pronti da provare. Intanto puoi cercare tra gli unici.</p>
       <ul class="list"><li v-for="(i, k) in ideas" :key="i.item.name + i.item.base"><button class="pick" :aria-pressed="now?.raw === i.raw" @click="t.setItem(slot, i.raw, i.item)">
-        <Art :game="b.game" :name="i.item.name" :base="i.item.base" :size="38" /><span><span class="name" :class="`r-${i.item.rarity}`">{{ itemName(i.item) }}</span><span class="muted small block">{{ i.why }}</span></span><Chips v-if="effect(k)" :c="effect(k)!" /><span v-else-if="worth.data.value" class="muted small">non va qui</span>
+        <Art :game="b.game" :name="i.item.name" :base="i.item.base" :rarity="i.item.rarity" :size="38" /><span><span class="name" :class="`r-${i.item.rarity}`">{{ itemName(i.item) }}</span><span class="muted small block">{{ i.why }}</span></span><Chips v-if="effect(k)" :c="effect(k)!" /><span v-else-if="worth.data.value" class="muted small">non va qui</span>
       </button></li></ul>
     </template>
     <template v-else-if="from === 'unici'">
       <input v-model="find" type="search" placeholder="Nome o quello che fa, in inglese" aria-label="Cerca un unico" />
       <Wait v-if="!catalog.data.value && catalog.loading.value" art>Apro l'elenco…</Wait>
       <p v-else-if="!found.length" class="empty">Nessun unico con questo testo.</p>
-      <ul v-else class="list long"><li v-for="u in found.slice(0, 60)" :key="u.item.name + u.item.base"><button class="pick" :aria-pressed="now?.raw === u.raw" @click="t.setItem(slot, u.raw, u.item)"><Art :game="b.game" :name="u.item.name" :base="u.item.base" :size="38" /><span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.item.base }}</span></span></button></li></ul>
+      <ul v-else class="list long"><li v-for="u in found.slice(0, 60)" :key="u.item.name + u.item.base"><button class="pick" :aria-pressed="now?.raw === u.raw" @click="t.setItem(slot, u.raw, u.item)"><Art :game="b.game" :name="u.item.name" :base="u.item.base" :rarity="u.item.rarity" :size="38" /><span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.item.base }}</span></span></button></li></ul>
     </template>
     <template v-else>
       <p class="muted small">Incolla un item copiato dal gioco o dal trade, oppure cambia le righe di quello che hai per vedere quanto vale un numero diverso.</p>

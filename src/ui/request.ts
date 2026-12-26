@@ -8,3 +8,10 @@ export const craftRequest = ref<{ game: Game; type: string; base: string; ilvl: 
 /** Counts the requests: each one opens the crafting page anew instead of the one left there. */
 export const craftTimes = ref(0)
 watch(craftRequest, r => { if (r) craftTimes.value++ }, { flush: 'sync' })
+
+/** Something pasted on a page that has no use for it, on its way to the one that has. */
+export const handed = ref<{ game: Game; kind: 'item' | 'build'; text: string } | null>(null)
+/** A code of Path of Building or a link to one. */
+export const looksLikeBuild = (t: string) => /^\s*(?:https:\/\/pobb\.in\/\S+|[\w-]{400,}={0,2})\s*$/.test(t)
+/** The item to look at when the market opens. */
+export const priceOf = ref<{ game: Game; id: string } | null>(null)

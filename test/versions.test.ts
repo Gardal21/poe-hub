@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readTreeLink, writeTreeLink } from '../shared/treelink.ts'
-import { goesWith, keep, levelsIn, stageFor, treeText, using, versionsOf, withGroup, withKept, withOneTree, withOthers, withTree } from '../server/versions.ts'
+import { goesWith, inOrder, keep, levelsIn, stageFor, treeText, using, versionsOf, withGroup, withKept, withOneTree, withOthers, withTree } from '../server/versions.ts'
 import { severalTrees, xml } from './engine-suite.ts'
 
 const GUIDE = `<PathOfBuilding>
@@ -117,5 +117,14 @@ describe('the moments of a guide', () => {
     expect(versionsOf(one).tree).toEqual([{ id: 1, name: 'Act 2', nodes: 45, tree: '0.3' }])
     expect([one.match(/<Spec /g)!.length, one.includes('activeSpec="1"')]).toEqual([1, true])
     expect(withOneTree(one)).toBe(one)
+  })
+})
+describe('the trees of a guide in order', () => {
+  const trees = (n: number[]) => n.map((nodes, i) => ({ id: i + 1, name: `t${i + 1}`, nodes }))
+  it('follows the author where the trees grow, also when the last one takes fewer points', () => {
+    expect(inOrder(trees([23, 40, 62, 83, 113, 153, 146])).map(t => t.id)).toEqual([1, 2, 3, 4, 5, 6, 7])
+  })
+  it('goes by size when the list is in no order', () => {
+    expect(inOrder(trees([153, 23, 113, 40])).map(t => t.nodes)).toEqual([23, 40, 113, 153])
   })
 })

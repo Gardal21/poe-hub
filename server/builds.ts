@@ -7,8 +7,8 @@ import type { AnointResult, BuildEntry, BuildPrefs, BuildSummary, Change, Game, 
 import { USER_AGENT } from './config.ts'
 import { searchable } from './tradeids.ts'
 import { db } from './db.ts'
-import { answered, remember } from './answers.ts'
-import { askBuild, type Loaded, type Turn } from './engine.ts'
+import { answer, answered } from './answers.ts'
+import { askBuild, hands, type Loaded, type Turn } from './engine.ts'
 import { BadRequest, asGame } from './errors.ts'
 import { record } from './diary.ts'
 import { market } from './market.ts'
@@ -152,11 +152,11 @@ export function loaded(row: Row): Loaded {
 export const asLoaded = (xml: string, group: number | null, plan?: PlanWish): Loaded => ({ key: createHash('sha1').update(`${group}\n${plan ? JSON.stringify(plan) : ''}${xml}`).digest('hex'), xml, group, plan })
 
 /** What a build is, also one that is not kept in the hub. */
-export const summaryOf = async (g: Game, l: Loaded) => (answered(g, [l.key]) as BuildSummary | null) ?? remember(g, [l.key], await askBuild(g, l, null) as BuildSummary)
+export const summaryOf = (g: Game, l: Loaded, turn?: Turn): Promise<BuildSummary> => answer(g, [l.key], turn?.signal, signal => askBuild(g, l, null, { ...turn, signal }))
 /** The main skill is a place in the list of the gems: with another set of them, the same skill there or the one that hits hardest. */
-export async function groupFor(g: Game, xml: string, skill?: string): Promise<number> {
-  const s = await summaryOf(g, asLoaded(xml, null))
-  return s.groups.find(x => x.on && x.gems.some(y => !y.support && y.on && y.name === skill))?.index ?? (await askBuild(g, asLoaded(xml, null), { cmd: 'strongest' }) as { group: number }).group
+export async function groupFor(g: Game, xml: string, skill?: string, turn?: Turn): Promise<number> {
+  const s = await summaryOf(g, asLoaded(xml, null), turn)
+  return s.groups.find(x => x.on && x.gems.some(y => !y.support && y.on && y.name === skill))?.index ?? (await askBuild(g, asLoaded(xml, null), { cmd: 'strongest' }, turn) as { group: number }).group
 }
 
 export async function buildSummary(id: unknown): Promise<BuildSummary> {
@@ -164,8 +164,9 @@ export async function buildSummary(id: unknown): Promise<BuildSummary> {
   const known = answered(row.game, [l.key]) as BuildSummary | null
   const s = known ?? await summaryOf(row.game, l)
   record(row, l, s)
-  // the next question will need the build loaded: do it now, while the page is being looked at
-  if (known) void askBuild(row.game, l, null, { quiet: true }).catch(() => {})
+  // the next questions will need the build loaded: do it now, while the page is being looked at; the long ones have an engine of their own
+  if (known) void askBuild(row.game, l, null, { quiet: true, first: true }).catch(() => {})
+  if (hands(row.game) > 1) void askBuild(row.game, l, null, { quiet: true, long: true }).catch(() => {})
   const versions = versionsOf(l.xml)
   return { ...s, key: l.key, ...(KINDS.some(k => versions[k].length > 1) ? { versions } : {}) }
 }
@@ -211,15 +212,33 @@ const COMMANDS = ['measure', 'draft', 'uniques', 'bases', 'rare', 'nodes', 'anoi
 /** Questions that take long are asked a bit at a time, in seconds: whoever asks something quick meanwhile gets a turn in between. */
 const SLICE = .25
 async function inParts(row: Row, l: Loaded, q: { cmd: string }, turn: Turn) {
-  const parts: any[] = []
-  for (let from: number | undefined = 1; from; from = parts.at(-1).next) parts.push(await askBuild(row.game, l, { ...q, from, budget: SLICE } as { cmd: string }, turn))
-  return parts
+  // each engine free to help goes through one candidate out of `step`
+  const step = hands(row.game)
+  return (await Promise.all(Array.from({ length: step }, async (_, i) => {
+    const parts: any[] = []
+    for (let from: number | undefined = i + 1; from; from = parts.at(-1).next) parts.push(await askBuild(row.game, l, { ...q, from, step, budget: SLICE } as { cmd: string }, { ...turn, part: true }))
+    return parts
+  }))).flat()
 }
-const best = <T,>(lists: T[][], worth: (x: T) => number, n: number) => lists.flat().sort((a, b) => worth(b) - worth(a)).slice(0, n)
-const LONG: Record<string, (parts: any[]) => any> = {
-  nodes: parts => ({ add: best<NodeResult>(parts.map(p => p.add), n => n.score / n.points, 25), drop: best<NodeResult>(parts.map(p => p.drop), n => n.score / n.points, 15) }),
-  anoints: parts => ({ list: best<AnointResult>(parts.map(p => p.list), a => a.score, 40), current: parts[0].current }),
+// an empty list comes out of Lua as an empty object
+const best = <T,>(lists: T[][], worth: (x: T) => number, n: number) => lists.flatMap(listed).sort((a, b) => worth(b) - worth(a)).slice(0, n)
+const listed = <T,>(x: T[]) => (Array.isArray(x) ? x : [])
+/** The questions that take seconds: everybody who is free helps, and the pieces of the answer are put together. */
+const LONG: Record<string, (row: Row, l: Loaded, q: any, turn: Turn) => Promise<any>> = {
+  async nodes(row, l, q, turn) {
+    const parts = await inParts(row, l, q, turn), perPoint = (n: NodeResult) => n.score / n.points, all = !!q.only
+    return { add: best<NodeResult>(parts.map(p => p.add), perPoint, all ? 40 : 25), drop: best<NodeResult>(parts.map(p => p.drop), perPoint, all ? 40 : 15) }
+  },
+  async anoints(row, l, q, turn) {
+    const parts = await inParts(row, l, q, turn)
+    return { list: best<AnointResult>(parts.map(p => p.list), a => a.score, 40), current: parts[0].current }
+  },
+  async supports(row, l, q, turn) {
+    const known = (await inParts(row, l, { ...q, scan: true }, turn)).flatMap(p => listed(p.found))
+    return askBuild(row.game, l, { ...q, known }, { ...turn, long: true })
+  },
 }
+export const askLong = (row: Row, l: Loaded, q: { cmd: string }, turn: Turn) => LONG[q.cmd](row, l, q, turn)
 
 /** `quiet` asks ahead of need: it gives way to everything else. */
 export async function run(b: any, signal?: AbortSignal) {
@@ -227,20 +246,22 @@ export async function run(b: any, signal?: AbortSignal) {
   if (!COMMANDS.includes(b.cmd)) throw new BadRequest('comando sconosciuto')
   // the rest of the gear is the target set, unless asked to look at what is worn today
   const wear = b.params?.with ? targetItems(row.id, b.params.with) : undefined
-  const l = loaded(row), q = { weight: row.weight, ...b.params, wear, cmd: b.cmd }, key = [l.key, JSON.stringify(q)], turn = { quiet: !!b.quiet, long: !!LONG[b.cmd], signal }
-  const known = answered(row.game, key) as any
-  if (known) { if (b.cmd === 'anoints') priceAnoints(row.game, known.list); if (b.cmd === 'rare') searchable(row.game, known.valuable); return known }
-  const r = LONG[b.cmd] ? LONG[b.cmd](await inParts(row, l, q, turn)) : await askBuild(row.game, l, q, turn)
+  const l = loaded(row), q = { weight: row.weight, ...b.params, wear, cmd: b.cmd }
+  const work = async (signal?: AbortSignal) => {
+    const turn: Turn = { quiet: !!b.quiet, long: !!LONG[b.cmd], signal }
+    const r = LONG[b.cmd] ? await askLong(row, l, q, turn) : await askBuild(row.game, l, q, turn)
+    if (wear && b.cmd === 'draft') {
+      const plain = await askBuild(row.game, l, { ...q, wear: undefined }, turn)
+      if (r.list) r.list.forEach((c: TwoWay | false, i: number) => { if (c) c.now = plain.list[i] || null })
+      else if (r.total) { r.total.now = plain.total; r.step.now = plain.step }
+    } else if (wear) await seenToday(row, r, b, turn)
+    return r
+  }
+  // one for every node the mouse goes over: quick to work out again, and they would push out the answers that took long
+  const r = b.cmd === 'draft' && q.edits?.length ? await work(signal) : await answer(row.game, [l.key, JSON.stringify(q)], signal, work)
   if (b.cmd === 'anoints') priceAnoints(row.game, r.list)
   if (b.cmd === 'rare') searchable(row.game, r.valuable)
-  if (wear && b.cmd === 'draft') {
-    const plain = await askBuild(row.game, l, { ...q, wear: undefined }, turn)
-    if (r.list) r.list.forEach((c: TwoWay | false, i: number) => { if (c) c.now = plain.list[i] || null })
-    else if (r.total) { r.total.now = plain.total; r.step.now = plain.step }
-  } else if (wear) await seenToday(row, r, b, turn)
-  // one for every node the mouse goes over: quick to work out again, and they would push out the answers that took long
-  if (b.cmd === 'draft' && q.edits?.length) return r
-  return remember(row.game, key, r)
+  return r
 }
 
 /** Measured as it is: with a condition to meet, the plain figures on today's gear would say something else. */
@@ -255,11 +276,11 @@ async function seenToday(row: Row, r: any, b: any, turn: Turn) {
           : b.cmd === 'measure' ? r.list.map((c: Change, i: number) => [c, b.params.list[i]]) : []
   if (!todo.length) return
   const EACH = 12, l = loaded(row)
-  for (let at = 0; at < todo.length; at += EACH) {
-    const some = todo.slice(at, at + EACH)
-    const { list } = await askBuild(row.game, l, { cmd: 'measure', weight: row.weight, edits: b.params.edits, list: some.map(t => t[1]) } as { cmd: string }, turn) as unknown as { list: (Change | false)[] }
+  await Promise.all(Array.from({ length: Math.ceil(todo.length / EACH) }, async (_, at) => {
+    const some = todo.slice(at * EACH, (at + 1) * EACH)
+    const { list } = await askBuild(row.game, l, { cmd: 'measure', weight: row.weight, edits: b.params.edits, list: some.map(t => t[1]) } as { cmd: string }, { ...turn, part: true }) as unknown as { list: (Change | false)[] }
     some.forEach(([c], i) => { if (c) c.now = list[i] || null })
-  }
+  }))
 }
 
 export function pricesByName(g: Game) {
@@ -311,7 +332,15 @@ export async function listUpgrades(buildId: unknown): Promise<Upgrade[]> {
 export async function listGear(buildId: unknown): Promise<GearItem[]> {
   const row = getBuild(buildId), kept = db.prepare('SELECT slot, raw FROM upgrades WHERE build_id = ? ORDER BY id').all(row.id) as { slot: string; raw: string }[]
   const { worn, list } = await run({ id: row.id, cmd: 'gear', params: { list: kept.map(u => u.raw) } }) as { worn: GearItem[]; list: (GearItem | false)[] }
-  return [...worn, ...list.flatMap((x, i) => (x ? [{ ...x, slot: kept[i].slot, kept: true }] : []))].map(x => ({ ...x, mods: Array.isArray(x.mods) ? x.mods : [], influences: Array.isArray(x.influences) ? x.influences : [] }))
+  return [...worn, ...list.flatMap((x, i) => (x ? [{ ...x, slot: kept[i].slot, kept: true }] : []))].map(whole)
+}
+/** Lua has one empty table for lists and for objects. */
+const whole = (x: GearItem): GearItem => ({ ...x, mods: Array.isArray(x.mods) ? x.mods : [], influences: Array.isArray(x.influences) ? x.influences : [] })
+/** An item copied without the names of its modifiers, read the way the gear of the build is. */
+export async function readGear(b: any): Promise<GearItem> {
+  const { list } = await run({ id: b.build, cmd: 'gear', params: { list: [String(b.raw ?? '').slice(0, 20_000)] } }) as { list: (GearItem | false)[] }
+  if (!list[0]) throw new BadRequest('Non riconosco la base di questo item. Copialo dal gioco, in inglese, con Ctrl+Alt+C.')
+  return whole(list[0])
 }
 
 export function saveUpgrade(b: any) {

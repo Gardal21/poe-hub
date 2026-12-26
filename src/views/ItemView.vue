@@ -13,9 +13,9 @@ import HowToCopy from '../ui/HowToCopy.vue'
 import ItemCard from '../ui/ItemCard.vue'
 import PasteBox from '../ui/PasteBox.vue'
 import Versus, { type Pasted } from '../ui/Versus.vue'
-import { craftRequest } from '../ui/request.ts'
+import { craftRequest, handed } from '../ui/request.ts'
 import { tryOn, type Tried } from '../ui/tryon.ts'
-import { itemName, keptText, lineReason, mend, slotName } from '../why.ts'
+import { itemName, keptText, lineReason, mend, slotInText, slotName } from '../why.ts'
 import { bareItem, externalLinks, parseItem, titleOf, type Item, type ItemMod } from '../parsers/index.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
@@ -31,7 +31,9 @@ const saved = ref('')
 onActivated(async () => {
   market.value = await api<Market>(`/market?game=${props.game}`).catch(() => null)
   build.value = (await api<BuildEntry[]>(`/builds?game=${props.game}`).catch(() => [])).find(b => b.active) ?? null
-  if (item.value) void compare(item.value)
+  // pasted on another page
+  const h = handed.value
+  if (h?.kind === 'item' && h.game === props.game) { handed.value = null; void read(h.text) } else if (item.value) void compare(item.value)
 })
 /** the last item read that the build can wear, for the comparison between two items */
 const fresh = ref<Pasted | null>(null), versus = ref<InstanceType<typeof Versus>>()
@@ -66,7 +68,7 @@ const lacks = computed(() => lacksOf(ofToday.value, null))
 const advice = computed(() => {
   const s = today.value
   if (!s) return ''
-  const where = slotName(s.slot, compared.value?.item).toLowerCase()
+  const where = slotInText(s.slot, compared.value?.item)
   const now = s.strength, then = shown.value!.strength
   if (now <= .5 && shown.value!.now && then > .5) return 'Oggi non conviene, ma con il resto del BiS addosso sì: tienilo da parte se costa poco.'
   if (now <= .5) return reach.value === null ? 'Tieni quello che hai: questo non migliora la build.' : `Tieni quello che hai e punta al pezzo BiS per ${where}: lo trovi nella pagina Build.`
@@ -153,22 +155,22 @@ const isRare = computed(() => item.value?.rarity === 'Rare' && !item.value.needs
 const free = (n: number) => { const f = 3 - n; return f > 0 ? `${f} ${f === 1 ? 'libero' : 'liberi'}` : 'pieni' }
 const count = (side: string) => item.value!.mods.filter(m => m.side === side).length
 /** Whether the crafting page can say how to make it. */
-const again = computed(() => !!props.state.engine && !!item.value && ['Magic', 'Rare'].includes(item.value.rarity) && !item.value.needsAdvanced && !item.value.unidentified && item.value.mods.some(m => m.side))
+const again = computed(() => !!props.state.engine && !!item.value && ['Magic', 'Rare'].includes(item.value.rarity) && !item.value.unidentified && (item.value.needsAdvanced ? !!compared.value?.item : item.value.mods.some(m => m.side)))
 /** Anything to wear can be looked at: a unique or corrupted one too still takes something. */
-const better = computed(() => !!props.state.engine && !!item.value && !!compared.value?.slots?.length && (item.value.rarity === 'Unique' || item.value.corrupted || !item.value.needsAdvanced) && !item.value.unidentified && !/Flask|Charm/.test(compared.value.slots[0].slot))
+const better = computed(() => !!props.state.engine && !!item.value && !!compared.value?.slots?.length && !item.value.unidentified && !/Flask|Charm/.test(compared.value.slots[0].slot))
 function improve() { craftRequest.value = { game: props.game, text: item.value!.rawText, improve: true }; location.hash = `${props.game}/crafting` }
 function redo() { craftRequest.value = { game: props.game, text: item.value!.rawText }; location.hash = `${props.game}/crafting` }
 /** Only the usual three-prefix, three-suffix rares; jewels and similar have other limits. */
 const sixMods = computed(() => isRare.value && !/Jewel|Ruby|Emerald|Sapphire|Diamond|Charm|Flask|Map|Waystone|Tablet|Relic|Contract|Blueprint|Logbook/i.test(item.value!.base + ' ' + item.value!.rawText.split('\n')[0]))
 const listed = computed(() => market.value?.rows.find(r => r.name === item.value?.name))
 const range = (l: ItemMod['lines'][number]) => (l.min !== null && l.min !== l.max ? `${l.averaged ? 'media ' : ''}${roll(l.min)} – ${roll(l.max!)}` : '')
-const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, { id: 'item', title: 'L\'item', w: 4 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 4 }, { id: 'versus', title: 'Confronta due item', w: 8 }, { id: 'search', title: 'Cerca item simili', w: 4 }].filter(p => (p.id === 'versus' ? build.value && props.state.engine : item.value || p.id === 'paste' || p.id === 'item')))
+const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, { id: 'item', title: 'L\'item', w: item.value ? 4 : 8 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 4 }, { id: 'versus', title: 'Confronta due item', w: 8 }, { id: 'search', title: 'Cerca item simili', w: 4 }].filter(p => (p.id === 'versus' ? build.value && props.state.engine : item.value || p.id === 'paste' || p.id === 'item')))
 </script>
 
 <template>
   <Board id="item" :panels="PANELS">
     <template #paste><div class="stack">
-      <p class="muted">Copia un item dal gioco o dal sito del trade, anche tutta la pagina dei risultati, poi premi <kbd>Ctrl</kbd>+<kbd>V</kbd> in un punto qualsiasi di questa pagina.</p>
+      <p class="muted">Copia un item dal gioco o dal sito del trade, anche tutta la pagina dei risultati, poi premi <kbd>Ctrl</kbd>+<kbd>V</kbd> da qualunque pagina dell'hub.</p>
       <HowToCopy :game="game" />
       <textarea :value="text" :rows="item || many.length ? 6 : 12" spellcheck="false" aria-label="Testo dell'item" placeholder="Item Class: Rings…" @input="onType(($event.target as HTMLTextAreaElement).value)" />
       <p v-if="error && text" class="notice" role="alert">{{ error }}</p>
@@ -176,7 +178,7 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
       <div v-if="many.length" class="stack tight">
         <h4>{{ many.length }} item, dal migliore per la build</h4>
         <ul class="list ranked"><li v-for="r in all ? many : many.slice(0, FIRST)" :key="r.raw"><button class="pick" :aria-pressed="item?.rawText.trim() === r.raw.trim()" @click="open(r)">
-          <Art :game="game" :name="r.name" :base="r.base" :size="34" /><span><span class="name" :class="`r-${r.rarity}`">{{ itemName(r) }}</span><span class="muted small block">{{ [verdict(r), priceText(r.price)].filter(Boolean).join(', ') }}</span><span v-if="butText(r)" class="warn small block">{{ butText(r) }}</span></span><span v-if="r.at" class="chips"><Chips :c="r.at" /></span>
+          <Art :game="game" :name="r.name" :base="r.base" :rarity="r.rarity" :size="34" /><span><span class="name" :class="`r-${r.rarity}`">{{ itemName(r) }}</span><span class="muted small block">{{ [verdict(r), priceText(r.price)].filter(Boolean).join(', ') }}</span><span v-if="butText(r)" class="warn small block">{{ butText(r) }}</span></span><span v-if="r.at" class="chips"><Chips :c="r.at" /></span>
         </button></li></ul>
         <button v-if="many.length > FIRST" class="quiet small" :aria-expanded="all" @click="all = !all">{{ all ? 'Mostra solo i primi' : `Mostra gli altri ${many.length - FIRST}` }}</button>
       </div>
@@ -186,7 +188,7 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
     <template #item>
       <p v-if="!item" class="empty">Qui vedrai tier, qualità dei roll e affissi liberi. Accanto, cosa cambia in tutta la build se lo indossi.</p>
       <div v-else class="stack">
-        <div class="row"><Art :game="game" :name="item.name" :base="item.base" :size="64" /><div class="grow">
+        <div class="row"><Art :game="game" :name="item.name" :base="item.base" :rarity="item.rarity" :size="64" /><div class="grow">
           <p class="name big" :class="`r-${item.rarity}`">{{ title }}</p>
           <p class="muted small">{{ [item.base === title ? '' : item.base, item.itemLevel ? `livello item ${item.itemLevel}` : '', item.quality ? `qualità ${item.quality}%` : '', item.corrupted ? 'corrotto' : '', item.mirrored ? 'specchiato' : ''].filter(Boolean).join(', ') }}</p>
         </div></div>

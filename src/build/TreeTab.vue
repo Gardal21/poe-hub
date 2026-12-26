@@ -9,10 +9,10 @@ import TreeMap from '../ui/TreeMap.vue'
 import Wait from '../ui/Wait.vue'
 import { useNodeSearch } from '../ui/search.ts'
 import { mend } from '../why.ts'
-import { useAsk, useBuild } from './store.ts'
+import { NEAR, useAsk, useBuild } from './store.ts'
 
 const b = useBuild(), d = b.draft
-const distance = ref(5), byCost = ref(false), open = ref('')
+const distance = ref(NEAR), byCost = ref(false), open = ref('')
 const tree = useAsk(() => [b.entry.value?.id, b.summary.value?.tree], () => api<TreeData>(`/build/tree?id=${b.entry.value!.id}`))
 
 // ---- the tree with the changes made so far
@@ -114,9 +114,10 @@ watch(() => b.entry.value?.id, () => { followed.value = [] })
 const behind = computed(() => JSON.stringify(followed.value) !== JSON.stringify(d.edits.value))
 const deps = () => [b.revision.value, b.context.value, b.goal.value?.madeAt, !!b.target.value]
 // before knowing the target gear the question would be another one, asked for nothing
-const suggested = <T,>(cmd: string, params: object, signal: AbortSignal, quiet = false) => (b.target.value ? b.ask<T>(cmd, params, { signal, quiet }) : Promise.resolve(null))
+const suggested = <T,>(cmd: string, params: object, signal: AbortSignal) => (b.target.value ? b.ask<T>(cmd, params, { signal }) : Promise.resolve(null))
 const nodes = useAsk(() => [...deps(), distance.value, followed.value], signal => suggested<{ add: NodeResult[]; drop: NodeResult[] }>('nodes', { distance: distance.value, ...(followed.value.length ? { edits: followed.value } : {}) }, signal))
-const anoints = useAsk(deps, signal => suggested<{ list: AnointResult[]; current?: string }>('anoints', {}, signal, true))
+// after the nodes, which are looked at first
+const anoints = useAsk(() => [...deps(), !nodes.data.value && !nodes.error.value], async signal => (nodes.data.value || nodes.error.value ? suggested<{ list: AnointResult[]; current?: string }>('anoints', {}, signal) : null))
 const key = (n: NodeResult) => `${nodes.data.value?.add.includes(n) ? '+' : '-'}${n.id}`
 const chosen = computed(() => [...nodes.data.value?.add ?? [], ...nodes.data.value?.drop ?? []].find(n => key(n) === open.value) ?? null)
 const isAdd = computed(() => open.value.startsWith('+'))
@@ -343,8 +344,8 @@ const PANELS = [{ id: 'map', title: 'Il tuo albero', w: 8 }, { id: 'draft', titl
       <p v-if="anoints.error.value" class="muted">{{ anoints.error.value }}</p>
       <p v-else-if="!anoints.data.value" class="muted" role="status">Provo tutti gli anoint…</p>
       <template v-else-if="anoints.data.value">
-        <p v-if="anoints.data.value.current" class="muted small">Ora hai {{ anoints.data.value.current }}: i valori sono il guadagno sostituendolo.</p>
-        <p v-if="!ranked.length" class="empty">Nessun anoint migliora quello che hai.</p>
+        <p v-if="anoints.data.value.current" class="muted small">{{ b.context.value ? 'L\'amuleto del BiS ha' : 'Ora hai' }} {{ anoints.data.value.current }}: i valori sono il guadagno sostituendolo{{ b.context.value ? ', con tutto il BiS addosso' : '' }}.</p>
+        <p v-if="!ranked.length" class="empty">{{ b.context.value ? 'Nessun anoint fa meglio di quello del BiS.' : 'Nessun anoint migliora quello che hai.' }}</p>
         <ul class="list"><li v-for="a in ranked" :key="a.id">
           <button class="line" :aria-expanded="open === `a${a.id}`" @click="open = open === `a${a.id}` ? '' : `a${a.id}`"><span><b>{{ a.name }}</b><span class="muted small block">{{ a.recipe.join(', ') }}<template v-if="a.costDiv != null">: {{ num(a.costDiv) }} div</template></span></span><Chips :c="a" /></button>
           <div v-if="open === `a${a.id}`" class="stack more"><p class="small mods"><span v-for="l in a.lines" :key="l">{{ l }}</span></p><Both :c="a" /><div v-if="!b.entry.value?.fromPob" class="row"><button :disabled="b.busy.value" @click="b.apply({ anoint: a.name }, `Anoint cambiato in ${a.name}.`)">Mettilo nella build</button></div></div>

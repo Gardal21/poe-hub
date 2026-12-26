@@ -25,7 +25,10 @@ describe.skipIf(!engineInfo('poe2'))('the gear suggested in PoE 2', () => {
     expect(r.kept.map(k => [k.slot, k.item?.name])).toContainEqual(['Weapon 1 Swap', 'The Flame of Hope'])
     expect(r.items.filter(i => i.moved)).toEqual([])
     expect(r.items.find(i => i.slot === 'Weapon 1')!.item.name).not.toBe('The Flame of Hope')
-    expect(r.profile.DPS).toBeGreaterThan(150_000)
+    // without counting the mana it was 181K, with attacks that emptied it in three seconds
+    const p = r.profile
+    expect(p.DPS).toBeGreaterThan(140_000)
+    expect(p.Mana / (p.ManaPerSecondCost - p.ManaRegenRecovery)).toBeGreaterThan(5)
     capped(r)
   }, 180_000)
 })

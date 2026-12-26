@@ -1,12 +1,12 @@
 import { family, isUnique, kindOf } from '../shared/slots.ts'
 import type { BuildItem, BuildPath, BuildSummary, Follow, FollowGems, FollowSlot, FollowSource, FollowWorth, Game, LineGap, NodeResult, Versions, WornGem } from '../shared/types.ts'
-import { answered, remember } from './answers.ts'
-import { type Row, asLoaded, buildSummary, checkXml, fromText, getBuild, groupFor, listBuilds, loaded, prefsOf, summaryOf } from './builds.ts'
+import { answer } from './answers.ts'
+import { type Row, asLoaded, buildSummary, checkXml, fromText, askLong, getBuild, groupFor, listBuilds, loaded, prefsOf, summaryOf } from './builds.ts'
 import { db } from './db.ts'
 import { askBuild, type Turn } from './engine.ts'
 import { BadRequest } from './errors.ts'
 import { refRows } from './refs.ts'
-import { type Choice, KINDS, stageFor, treeText, using, versionsOf, withOneTree, withTree } from './versions.ts'
+import { type Choice, KINDS, inOrder, stageFor, treeText, using, versionsOf, withOneTree, withTree } from './versions.ts'
 
 // A build put beside another one, piece by piece: gear, gems and tree of somebody else, of a guide, or of another moment of the same guide.
 
@@ -117,8 +117,8 @@ export function pairGems(mine: BuildSummary, theirs: BuildSummary): { gems: Foll
   return { gems, spare: left.flatMap(g => active(g).map(x => x.name)) }
 }
 
-/** The moment of a guide that comes after another one: the next tree by how many nodes it takes. */
-const following = (v: Versions, tree: number) => { const here = v.tree.find(t => t.id === tree)?.nodes ?? 0; return v.tree.filter(t => (t.nodes ?? 0) > here).sort((x, y) => x.nodes! - y.nodes!)[0] as Versions['tree'][number] | undefined }
+/** The moment of a guide that comes after another one. */
+const following = (v: Versions, tree: number) => { const l = inOrder(v.tree), at = l.findIndex(t => t.id === tree); return at < 0 ? undefined : l[at + 1] as Versions['tree'][number] | undefined }
 
 const cleaned = (b: any): Partial<Choice> => Object.fromEntries(KINDS.filter(k => Number.isInteger(b?.[k])).map(k => [k, b[k]]))
 
@@ -134,31 +134,32 @@ async function sides(b: any) {
   const chosen = withOneTree(using(xml, stage)), plan = prefsOf(row).plan
   // the same skill where there is one; the one that hits hardest when the gems are not those the code was saved with
   const other = source.what === 'ref' ? null : getBuild(Number(source.key.split(':')[1])).main_group, first = asLoaded(chosen, stage.gems === v.now.gems ? other : null, plan)
-  let theirs = await summaryOf(row.game, first), at = first
+  // reading another build takes seconds: not in the engine that holds this one
+  const aside: Turn = { long: true }
+  let theirs = await summaryOf(row.game, first, aside), at = first
   if (theirs.skill !== mine.skill && (stage.gems !== v.now.gems || theirs.groups.some(g => g.on && g.gems.some(x => !x.support && x.on && x.name === mine.skill)))) {
-    at = asLoaded(chosen, await groupFor(row.game, chosen, mine.skill), plan)
-    theirs = await summaryOf(row.game, at)
+    at = asLoaded(chosen, await groupFor(row.game, chosen, mine.skill, aside), plan)
+    theirs = await summaryOf(row.game, at, aside)
   }
   // made for another league: Path of Building moves it to the tree of this one, so that the two can be told apart node by node
   let moved: Follow['moved'], text = chosen
   if (theirs.tree !== mine.tree && mine.tree === mine.latestTree) {
-    const key = [at.key, 'convert'], r = (answered(row.game, key) ?? remember(row.game, key, await askBuild(row.game, at, { cmd: 'convert' }))) as { xml: string; lost: number }
+    const from = at, r = await answer<{ xml: string; lost: number }>(row.game, [at.key, 'convert'], undefined, () => askBuild(row.game, from, { cmd: 'convert' }, aside))
     moved = { from: theirs.tree, lost: Math.max(0, r.lost) }
     text = r.xml
     at = asLoaded(text, at.group, plan)
-    theirs = await summaryOf(row.game, at)
+    theirs = await summaryOf(row.game, at, aside)
   }
   return { row, l, mine, nodes, source, moved, xml: text, versions: { ...v, now: stage }, by: Object.keys(asked).length || v.tree.length < 2 ? null : ahead ? 'next' as const : auto.by, theirs, at }
 }
 
-async function wornBy(g: Game, l: ReturnType<typeof loaded>): Promise<Worn[]> {
-  const key = [l.key, 'worn']
-  return ((answered(g, key) ?? remember(g, key, await askBuild(g, l, { cmd: 'worn' }))) as { items: Worn[] }).items
+async function wornBy(g: Game, l: ReturnType<typeof loaded>, turn?: Turn): Promise<Worn[]> {
+  return (await answer<{ items: Worn[] }>(g, [l.key, 'worn'], undefined, () => askBuild(g, l, { cmd: 'worn' }, turn))).items
 }
 
 async function compared(b: any) {
   const s = await sides(b), g = s.row.game
-  const theirs = await wornBy(g, s.at), mine = await wornBy(g, s.l)
+  const [theirs, mine] = await Promise.all([wornBy(g, s.at, { long: true }), wornBy(g, s.l)])
   const slots = pairSlots(mine, theirs, { empty: s.mine.slots.filter(x => !x.item).map(x => x.slot), sets: [s.mine.mainSet ?? 1, s.theirs.mainSet ?? 1] })
   // a piece worn for what it sets off cannot simply be swapped: no figure would tell
   for (const x of slots) {
@@ -185,23 +186,24 @@ export async function follow(b: any): Promise<Follow> {
 const list = <T,>(x: T[]) => (Array.isArray(x) ? x : [])
 /** Their pieces that differ, for the slots the figures are about. */
 const piecesOf = (slots: FollowSlot[]) => slots.filter(s => s.raw && !s.same && !/Flask|Charm/.test(s.slot))
-async function asked<T>(row: Row, l: ReturnType<typeof loaded>, q: { cmd: string }, signal?: AbortSignal): Promise<T> {
-  const key = [l.key, 'follow', JSON.stringify(q)], turn: Turn = { signal, long: true }
-  return (answered(row.game, key) ?? remember(row.game, key, await askBuild(row.game, l, q, turn))) as T
-}
+interface Asked { signal?: AbortSignal; quiet?: boolean }
+const asked = <T,>(row: Row, l: ReturnType<typeof loaded>, q: { cmd: string }, o: Asked) => answer<T>(row.game, [l.key, 'follow', JSON.stringify(q)], o.signal, signal => {
+  const turn: Turn = { signal, long: true, quiet: o.quiet }
+  return q.cmd === 'nodes' ? askLong(row, l, q, turn) : askBuild(row.game, l, q, turn)
+})
 
 /** What following it would do: each part by itself, and all of it. */
 export async function followWorth(b: any, signal?: AbortSignal): Promise<FollowWorth> {
   const { row, l, mine, theirs, slots, gems, tree } = await compared(b), main = gems.find(x => x.main && x.index === mine.mainGroup)
   const v = await asked<FollowWorth>(row, l, { cmd: 'versus', weight: row.weight, items: piecesOf(slots).map(s => ({ slot: s.slot, raw: s.raw })),
-    gems: main?.theirs.map(x => ({ name: x.name, level: x.level, quality: x.quality, on: true })), tree: theirs.tree === mine.tree ? tree : undefined } as { cmd: string }, signal)
+    gems: main?.theirs.map(x => ({ name: x.name, level: x.level, quality: x.quality, on: true })), tree: theirs.tree === mine.tree ? tree : undefined } as { cmd: string }, { signal, quiet: !!b.quiet })
   return { ...v, swaps: list(v.swaps), slots: Array.isArray(v.slots) ? {} : v.slots }
 }
 
 /** Their pieces in the order that pays off first. Those that would take away what sets off the damage are left out: they come with a warning instead. */
 export async function followPath(b: any, signal?: AbortSignal): Promise<BuildPath> {
   const { row, l, slots } = await compared(b), items = piecesOf(slots).filter(s => !s.holds || s.holds.why === 'copies').map(s => ({ slot: s.slot, raw: s.raw, moved: s.from }))
-  const p = await asked<BuildPath>(row, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }, signal)
+  const p = await asked<BuildPath>(row, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }, { signal, quiet: !!b.quiet })
   return { ...p, steps: list(p.steps), has: list(p.has), rest: list(p.rest) }
 }
 
@@ -210,6 +212,6 @@ export async function followNodes(b: any, signal?: AbortSignal) {
   const { take, leave } = (await follow(b)).tree, row = getBuild(b.id), l = loaded(row)
   const only = [...take, ...leave].filter(n => /Notable|Keystone/.test(n.kind)).map(n => n.id)
   if (!only.length) return { add: [], drop: [] }
-  const r = await asked<{ add: NodeResult[]; drop: NodeResult[] }>(row, l, { cmd: 'nodes', weight: row.weight, distance: 99, only } as { cmd: string }, signal)
+  const r = await asked<{ add: NodeResult[]; drop: NodeResult[] }>(row, l, { cmd: 'nodes', weight: row.weight, distance: 99, only } as { cmd: string }, { signal, quiet: !!b.quiet })
   return { add: list(r.add), drop: list(r.drop) }
 }

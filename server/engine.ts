@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { BuildSummary, EngineInfo, Game, PlanWish } from '../shared/types.ts'
 import { GAMES, ROOT } from './config.ts'
@@ -10,15 +11,25 @@ const DIR = path.join(ROOT, 'engine')
 const WINDOWS = process.platform === 'win32'
 /** What runs engine.lua; scripts/engine.mjs builds it. */
 const HOST = path.join(DIR, WINDOWS ? 'luahost.exe' : 'luajit/src/luajit')
-const IDLE = 15 * 60_000, LIMIT = 120_000
+const IDLE = 15 * 60_000, IDLE_ASIDE = 4 * 60_000, LIMIT = 120_000
 
 type Answer = { ok?: any; error?: string; ready?: boolean; progress?: number; text?: string }
 interface Running { proc: ChildProcess; waiting: ((a: Answer) => void)[]; loaded: string; summary: BuildSummary | null; idle?: NodeJS.Timeout; log: string; onProgress?: (a: Answer) => void }
-const running: Partial<Record<Game, Running>> = {}
+/**
+ * Engines that work side by side: the first answers whoever is looking at the page, the others take the long searches and what
+ * is asked ahead of need. Each holds several hundred MB: on a small computer, or with little memory left, the first does it all.
+ */
+interface Lane { running?: Running; busy: boolean }
+const ASIDE = process.env.POE_HUB_HELPERS ? Number(process.env.POE_HUB_HELPERS) : os.availableParallelism() >= 4 && os.totalmem() > 11e9 ? 2 : 0
+const ROOM = 2.5e9
+const lanes = Object.fromEntries(GAMES.map(g => [g, Array.from({ length: 1 + ASIDE }, (): Lane => ({ busy: false }))])) as Record<Game, Lane[]>
+/** how many can share a long search right now */
+export const hands = (g: Game) => lanes[g].filter((l, i) => !i || able(l)).length
+const able = (l: Lane) => !!l.running || os.freemem() > ROOM
+
 /** Requests waiting for their turn: first the quick ones somebody looks at, then a bit of the long ones, last those asked ahead of need. */
-interface Job { after: number; signal?: AbortSignal; go: () => Promise<void>; drop: () => void }
+interface Job { after: number; key?: string; whole?: boolean; first?: boolean; signal?: AbortSignal; go: (l: Lane) => Promise<void>; drop: () => void }
 const queue: Record<Game, Job[]> = { poe1: [], poe2: [] }
-const busy: Partial<Record<Game, boolean>> = {}
 
 export function engineInfo(g: Game): EngineInfo | null {
   const file = path.join(DIR, 'versions.json')
@@ -68,18 +79,16 @@ function launch(g: Game, gone: (r: Running) => void): Promise<Running> {
   return new Promise((resolve, reject) => r.waiting.push(a => (a.ready ? resolve(r) : reject(new Error(a.error)))))
 }
 
-async function start(g: Game): Promise<Running> {
-  return running[g] = await launch(g, r => { if (running[g] === r) delete running[g] })
+async function start(g: Game, l: Lane): Promise<Running> {
+  return l.running = await launch(g, r => { if (l.running === r) delete l.running })
 }
 
-export function stopEngine(g: Game) {
-  running[g]?.proc.kill()
-  delete running[g]
-}
+const stop = (l: Lane) => { l.running?.proc.kill(); delete l.running }
+export const stopEngine = (g: Game) => lanes[g].forEach(stop)
 
-async function send(g: Game, r: Running, q: object): Promise<any> {
+async function send(g: Game, l: Lane, r: Running, q: object): Promise<any> {
   clearTimeout(r.idle)
-  const limit = setTimeout(() => { console.error(`motore ${g}: tempo scaduto`); stopEngine(g) }, LIMIT)
+  const limit = setTimeout(() => { console.error(`motore ${g}: tempo scaduto`); stop(l) }, LIMIT)
   try {
     const a = await new Promise<Answer>(resolve => { r.waiting.push(resolve); r.proc.stdin!.write(JSON.stringify(q) + '\n') })
     if (a.error) throw new BadRequest(a.error)
@@ -87,16 +96,16 @@ async function send(g: Game, r: Running, q: object): Promise<any> {
   } finally {
     clearTimeout(limit)
     // the engine holds several hundred MB: let it go when nobody uses it
-    r.idle = setTimeout(() => stopEngine(g), IDLE).unref()
+    r.idle = setTimeout(() => stop(l), l === lanes[g][0] ? IDLE : IDLE_ASIDE).unref()
   }
 }
 
 /** A long search in a process of its own, so that the rest of the hub keeps answering. */
-export async function solve(g: Game, b: Loaded, q: { cmd: string }, onProgress: (done: number, text: string) => void, stop: AbortSignal): Promise<any> {
+export async function solve(g: Game, b: Loaded, q: { cmd: string }, onProgress: (done: number, text: string) => void, halt: AbortSignal): Promise<any> {
   const r = await launch(g, () => {})
   const kill = () => { r.proc.kill() }
-  stop.addEventListener('abort', kill)
-  if (stop.aborted) kill()
+  halt.addEventListener('abort', kill)
+  if (halt.aborted) kill()
   let limit: NodeJS.Timeout | undefined
   // no sign of life for a minute means something is stuck
   const alive = () => { clearTimeout(limit); limit = setTimeout(kill, 60_000) }
@@ -109,29 +118,39 @@ export async function solve(g: Game, b: Loaded, q: { cmd: string }, onProgress: 
   try {
     await say({ cmd: 'load', xml: b.xml, group: b.group ?? undefined, plan: b.plan })
     return await say(q)
-  } finally { clearTimeout(limit); stop.removeEventListener('abort', kill); kill() }
+  } finally { clearTimeout(limit); halt.removeEventListener('abort', kill); kill() }
 }
 
-export interface Turn { quiet?: boolean; long?: boolean; signal?: AbortSignal }
-/** One request at a time per game: the engine holds a single build. Those nobody waits for any more are dropped. */
-function inTurn<T>(g: Game, job: () => Promise<T>, t: Turn = {}): Promise<T> {
+/** `long`: takes seconds. `part`: a slice of something long, so short that also the first engine can take it. `first`: for that one only. */
+export interface Turn { quiet?: boolean; long?: boolean; part?: boolean; first?: boolean; signal?: AbortSignal }
+/** One request at a time per engine: each holds a single build. Those nobody waits for any more are dropped. */
+function inTurn<T>(g: Game, key: string | undefined, job: (l: Lane) => Promise<T>, t: Turn = {}): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    queue[g].push({ after: t.quiet ? 2 : t.long ? 1 : 0, signal: t.signal, go: () => job().then(resolve, reject), drop: () => reject(new BadRequest('richiesta superata')) })
-    void work(g)
+    queue[g].push({ after: t.quiet ? 2 : t.long ? 1 : 0, key, whole: !t.part, first: t.first, signal: t.signal, go: l => job(l).then(resolve, reject), drop: () => reject(new BadRequest('richiesta superata')) })
+    for (const l of lanes[g]) void work(g, l)
   })
 }
-async function work(g: Game) {
-  if (busy[g]) return
-  busy[g] = true
+/** What an engine does next: a build it has loaded already comes before one it would have to read. */
+function next(g: Game, l: Lane): Job | undefined {
+  const [first, ...others] = lanes[g], alone = !others.some(able)
+  if (l !== first && !able(l)) return
+  const mine = queue[g].filter(j => (l === first ? alone || j.first || !j.after || (j.after === 1 && !j.whole) : !j.first && (j.after || (first.busy && j.key === l.running?.loaded))))
+  return mine.sort((a, b) => a.after - b.after || Number(b.key === l.running?.loaded) - Number(a.key === l.running?.loaded))[0]
+}
+async function work(g: Game, l: Lane) {
+  if (l.busy) return
+  l.busy = true
   for (;;) {
     for (const j of queue[g].filter(j => j.signal?.aborted)) j.drop()
     queue[g] = queue[g].filter(j => !j.signal?.aborted)
-    const next = [0, 1, 2].map(n => queue[g].find(j => j.after === n)).find(Boolean)
-    if (!next) break
-    queue[g].splice(queue[g].indexOf(next), 1)
-    await next.go()
+    const j = next(g, l)
+    if (!j) break
+    queue[g].splice(queue[g].indexOf(j), 1)
+    await j.go(l)
   }
-  busy[g] = false
+  l.busy = false
+  // no memory left to start another engine: the first one does the rest
+  if (l !== lanes[g][0] && queue[g].length) void work(g, lanes[g][0])
 }
 
 /** Reads builds in a process of their own: the one in use stays loaded. */
@@ -155,19 +174,19 @@ export async function study<T>(g: Game, xmls: string[], onEach?: (n: number) => 
 
 export interface Loaded { key: string; xml: string; group: number | null; plan?: PlanWish }
 
-export const ask = (g: Game, q: { cmd: string }) => inTurn(g, async () => send(g, running[g] ?? await start(g), q))
+export const ask = (g: Game, q: { cmd: string }) => inTurn(g, undefined, async l => send(g, l, l.running ?? await start(g, l), q))
 
-export const askBuild = (g: Game, b: Loaded, q: { cmd: string } | null, t?: Turn): Promise<any> => inTurn(g, async () => {
-  const r = running[g] ?? await start(g)
+export const askBuild = (g: Game, b: Loaded, q: { cmd: string } | null, t?: Turn): Promise<any> => inTurn(g, b.key, async l => {
+  const r = l.running ?? await start(g, l)
   if (r.loaded !== b.key) {
     r.loaded = ''
-    r.summary = await send(g, r, { cmd: 'load', xml: b.xml, group: b.group ?? undefined, plan: b.plan })
+    r.summary = await send(g, l, r, { cmd: 'load', xml: b.xml, group: b.group ?? undefined, plan: b.plan })
     r.loaded = b.key
   }
   if (!q) return r.summary
   // these change the build in memory: the next request has to load it again
   if (q.cmd === 'convert' || q.cmd === 'apply' || q.cmd === 'strongest') r.loaded = ''
-  return send(g, r, q)
+  return send(g, l, r, q)
 }, t)
 
 export const update = { running: false, error: null as string | null }

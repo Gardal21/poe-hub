@@ -12,7 +12,7 @@ const rows = computed(() => props.values ? props.values.map(v => ({ text: v.text
 <template>
   <article class="item" :class="[`b-${item.rarity}`, { small }]">
     <header>
-      <Art :game="game" :name="item.name" :base="item.base" :size="small ? 40 : 56" />
+      <Art :game="game" :name="item.name" :base="item.base" :rarity="item.rarity" :size="small ? 40 : 56" />
       <div><p v-if="label" class="muted small">{{ label }}</p><p class="name" :class="`r-${item.rarity}`">{{ itemName(item) }}</p><p class="muted small">{{ isGoal(item) ? 'Raro da cercare o craftare' : item.base === item.name ? '' : item.base }}</p></div>
     </header>
     <div v-if="item.always?.length" class="small always"><b>Con l'armatura che indossi, sempre attivo:</b> <span v-for="l in item.always" :key="l" class="block">{{ l }}</span></div>

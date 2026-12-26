@@ -17,7 +17,7 @@ const about = (s: Slot) => (s.mod ? `Cambia ${s.mod.text[0]}` : s.want ? `Cambia
 
 <template>
   <article class="item" :class="`b-${rarity}`">
-    <header><Art :game="game" :name="name" :base="base" :size="52" /><div class="grow"><p class="name" :class="`r-${rarity}`">{{ name }}</p><p class="muted small">{{ note }}</p></div><slot name="head" /></header>
+    <header><Art :game="game" :name="name" :base="base" :rarity="rarity" :size="52" /><div class="grow"><p class="name" :class="`r-${rarity}`">{{ name }}</p><p class="muted small">{{ note }}</p></div><slot name="head" /></header>
     <ul v-if="lines" class="list fixed-lines"><li v-for="(l, i) in lines" :key="i" class="mod">{{ l }}</li></ul>
     <section v-for="x in sides" v-else :key="x.side">
       <h4>{{ x.title }} <span class="count">{{ x.has }}/{{ most }}</span></h4>

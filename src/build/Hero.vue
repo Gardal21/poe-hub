@@ -20,7 +20,7 @@ const heads = computed(() => [
 
 <template>
   <div class="hero" :class="{ compact }">
-    <div class="back" aria-hidden="true"><Art v-if="face" :game="b.game" :name="face.name" :base="face.base" :size="compact ? 180 : 260" /></div>
+    <div class="back" aria-hidden="true"><Art v-if="face" :game="b.game" :name="face.name" :base="face.base" :rarity="face.rarity" :size="compact ? 180 : 260" /></div>
     <div class="who"><p class="muted small">{{ s.ascendancy !== 'None' ? s.ascendancy : s.class }}, livello {{ s.level }}</p><h1>{{ b.entry.value!.name }}</h1><p>{{ s.skill }}</p></div>
     <dl class="stats"><div v-for="h in heads" :key="h.t"><dt>{{ h.t }}</dt><dd><Roll :value="h.v" :show="h.f" /><small v-if="h.z && h.z !== h.f(h.v)" class="muted">BiS {{ h.z }}</small></dd></div></dl>
     <ul class="list res"><li v-for="[k, t, c] in RES" :key="k" :title="`Resistenza ${t.toLowerCase()} ${p[k]}%`"><span class="small muted">{{ t }}</span><b :class="{ down: k !== 'ChaosResist' && p[k] < 75 }">{{ p[k] }}%</b><span class="meter"><i :style="{ width: `${Math.max(0, Math.min(100, (p[k] / 75) * 100))}%`, background: c }" /></span></li></ul>

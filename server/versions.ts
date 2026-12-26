@@ -70,6 +70,14 @@ function next<T>(list: T[], upTo: (x: T) => number, here: number): T | undefined
   const sorted = [...list].sort((a, b) => upTo(a) - upTo(b))
   return sorted.find(x => upTo(x) >= here) ?? sorted.at(-1)
 }
+/**
+ * The trees of a guide from the first to the last: as the author listed them when nearly each one grows on the one before, by size
+ * otherwise. A last tree can take fewer points than the one it comes after, with jewels in their place.
+ */
+export function inOrder(trees: Version[]): Version[] {
+  const known = trees.filter(t => t.nodes), grows = known.filter((t, i) => i && t.nodes! >= known[i - 1].nodes!).length
+  return known.length > 2 && grows >= (known.length - 1) * .75 ? known : [...known].sort((a, b) => a.nodes! - b.nodes!)
+}
 /** Among names that say the level they are for: that of this level. None when fewer than two of them do. */
 function atLevel(list: Version[], level: number): Version | undefined {
   const known = list.flatMap(v => { const l = levelsIn(v.name); return l && !v.empty ? [{ v, l }] : [] })
@@ -78,7 +86,7 @@ function atLevel(list: Version[], level: number): Version | undefined {
 /** The moment of a guide that suits a character: its tree by level or by points, with the gear and gems that go with it. `by` says how it was found. */
 export function stageFor(xml: string, me: { level: number; points: number }): { stage: Choice; by: 'level' | 'points' | null } {
   const { now, apart: _, ...v } = versionsOf(xml), many = v.tree.length > 1
-  const named = many ? atLevel(v.tree, me.level) : undefined, tree = named ?? (many ? next(v.tree.filter(t => t.nodes), t => t.nodes!, me.points) : undefined)
+  const named = many ? atLevel(v.tree, me.level) : undefined, tree = named ?? (many ? inOrder(v.tree).find(t => t.nodes! >= me.points) ?? inOrder(v.tree).at(-1) : undefined)
   return { stage: withTree(xml, tree?.id ?? now.tree, me.level), by: named ? 'level' : tree ? 'points' : null }
 }
 /** The sets a guide means for one of its trees: those tied to it, those for this level, those in the same place of an equally long list. */

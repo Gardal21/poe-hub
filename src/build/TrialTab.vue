@@ -59,7 +59,7 @@ const PANELS = [{ id: 'gear', title: 'Equipaggiamento', w: 7 }, { id: 'pick', ti
           <h3>{{ r.parts.length > 1 ? 'Quanto ci mette ognuno' : 'Il cambio' }}</h3>
           <p v-if="r.parts.length > 1" class="muted small">Cosa perderesti togliendolo e lasciando gli altri: insieme possono valere più o meno della somma.</p>
           <TransitionGroup tag="ul" name="rows" class="list parts"><li v-for="p in r.parts" :key="p.slot ?? `g${p.group}`">
-            <Art :game="b.game" :name="p.item?.name ?? (p.group ? skill(p.group).split(', ')[0] : undefined)" :base="p.item?.base" :size="38" />
+            <Art :game="b.game" :name="p.item?.name ?? (p.group ? skill(p.group).split(', ')[0] : undefined)" :base="p.item?.base" :rarity="p.item?.rarity" :size="38" />
             <span><span class="name" :class="p.item && `r-${p.item.rarity}`">{{ what(p) }}</span><span v-if="p.slot" class="muted small block">{{ slotName(p.slot, p.item) }}</span></span>
             <Chips :c="p" />
             <span class="row end"><TradeLink v-if="p.item && isUnique(p.item)" small :game="b.game" :league="b.state().config.current" :item="p.item" /><button class="quiet x" :aria-label="`Togli ${what(p)} dalla prova`" @click="drop(p)">✕</button></span>

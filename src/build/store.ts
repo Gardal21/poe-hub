@@ -1,5 +1,5 @@
 import { computed, inject, onActivated, onDeactivated, onScopeDispose, onUnmounted, provide, ref, shallowRef, watch, type InjectionKey } from 'vue'
-import type { BuildEntry, BuildPath, BuildSummary, Compared, FoundItem, Game, GameState, PathStep, RefsState, TargetState, Tier } from '../../shared/types.ts'
+import type { BuildEntry, BuildPath, BuildSummary, Compared, FollowSource, FoundItem, Game, GameState, PathStep, RefsState, TargetState, Tier } from '../../shared/types.ts'
 import { api, type ApiOptions } from '../lib.ts'
 import { createDraft } from './draft.ts'
 import { createTrial } from './trial.ts'
@@ -106,12 +106,31 @@ export function createBuild(game: Game, state: () => GameState) {
   /** the build this one is put beside, in the page that compares them */
   const beside = ref('')
   watch(() => entry.value?.id, id => { beside.value = (id && localStorage.getItem(`follow:${id}`)) || '' }, { immediate: true, flush: 'sync' })
+  /** the source to put it beside: the one chosen, or else somebody who plays the same skill, or the first that says something of its own */
+  const besideOf = (list: FollowSource[]) => (list.some(s => s.key === beside.value) ? beside.value : (list.find(s => refs.value?.refs.some(r => r.alike && s.key === `ref:${r.id}`)) ?? list.find(s => s.what !== 'build'))?.key ?? '')
+  /** Works out what the other tabs will ask, one thing at a time and only while the build stays as it is. */
+  async function ahead() {
+    if (!entry.value || !summary.value || !goal.value || target.value?.job?.running) return
+    const id = entry.value.id, was = `${revision.value}/${context.value}/${goal.value.madeAt}`, quiet = { quiet: true }
+    const from = async () => besideOf(await api<FollowSource[]>(`/follow/sources?id=${id}`, undefined, quiet))
+    const body = async () => { const key = await from(); return key && { id, from: key, stage: JSON.parse(localStorage.getItem(`follow:${id}:${key}`) ?? 'null') ?? undefined, quiet: true } }
+    for (const next of [
+      () => ask('nodes', { distance: NEAR }, quiet), () => ask('supports', {}, quiet), () => ask('anoints', {}, quiet),
+      ...['/follow', '/follow/worth', '/follow/path', '/follow/nodes'].map(path => async () => { const b = await body(); if (b) await api(path, b, quiet) }),
+    ]) {
+      if (`${revision.value}/${context.value}/${goal.value?.madeAt}` !== was || target.value?.job?.running) return
+      // the page asks again by itself, and says so, when something does not work
+      await next().catch(() => {})
+    }
+  }
   const compareWith = (key: string) => { beside.value = key; localStorage.setItem(`follow:${entry.value!.id}`, key) }
   const addRefs = (text: string) => run(async () => { const r = await api<{ added: number; ids: number[]; failed: string[] }>('/refs', { id: entry.value!.id, text }); await Promise.all([readRefs(), readTarget()]); return r })
   const dropRef = (id: number) => run(async () => { await api('/refs/delete', { id: entry.value!.id, ref: id }); await Promise.all([readRefs(), readTarget()]) })
 
-  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, beside, compareWith, mainHand, trial, tryStep, draft, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
+  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, beside, besideOf, compareWith, ahead, mainHand, trial, tryStep, draft, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
 }
+/** how far from the tree a notable is looked for, in points, unless told otherwise */
+export const NEAR = 5
 export type BuildStore = ReturnType<typeof createBuild>
 const KEY: InjectionKey<BuildStore> = Symbol('build')
 export const provideBuild = (s: BuildStore) => provide(KEY, s)

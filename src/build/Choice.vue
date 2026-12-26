@@ -24,7 +24,7 @@ const trying = computed(() => b.trial.state.value.items[props.slot]?.raw === pro
 <template>
   <li class="choice">
     <button class="line" :aria-expanded="open" @click="open = !open">
-      <Art :game="b.game" :name="item.name" :base="item.base" :size="38" />
+      <Art :game="b.game" :name="item.name" :base="item.base" :rarity="item.rarity" :size="38" />
       <span><span class="name" :class="`r-${item.rarity}`">{{ itemName(item) }}</span><span class="muted small block"><slot /></span></span>
       <Chips v-if="change ?? c" :c="(change ?? c)!" /><span v-else class="muted small open">{{ open ? '' : 'Vedi cosa dà' }}</span>
     </button>

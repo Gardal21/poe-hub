@@ -17,7 +17,7 @@ const about = computed(() => TIERS.find(t => t.id === b.tier.value)!.about)
     </div>
     <div v-if="job?.running" role="status"><span class="meter"><i :style="{ width: `${job.progress * 100}%` }" /></span><p class="muted small">Provo migliaia di combinazioni sulla build, ai tre livelli di spesa: {{ Math.round(job.progress * 100) }}%. Ci vogliono {{ n ? 'da due a sei' : 'da uno a quattro' }} minuti e puoi continuare a usare l'hub.</p></div>
     <p v-else-if="job?.error" class="notice" role="alert">Ricerca interrotta: {{ job.error }}</p>
-    <p v-if="b.goal.value?.stale && !job?.running" class="notice">Albero, gemme, scelte o build di confronto sono cambiati dopo questo calcolo ({{ when(b.goal.value.madeAt) }}). Ricalcola per avere il BiS giusto.</p>
+    <p v-if="b.goal.value?.stale && !job?.running" class="notice">Albero, gemme, scelte, build di confronto o il modo di calcolare dell'hub sono cambiati dopo questo calcolo ({{ when(b.goal.value.madeAt) }}). Ricalcola per avere il BiS giusto.</p>
     <p v-else-if="b.goal.value && b.goal.value.score < 0 && !job?.running" class="notice">Quello che indossi vale già più di questo livello di spesa. {{ b.tier.value === 'massimo' ? 'Puoi aggiungere altre build di confronto e ricalcolare.' : 'Guarda il livello successivo.' }}</p>
     <p v-else class="muted small">{{ about[0].toUpperCase() + about.slice(1) }}.{{ n ? ` Tiene conto di ${n === 1 ? 'una build' : `${n} build`} di altri giocatori.` : '' }}</p>
   </div>

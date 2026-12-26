@@ -66,7 +66,7 @@ const about = (c: Cell) => `${c.label}: ${c.item ? itemName(c.item) : 'vuoto'}${
   <div class="doll">
     <button v-for="c in body" :key="c.slot" class="cell" :class="[c.item && `b-${c.item.rarity}`, { empty: !c.item, on: picked === c.slot, trying: c.trying, big: /^(w1|w2|bo)$/.test(c.area!) }]" :style="{ gridArea: c.area }" :aria-pressed="picked === c.slot" :aria-label="about(c)" @pointerenter="hover(c, $event)" @pointerleave="leave" @focus="hover(c, $event)" @blur="leave" @keydown.esc="leave" @click="leave(); emit('pick', c.slot)">
       <span class="slot">{{ c.label }}</span>
-      <Art v-if="c.item" :key="c.item.name + c.item.base" class="pop-in" :game="b.game" :name="c.item.name" :base="c.item.base" :size="/^(w1|w2|bo)$/.test(c.area!) ? 96 : c.slot.startsWith('Ring') || c.slot === 'Amulet' ? 46 : 62" />
+      <Art v-if="c.item" :key="c.item.name + c.item.base" class="pop-in" :game="b.game" :name="c.item.name" :base="c.item.base" :rarity="c.item.rarity" :size="/^(w1|w2|bo)$/.test(c.area!) ? 96 : c.slot.startsWith('Ring') || c.slot === 'Amulet' ? 46 : 62" />
       <span v-if="c.item" class="name" :class="`r-${c.item.rarity}`">{{ itemName(c.item) }}</span><span v-else class="muted small">Vuoto</span>
       <span v-if="c.share !== null" class="meter" :title="`${Math.round(c.share * 100)}% del lavoro del pezzo BiS`"><i :style="{ width: `${c.share * 100}%` }" /></span>
       <span v-if="c.trying" class="lock tag warn">prova</span><span v-else-if="c.locked" class="lock tag">bloccato</span><span v-else-if="view === 'bis' && c.item && isGoal(c.item)" class="lock tag">raro</span>
@@ -76,7 +76,7 @@ const about = (c: Cell) => `${c.label}: ${c.item ? itemName(c.item) : 'vuoto'}${
     <h4>{{ g.t }}</h4>
     <div class="minis">
       <button v-for="c in g.l" :key="c.slot" class="cell mini" :class="[c.item && `b-${c.item.rarity}`, { empty: !c.item, on: picked === c.slot, trying: c.trying }]" :aria-pressed="picked === c.slot" :aria-label="about(c)" @pointerenter="hover(c, $event)" @pointerleave="leave" @focus="hover(c, $event)" @blur="leave" @keydown.esc="leave" @click="leave(); emit('pick', c.slot)">
-        <Art v-if="c.item" :game="b.game" :name="c.item.name" :base="c.item.base" :size="38" /><span v-else class="plus muted" aria-hidden="true">+</span>
+        <Art v-if="c.item" :game="b.game" :name="c.item.name" :base="c.item.base" :rarity="c.item.rarity" :size="38" /><span v-else class="plus muted" aria-hidden="true">+</span>
         <span v-if="c.share !== null" class="meter"><i :style="{ width: `${c.share * 100}%` }" /></span>
       </button>
     </div>

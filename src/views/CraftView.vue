@@ -24,10 +24,11 @@ import Both from '../ui/Both.vue'
 import Chips from '../ui/Chips.vue'
 import { tryOn, type TryOn } from '../ui/tryon.ts'
 import Wait from '../ui/Wait.vue'
+import { NOTHING, readItems } from '../found.ts'
 import { craftRequest } from '../ui/request.ts'
-import { itemName, mend, slotName } from '../why.ts'
+import { itemName, mend, slotInText, slotName } from '../why.ts'
 
-const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
+const props = defineProps<{ game: Game; state: GameState; app: AppState; sub?: string }>()
 const INFLUENCES = [['', 'Nessuna'], ['shaper', 'Shaper'], ['elder', 'Elder'], ['crusader', 'Crusader'], ['basilisk', 'Hunter'], ['eyrie', 'Redeemer'], ['adjudicator', 'Warlord']]
 const bases = shallowRef<CraftBase[] | null>(null)
 const type = ref('')
@@ -125,7 +126,10 @@ const lost = ref<{ of: number; list: string[] } | null>(null)
 
 // ---- what is on screen: the item on one side, one thing at a time on the other
 const tab = ref<'craft' | 'mods' | 'bench' | 'combos'>('craft'), view = ref<'advice' | 'how' | 'pick' | 'edit'>('how'), startFrom = ref<From>('gear'), choosing = ref(true)
-const TABS: [typeof tab.value, string][] = [['craft', 'Crafta'], ['combos', 'Combinazioni'], ['mods', 'Tutti i mod'], ['bench', 'Banco']]
+const TABS: [typeof tab.value, string, at: string][] = [['craft', 'Crafta', ''], ['combos', 'Combinazioni', 'combinazioni'], ['mods', 'Tutti i mod', 'mod'], ['bench', 'Banco', 'banco']]
+// each one has its own address, so that the browser goes back and forward between them
+watch(() => props.sub, s => { tab.value = TABS.find(t => t[2] === s)?.[0] ?? 'craft' }, { immediate: true })
+watch(tab, t => { const at = TABS.find(x => x[0] === t)![2]; if (at !== (props.sub ?? '')) location.hash = `${props.game}/crafting${at && `/${at}`}` })
 const work = ref<HTMLElement>(), card = ref<HTMLElement>()
 /** On a phone the two sides are one above the other: whoever asks for something is taken there. */
 async function show(v: typeof view.value) {
@@ -205,12 +209,24 @@ const rival = computed(() => { const i = from.value ? (everything.value ?? []).f
 async function paste(text: string, again = false) {
   leave(); from.value = ''; startFrom.value = 'paste'
   try {
+    const bare = !/^\{ .*Modifier/m.test(text)
+    if (bare && !buildRead.value) await new Promise<void>(done => { const stop = watch(buildRead, () => { stop(); done() }) })
+    if (bare && build.value) { await plainly(text, again); return }
     const it = await parseItem(props.game, text), frozen = it.mirrored ? 'specchiato' : it.rarity === 'Unique' ? 'unico' : it.corrupted ? 'corrotto' : ''
     if (again && it.rarity === 'Unique') throw new Error('Un unico non si crafta.')
     if ((!frozen || again) && it.needsAdvanced) throw new Error('Copialo dal gioco con Ctrl+Alt+C, così ci sono anche i nomi dei mod.')
     await open({ b: find(it.base), level: it.itemLevel, has: INFLUENCES.filter(([id, name]) => id && new RegExp(`^${name} Item$`, 'm').test(it.rawText)).map(x => x[0]), rarity: it.rarity === 'Rare' ? 2 : it.rarity === 'Magic' ? 1 : 0, mods: list => named(it, list),
       from: { name: titleOf(it), base: it.base, rarity: it.rarity.toUpperCase(), raw: it.rawText, frozen, lines: it.mods.flatMap(m => m.lines.map(l => l.text)) } }, again)
   } catch (e) { trouble.value = (e as Error).message; choosing.value = true }
+}
+/** Copied with Ctrl+C alone, or from the trade site: no names of modifiers, but their values say which ones they are. */
+async function plainly(text: string, again: boolean) {
+  const items = await readItems(props.game, text)
+  if (!items.length) throw new Error(NOTHING)
+  const g = await api<GearItem>('/craft/gear', { build: build.value!.id, raw: items[0].raw })
+  if (again && g.unique) throw new Error('Un unico non si crafta.')
+  const b = find(g.item.base)
+  await open({ b, level: g.item.ilvl, has: g.influences, rarity: RARITY[g.item.rarity] ?? 2, mods: list => explain(g.mods, list, b?.type === 'Jewel' ? 2 : 3), from: { ...originOf({ ...g, raw: items[0].raw }), slot: undefined, worn: false } }, again)
 }
 /** From an item in hand to a new one like it. */
 const again = () => { if (chosenItem.value) void open(chosenItem.value, true); else { const { mods } = mine.value; copy(mods); startFrom.value = 'base'; choosing.value = true; void show('how') } }
@@ -447,7 +463,7 @@ const spare = computed(() => (short.value && worth.value ? slots.value.filter(s 
 const letGo = () => { const w = new Map(wants.value); for (const s of spare.value) w.delete(s.want!.key); wants.value = w }
 /** From the table of modifiers to the way to get them: without an item in hand, a white base is the start. */
 function toHow() { if (!owned.value) { startFrom.value = 'base'; fixed.value = null } void show('how') }
-const title = computed(() => fixed.value?.name ?? origin.value?.name ?? base.value), note = computed(() => { const f = fixed.value ?? origin.value; return f ? [f.name === f.base ? '' : f.base, f.slot && slotName(f.slot).toLowerCase(), f.slot ? (f.worn ? 'addosso' : 'da valutare') : '', f.frozen, fixed.value ? '' : `livello ${ilvl.value}`].filter(Boolean).join(', ') : `${owned.value ? ['Bianco', 'Magico', 'Raro'][mine.value.rarity] : chosen.value.length ? `Dovrà essere ${enough.value.toLowerCase()}` : 'Base bianca'}, livello item ${ilvl.value}` })
+const title = computed(() => fixed.value?.name ?? origin.value?.name ?? base.value), note = computed(() => { const f = fixed.value ?? origin.value; return f ? [f.name === f.base ? '' : f.base, f.slot && slotInText(f.slot), f.slot ? (f.worn ? 'addosso' : 'da valutare') : '', f.frozen, fixed.value ? '' : `livello ${ilvl.value}`].filter(Boolean).join(', ') : `${owned.value ? ['Bianco', 'Magico', 'Raro'][mine.value.rarity] : chosen.value.length ? `Dovrà essere ${enough.value.toLowerCase()}` : 'Base bianca'}, livello item ${ilvl.value}` })
 const rarity = computed(() => fixed.value?.rarity ?? (owned.value ? ['NORMAL', 'MAGIC', 'RARE'][mine.value.rarity] : 'NORMAL'))
 const NONE = { done: 'L\'item ha già tutti i mod che vuoi.', stuck: 'Così non si può: un mod fratturato, che nessun orb toglie, occupa il posto che serve. Scegli meno mod da quel lato o parti da una base nuova.', long: 'Questa combinazione è troppo complicata per un metodo breve: guarda la strategia completa qui sotto.', none: 'Partendo da questo item non c\'è un modo di arrivarci tenendo i mod buoni. Prova con un tier più basso o un mod in meno, oppure guarda la strategia completa.' }
 </script>
@@ -465,7 +481,7 @@ const NONE = { done: 'L\'item ha già tutti i mod che vuoi.', stuck: 'Così non 
     <div v-if="bases" v-show="tab === 'craft'" class="page">
       <StartBar v-if="choosing || !here" v-model:from="startFrom" :game="game" :gear="everything" :build="buildRead && !build ? null : build?.name ?? ''" :picked="picked" :error="trouble" :closable="here" @pick="pick" @paste="paste" @close="choosing = false">
         <BasePick v-model:type="type" v-model:base="base" v-model:ilvl="ilvl" v-model:influence="influence" v-model:second="second" v-model:later="later" :game="game" :bases="bases" />
-        <p v-if="startFrom === 'base' && from" class="small">Dal BiS della build, {{ slotName(from, { base }).toLowerCase() }}: i mod sono già scelti, cambiali se vuoi.<template v-if="rival"> Oggi lì hai {{ itemName(rival.item) }}. <button class="quiet" @click="pick(rival.key, true)">Parti da quello</button></template></p>
+        <p v-if="startFrom === 'base' && from" class="small">Dal BiS della build, {{ slotInText(from, { base }) }}: i mod sono già scelti, cambiali se vuoi.<template v-if="rival"> Oggi lì hai {{ itemName(rival.item) }}. <button class="quiet" @click="pick(rival.key, true)">Parti da quello</button></template></p>
         <p v-else-if="lost" class="small" :class="{ muted: lost.of && !lost.list.length }">{{ !chosen.length ? 'Non ho trovato mod da rifare su questo item.' : `${lost.list.length ? `Ho copiato ${lost.of - lost.list.length} mod su ${lost.of}. Non si possono chiedere: ${lost.list.join('; ')}.` : 'Ho copiato tutti i mod.'} Togli quelli che non ti servono: ogni mod in più alza molto il costo.` }}</p>
         <p v-else-if="startFrom === 'base'" class="small muted">Vuoi rifare un item che hai già o che hai visto? Sceglilo o incollalo, poi premi «Rifallo da zero».</p>
       </StartBar>

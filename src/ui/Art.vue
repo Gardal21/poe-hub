@@ -2,8 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import type { Game } from '../../shared/types.ts'
 const props = defineProps<{ game: Game; name?: string; base?: string; rarity?: string; size?: number }>()
-/** Uniques have their own picture, the rest show their base. */
-const names = computed(() => [...new Set([props.name === 'BiS' ? undefined : props.name, props.base?.replace(/ \(.+\)$/, ''), props.game === 'poe1' && !props.base && props.name ? `${props.name} Support` : undefined].filter(Boolean) as string[])])
+/** Uniques have their own picture, the rest show their base: the name of a rare is made up, there is nothing to look for. */
+const own = computed(() => props.name && props.name !== 'BiS' && !(props.base && /^(rare|magic|normal)$/i.test(props.rarity ?? '')))
+const names = computed(() => [...new Set([own.value ? props.name : undefined, props.base?.replace(/ \(.+\)$/, ''), props.game === 'poe1' && !props.base && props.name ? `${props.name} Support` : undefined].filter(Boolean) as string[])])
 const at = ref(0)
 /** PoE 1 draws gems and flasks in three layers, one beside the other in the same picture; the last goes at the bottom. */
 const layers = ref(0)
