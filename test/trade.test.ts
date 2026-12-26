@@ -4,17 +4,17 @@ import type { Game, TradeLine } from '../shared/types.ts'
 import { family, kindOf } from '../shared/slots.ts'
 import { alike, habits, type Study } from '../server/refs.ts'
 import { searchable, tradeFor, tradeMods } from '../server/tradeids.ts'
-import { askedOf, gemTradeUrl, uniqueTradeUrl, wishUrl } from '../src/trade.ts'
+import { askedOf, gemTradeUrl, uniqueTradeUrl, wantedOf, wishUrl } from '../src/trade.ts'
 
 const queryOf = (url: string) => JSON.parse(new URL(url).searchParams.get('q')!)
 const mod = (hash: number, roll: number, gain: number, type = 'Prefix') => ({ type, text: '', tier: 1, tiers: 8, hash, roll, gain })
 
 describe('trade links', () => {
   it('ranks rares by what they do for the build', () => {
-    const q = queryOf(wishUrl('poe2', 'Lega di prova', { type: 'Ring', chosen: 20, mods: [mod(3372524247, 40, 8, 'Suffix'), mod(3299347043, 100, 10), mod(2901986750, 15, 9), mod(123, 0, 5), mod(124, 10, -1)] }, .6, 5)!)
+    const q = queryOf(wishUrl('poe2', 'Lega di prova', { type: 'Ring', chosen: 20, mods: [mod(3372524247, 40, 8, 'Suffix'), mod(3299347043, 100, 10), mod(2901986750, 15, 9), mod(123, 0, 5), mod(124, 10, -1)] }, .9, 2, 5)!)
     expect(q.sort).toEqual({ 'statgroup.0': 'desc' })
     // resistances as totals, whatever they come from; what is worth nothing or cannot be searched stays out
-    expect(q.query.stats).toEqual([{ type: 'weight', value: { min: 60 }, filters: [{ id: 'pseudo.pseudo_total_fire_resistance', value: { weight: 1 } }, { id: 'explicit.stat_3299347043', value: { weight: .5 } }] }])
+    expect(q.query.stats).toEqual([{ type: 'weight', value: { min: 45 }, filters: [{ id: 'pseudo.pseudo_total_fire_resistance', value: { weight: 1 } }, { id: 'explicit.stat_3299347043', value: { weight: .5 } }] }])
     expect(q.query.filters.type_filters.filters).toEqual({ category: { option: 'accessory.ring' }, rarity: { option: 'nonunique' } })
     expect(q.query.filters.trade_filters.filters.price).toEqual({ option: 'divine', max: 5 })
   })
@@ -113,11 +113,32 @@ describe.skipIf(!fs.existsSync(engine('poe2')) || !fs.existsSync(engine('poe1'))
   })
   it('writes the modifiers proposed for a rare next to what they are worth', () => {
     const mods = tradeMods('poe2', [line('+43% to Fire Resistance'), line('+150 to maximum Life'), line('+3 to Level of all Projectile Skills'), line('+20 to Spirit', undefined, undefined, { kind: 'implicit' })])
-    const q = queryOf(wishUrl('poe2', 'L', { type: 'Amulet', chosen: 20, mods: [mod(3299347043, 100, 10)] }, .5, undefined, mods)!)
+    const q = queryOf(wishUrl('poe2', 'L', { type: 'Amulet', chosen: 20, mods: [mod(3299347043, 100, 10)] }, .9, 2, undefined, mods)!)
     expect(q.sort).toEqual({ 'statgroup.0': 'desc' })
-    expect(q.query.stats[0].type).toBe('weight')
-    // what the base has is not asked for; half of the three have to be there, from a tier or two below
-    expect(q.query.stats[1]).toEqual({ type: 'count', value: { min: 1 }, filters: [{ id: 'pseudo.pseudo_total_fire_resistance', value: { min: 26 } }, { id: 'explicit.stat_3299347043', value: { min: 90 } }, { id: mods[2].ids[0], value: { min: 2 } }] })
+    // life is worth 75 points on the item proposed: two of its three modifiers, a tenth lower
+    expect(q.query.stats[0]).toMatchObject({ type: 'weight', value: { min: 45 } })
+    // what the base has is not asked for; the others with the values proposed, a tenth lower, and never less than half of them
+    expect(q.query.stats[1]).toEqual({ type: 'count', value: { min: 2 }, filters: [{ id: 'pseudo.pseudo_total_fire_resistance', value: { min: 39 } }, { id: 'explicit.stat_3299347043', value: { min: 135 } }, { id: mods[2].ids[0], value: { min: 3 } }] })
+  })
+  it('asks for the values of the item proposed, a tenth lower, and lets two modifiers be missing', () => {
+    // the bow that used to be looked for with 105% physical damage and 11% attack speed
+    const bow = tradeMods('poe2', [line('175% increased Physical Damage'), line('Adds 33 to 55 Physical Damage'), line('Adds 95 to 144 Fire Damage'), line('+4 to Level of all Projectile Skills'), line('18% increased Attack Speed'), line('+32 to Dexterity')], 'weapon')
+    const { list, least } = wantedOf(bow)
+    expect(list.map(x => x.min)).toEqual([158, 40, 108, 4, 16, 29])
+    expect(least).toBe(4)
+    expect([0, 1, 3, 5].map(missing => wantedOf(bow, .9, missing).least)).toEqual([6, 5, 3, 3])
+    expect(wantedOf(bow, 1).list.map(x => x.min)).toEqual([175, 44, 120, 4, 18, 32])
+  })
+  it('asks a unique for the values shown, a tenth lower, without leaving the range it can have', () => {
+    const roll = (value: number, lo: number, hi: number, text = `+${value}% to all Elemental Resistances`) => ({ ids: ['explicit.stat_1'], text, value, lo, hi })
+    const min = (...a: Parameters<typeof askedOf>) => askedOf(...a).list[0].min
+    expect(min([roll(17, 10, 20)])).toBe(15)
+    expect(min([roll(202, 200, 260)])).toBe(200)
+    expect(min([roll(17, 10, 20)], null, .8)).toBe(14)
+    // a better roll than the one shown, or any at all
+    expect(min([roll(17, 10, 20)], .9)).toBe(19)
+    expect(min([roll(17, 10, 20)], 0)).toBeUndefined()
+    expect(min([roll(-25, -20, -30, '25% reduced Light Radius')])).toBeUndefined()
   })
 })
 

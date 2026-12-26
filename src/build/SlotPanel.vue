@@ -139,7 +139,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
               <button v-if="!isGoal(goal.item)" class="quiet" @click="exclude(goal.item.name)">Non proporlo più</button>
             </div></details>
           </div>
-          <details v-if="search && isGoal(goal.item)"><summary>Cerca questi mod esatti</summary><div class="stack tight drop"><TradeSearch :game="game" :league="league" :item="search" :category="tradeCategory(goal.itemType, game)" :share="85" /></div></details>
+          <details v-if="search && isGoal(goal.item)"><summary>Cerca questi mod esatti</summary><div class="stack tight drop"><TradeSearch :game="game" :league="league" :item="search" :category="tradeCategory(goal.itemType, game)" :share="90" /></div></details>
         </template>
         <div v-if="goal.others.length" class="stack tight">
           <h3>Se non lo trovi</h3>
@@ -187,7 +187,7 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
           <Impact :c="rare.data.value.result" />
           <p v-if="rare.data.value.result.problems.length" class="notice">{{ mend(rare.data.value.result.problems, b.goal.value, slot) }}.</p>
           <div class="row"><TradeLink primary :game="game" :league="league" :item="rareItem(rare.data.value)" :wish="{ type: rare.data.value.itemType, chosen: rare.data.value.chosen, mods: rare.data.value.valuable }" /><button @click="tryIt(rare.data.value.raw, rareItem(rare.data.value))">Provalo</button><button v-if="craftable" @click="craft">Craftalo</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(rare.data.value.raw, `Raro su ${rare.data.value.base}`)">Mettilo nella build</button><button class="quiet" @click="b.save(slot, `Raro ${rare.data.value.base}`, rare.data.value.raw)">Tienilo da valutare</button></div>
-          <details v-if="search"><summary>Cerca questi mod esatti</summary><div class="stack tight drop"><TradeSearch :game="game" :league="league" :item="search" :category="tradeCategory(rare.data.value.itemType, game)" :share="85" /></div></details>
+          <details v-if="search"><summary>Cerca questi mod esatti</summary><div class="stack tight drop"><TradeSearch :game="game" :league="league" :item="search" :category="tradeCategory(rare.data.value.itemType, game)" :share="90" /></div></details>
         </div>
       </template>
     </template>
