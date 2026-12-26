@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { BuildSummary, EngineInfo, Game, PlanWish } from '../shared/types.ts'
+import type { BuildSummary, EngineInfo, EngineUpdate, Game, PlanWish } from '../shared/types.ts'
 import { GAMES, ROOT } from './config.ts'
 import { BadRequest } from './errors.ts'
 import { get } from './web.ts'
@@ -54,7 +54,8 @@ export function newerEngine(g: Game): string | null {
 }
 
 function launch(g: Game, gone: (r: Running) => void): Promise<Running> {
-  if (!engineInfo(g)) throw new BadRequest('Il motore di Path of Building non è installato. Installalo dalla pagina Lega.')
+  if (!engineInfo(g)) throw new BadRequest('Path of Building per questo gioco non è ancora pronto: nella pagina Build vedi a che punto è.')
+  if (update.queue[0] === g) throw new BadRequest('Sto aggiornando Path of Building: riprova tra poco.')
   const src = path.join(DIR, g, 'src')
   const runtime = path.join(DIR, g, 'runtime'), script = path.join(ROOT, 'engine-src', 'engine.lua')
   const proc = spawn(HOST, WINDOWS ? [runtime, script] : [script, runtime], { cwd: src, windowsHide: true })
@@ -189,15 +190,33 @@ export const askBuild = (g: Game, b: Loaded, q: { cmd: string } | null, t?: Turn
   return send(g, l, r, q)
 }, t)
 
-export const update = { running: false, error: null as string | null }
-export function updateEngine() {
-  if (update.running) return
-  Object.assign(update, { running: true, error: null })
-  stopEngine('poe1'); stopEngine('poe2')
-  const p = spawn(process.execPath, [path.join(ROOT, 'scripts', 'engine.mjs')], { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
-  let log = ''
+export const update: EngineUpdate = { queue: [], mb: 0, errors: {} }
+/** Installs or updates the engine of a game. One at a time: the other waits for its turn. */
+export function updateEngine(g: Game) {
+  if (update.queue.includes(g)) return
+  delete update.errors[g]
+  if (update.queue.push(g) === 1) download()
+}
+function download() {
+  const g = update.queue[0]
+  if (!g) return
+  const name = `Path of Building per ${g === 'poe1' ? 'PoE 1' : 'PoE 2'}`
+  update.mb = 0
+  stopEngine(g)
+  console.log(`Scarico ${name}...`)
+  const p = spawn(process.execPath, [path.join(ROOT, 'scripts', 'engine.mjs'), g], { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
+  let log = '', over = false
+  p.on('message', mb => { update.mb = Number(mb) })
   p.stderr!.on('data', d => { log = (log + d).slice(-2000) })
-  const done = (error: string | null) => { if (error) console.error('aggiornamento motore:', error); Object.assign(update, { running: false, error }) }
+  const done = (error: string | null) => {
+    if (over) return
+    over = true
+    if (error) update.errors[g] = error
+    console[error ? 'error' : 'log'](error ? `${name}: ${error}` : `${name}: pronto.`)
+    update.queue.shift()
+    download()
+  }
   p.on('error', e => done(e.message))
-  p.on('exit', code => done(code ? `Aggiornamento non riuscito. ${/ENOENT/.test(log) ? 'Serve Git installato.' : log.trim().split('\n').pop()}` : null))
+  p.on('close', code => done(code ? log.trim().split('\n').pop() || 'Download interrotto.'
+    : engineInfo(g) ? null : 'Scaricato, ma il programma che fa i calcoli non c\'è più: di solito lo toglie l\'antivirus. Aggiungi la cartella dell\'hub alle eccezioni, poi riprova.'))
 }

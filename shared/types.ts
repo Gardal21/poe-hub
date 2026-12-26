@@ -65,7 +65,10 @@ export interface GameState {
 }
 /** The version of the hub itself; `failed`: why the last updates did not come. */
 export interface HubVersion { date: string; id: string; failed?: string }
-export interface AppState { hub: HubVersion | null; policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: { running: boolean; error: string | null }; games: Record<Game, GameState> }
+export interface AppState { hub: HubVersion | null; policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: EngineUpdate; games: Record<Game, GameState> }
+
+/** Download of Path of Building: the games waiting for it, the first of which is under way, the MB arrived, what went wrong the last time. */
+export interface EngineUpdate { queue: Game[]; mb: number; errors: Partial<Record<Game, string>> }
 
 /** Path of Building release the calculations run on. */
 export interface EngineInfo { version: string; commit: string; date: string }

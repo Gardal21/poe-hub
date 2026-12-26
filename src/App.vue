@@ -65,8 +65,12 @@ let timer = 0
 async function load() {
   clearTimeout(timer)
   try { state.value = await api<AppState>('/state'); error.value = '' } catch (e) { error.value = (e as Error).message }
-  timer = window.setTimeout(load, state.value?.syncing || state.value?.engineUpdate.running ? 5_000 : 60_000)
+  timer = window.setTimeout(load, state.value?.engineUpdate.queue.length ? 1_000 : state.value?.syncing ? 5_000 : 60_000)
 }
+/** The calculations arrive by themselves: PoE 2 as soon as the hub opens, PoE 1, much bigger, when a page needs them. After a failure it is up to the player. */
+const missing = computed(() => { const { game, tab } = here.value, u = state.value?.engineUpdate
+  return u && !cur.value!.engine && !u.errors[game] && !u.queue.includes(game) && (game === 'poe2' || ['build', 'item', 'crafting'].includes(tab.id)) ? game : null })
+watch(missing, g => { if (g) api('/engine/update', { game: g }).then(load, e => { error.value = (e as Error).message }) })
 // ---- the window over the game
 const paneError = ref('')
 const raise = (pin?: boolean) => openPane(pin).then(() => { paneError.value = '' }, e => { paneError.value = (e as Error).message })
@@ -105,7 +109,7 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListen
         <p v-if="paneError" class="notice" role="alert">{{ paneError }}</p>
         <details v-if="state?.hub?.failed" class="notice"><summary>L'hub non è riuscito ad aggiornarsi: stai usando la versione del {{ built(state.hub.date) }}.</summary><p class="small">Chiudilo e riapri start.cmd. Se succede ancora, manda questo messaggio a chi lo sviluppa:</p><pre class="small">{{ state.hub.failed }}</pre></details>
         <p v-if="cur?.unknownLeagues.length" class="notice">Nei dati GGG c'è una lega nuova: {{ cur.unknownLeagues[0].id }}. <a :href="`#${here.game}/lega`">Aggiungila all'hub</a></p>
-        <KeepAlive :max="10"><component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}${here.tab.id === 'crafting' ? craftTimes : ''}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" /></KeepAlive>
+        <KeepAlive :max="10"><component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}${here.tab.id === 'crafting' ? craftTimes : ''}${cur.engine || here.tab.id === 'item' ? '' : '/bare'}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" /></KeepAlive>
       </main>
       <footer class="muted small">
         <p>This product isn't affiliated with or endorsed by Grinding Gear Games in any way. Item art © Grinding Gear Games.</p>
@@ -114,7 +118,7 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListen
       </footer>
     </div>
     <button v-if="awaited" class="awaited" @click="raise(true)"><b>Fai un clic qui</b><span>e la finestra torna sopra il gioco. Il browser lo chiede per sicurezza. Esc per lasciar perdere.</span></button>
-    <FloatPane v-if="pane && state && cur" :key="here.game" :game="here.game" :state="cur" :app="state" />
+    <FloatPane v-if="pane && state && cur" :key="`${here.game}${!cur.engine}`" :game="here.game" :state="cur" :app="state" />
   </div>
 </template>
 

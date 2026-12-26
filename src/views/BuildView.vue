@@ -13,12 +13,14 @@ import TreeTab from '../build/TreeTab.vue'
 import TrialBar from '../build/TrialBar.vue'
 import TrialTab from '../build/TrialTab.vue'
 import Versions from '../build/Versions.vue'
+import EngineWait from '../ui/EngineWait.vue'
 import Wait from '../ui/Wait.vue'
 import { createBuild, provideBuild } from '../build/store.ts'
 import { handed } from '../ui/request.ts'
 import { api, when } from '../lib.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState; sub: string }>()
+const emit = defineEmits<{ changed: [] }>()
 const b = createBuild(props.game, () => props.state)
 provideBuild(b)
 const { builds, entry, summary, busy, error, said } = b
@@ -78,7 +80,7 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
   <div class="stack">
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-if="said" class="notice ok row spread" role="status"><span>{{ said }}</span><button class="quiet small" @click="said = ''">Chiudi</button></p>
-    <section v-if="!state.engine" class="card stack"><h2>Manca il motore di calcolo</h2><p>L'hub usa i calcoli di Path of Building. Installalo dalla <a :href="`#${game}/lega`">pagina Lega</a>.</p></section>
+    <section v-if="!state.engine" class="card"><EngineWait :game="game" :app="app" @changed="emit('changed')" /></section>
 
     <section v-if="state.engine && builds && (form || !entry)" class="card stack">
       <div class="row spread"><h2>{{ form === 'update' ? `Aggiorna «${entry?.name}»` : 'Importa una build' }}</h2><button v-if="entry" class="quiet" @click="form = ''">Annulla</button></div>
