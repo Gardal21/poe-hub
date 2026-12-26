@@ -1,20 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { CraftItem, CraftMod, CraftPool, CraftSeries, Game, GearItem } from '../../shared/types.ts'
+import type { CraftItem, CraftMod, CraftPool, CraftSeries, Game } from '../../shared/types.ts'
 import Art from '../ui/Art.vue'
-import PickItem from './PickItem.vue'
 import { brief } from './words.ts'
 
-/** The item the craft starts from: one of those already owned, one pasted from the game, or written here modifier by modifier. */
-const props = defineProps<{ game: Game; base: string; pool: CraftPool | null; item: CraftItem; wants: Map<string, number>; gear: GearItem[] | null; picked: string; error: string }>()
-const emit = defineEmits<{ change: [item: CraftItem]; pick: [key: string]; paste: [text: string]; want: [key: string, tier: number] }>()
+/** The item in hand, modifier by modifier: to write one from nothing, or to correct what was read. */
+const props = defineProps<{ game: Game; base: string; pool: CraftPool | null; item: CraftItem; /** it comes from somewhere: its rarity is known */ read: boolean; /** worked out from the values, and not said by the game */ guessed: boolean }>()
+const emit = defineEmits<{ change: [item: CraftItem]; close: [] }>()
 const most = computed(() => props.pool?.most ?? 3), room = (side: string) => props.item.mods.filter(m => m.side === side).length < most.value
 /** The least an item must be to have these modifiers: none is white, one for each side is magic. */
 const least = (mods: CraftMod[]) => (!mods.length ? 0 : mods.length < 3 && new Set(mods.map(m => m.side)).size === mods.length ? 1 : 2) as 0 | 1 | 2
 /** chosen by hand: until then the rarity is the one the modifiers ask for */
 const byHand = ref(false)
-watch(() => [props.base, props.picked], () => { byHand.value = false })
-const set = (mods: CraftMod[], rarity?: 0 | 1 | 2) => { const low = least(mods); emit('change', { ...props.item, rarity: rarity ?? (byHand.value || props.picked ? Math.max(low, props.item.rarity) as 0 | 1 | 2 : low), mods }) }
+watch(() => [props.base, props.read], () => { byHand.value = false })
+const set = (mods: CraftMod[], rarity?: 0 | 1 | 2) => { const low = least(mods); emit('change', { ...props.item, rarity: rarity ?? (byHand.value || props.read ? Math.max(low, props.item.rarity) as 0 | 1 | 2 : low), mods }) }
 const series = (m: CraftMod) => props.pool?.list.find(s => s.key === m.key)
 function tier(at: number, n: number) { const s = series(props.item.mods[at])!, t = s.tiers[n - 1]; set(props.item.mods.map((m, i) => (i === at ? { ...m, tier: n, level: t.level, affix: t.affix, text: t.text } : m))) }
 const drop = (at: number) => set(props.item.mods.filter((_, i) => i !== at))
@@ -37,12 +36,12 @@ function add(v: string) {
   while (props.item.mods.some(m => m.key === `altro-m${n}`)) n++
   set([...props.item.mods, s ? made(s) : { key: `altro-m${n}`, side, group: `altro-m${n}`, tier: 0, level: 1, affix: '', text: [side === 'Prefix' ? 'un prefisso qualunque' : 'un suffisso qualunque'] }])
 }
-const kept = (m: CraftMod) => props.wants.has(m.key) && m.tier > 0 && m.tier <= props.wants.get(m.key)!
 </script>
 
 <template>
   <div class="stack tight">
-    <PickItem label="Scegli un item che hai già" none="Nessuno, lo scrivo io" :gear="gear" :picked="picked" :error="error" @pick="emit('pick', $event)" @paste="emit('paste', $event)" />
+    <div class="row spread"><h2>Che mod ha l'item?</h2><button class="primary" @click="emit('close')">Fatto</button></div>
+    <p v-if="guessed" class="muted small">Path of Building non dice i mod, li ricavo dai valori: se uno è sbagliato, correggilo qui.</p>
     <div class="have" :class="['', 'b-MAGIC', 'b-RARE'][item.rarity]">
       <div class="row"><Art :game="game" :base="base" :size="38" /><b class="grow">{{ base }}</b></div>
       <div class="segmented" role="group" aria-label="Rarità dell'item"><button v-for="(t, r) in ['Bianco', 'Magico', 'Raro']" :key="t" :aria-pressed="item.rarity === r" @click="rarity(r as 0 | 1 | 2)">{{ t }}</button></div>
@@ -52,7 +51,6 @@ const kept = (m: CraftMod) => props.wants.has(m.key) && m.tier > 0 && m.tier <= 
           <p><span class="mod">{{ m.text.join(' / ') }}</span><span class="muted small block">{{ m.side === 'Prefix' ? 'Prefisso' : 'Suffisso' }}{{ m.crafted ? (game === 'poe2' ? ', Crafted' : ', dal banco') : '' }}{{ m.special ? (game === 'poe2' ? ', dissacrato' : ', svelato') : '' }}{{ m.fractured ? ', fratturato' : '' }}{{ m.tier || m.crafted ? '' : ', conta come mod che non serve' }}</span></p>
           <div class="acts">
             <select v-if="series(m) && m.tier" :value="m.tier" :aria-label="`Tier di ${m.text[0]}`" @change="tier(i, Number(($event.target as HTMLSelectElement).value))"><option v-for="(_, n) in series(m)!.tiers" :key="n" :value="n + 1">T{{ n + 1 }}</option></select>
-            <button v-if="series(m) && m.tier" :aria-pressed="kept(m)" :title="kept(m) ? 'Fa parte dell\'item che vuoi' : 'Aggiungilo a quelli che vuoi'" @click="emit('want', m.key, m.tier)">{{ kept(m) ? 'Tenuto' : 'Tieni' }}</button>
             <button class="quiet" :aria-pressed="!!m.fractured" :aria-label="`${m.fractured ? 'Non è' : 'È'} fratturato: ${m.text[0]}`" @click="lock(i)">Fratt.</button>
             <button class="quiet" :aria-label="`Togli ${m.text[0]}`" @click="drop(i)">✕</button>
           </div>
@@ -63,8 +61,6 @@ const kept = (m: CraftMod) => props.wants.has(m.key) && m.tier > 0 && m.tier <= 
         <optgroup v-for="x in free" :key="x.side" :label="x.title"><option :value="`other-${x.side}`">{{ x.side === 'Prefix' ? 'Un prefisso qualunque' : 'Un suffisso qualunque' }}</option><option v-for="{ s, name } in x.list" :key="s.key" :value="s.key">{{ name }}</option></optgroup>
       </select>
     </div>
-    <p v-if="picked && item.mods.length" class="muted small">Path of Building non dice i mod, li ricavo dai valori: se uno è sbagliato, correggilo qui.</p>
-    <p v-if="item.mods.length && !item.mods.some(kept)" class="muted small">Con «Tieni» un mod entra tra quelli che vuoi. Quelli che mancano aggiungili dalla tabella.</p>
   </div>
 </template>
 

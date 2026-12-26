@@ -1,6 +1,6 @@
 import os from 'node:os'
 import { Worker } from 'node:worker_threads'
-import type { CraftPlan, CraftPlay, CraftPool, Game } from '../shared/types.ts'
+import type { CraftMethods, CraftPlan, CraftPlay, CraftPool, Game } from '../shared/types.ts'
 import { pricesByName } from './builds.ts'
 import { craftPool, target, type PriceTable } from './craft.ts'
 import type { Known } from './craftplan.ts'
@@ -77,4 +77,5 @@ async function hand<T>(crew: Crew, kind: Job['kind'], b: any, signal?: AbortSign
   return crew.do<T>({ kind, b, table: priceTable(t.g) }, signal)
 }
 export const planFor = (b: any, signal?: AbortSignal) => hand<CraftPlan>(planners, 'plan', b, signal)
+export const methodsFor = (b: any, signal?: AbortSignal) => hand<CraftMethods>(planners, 'methods', b, signal)
 export const playFor = (b: any) => hand<CraftPlay>(bench, 'play', b)

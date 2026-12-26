@@ -84,6 +84,7 @@ export function play(shop: Workshop, way: Way, item: CraftItem, rnd: () => numbe
       const forced = op.room !== undefined && count(op.room) >= most ? op.room : undefined, only = op.side ?? forced
       if (forced !== undefined && op.side !== undefined && op.side !== forced) return null
       let loose = mods.filter(m => !m.fractured && (only === undefined || only === sideOf(m)) && (!op.marked || m.special))
+      if (op.blank && loose.length && rnd() < op.blank / (loose.length + op.blank)) continue
       if (op.lowest) { const min = Math.min(...loose.map(m => m.level)); loose = loose.filter(m => m.level === min) }
       const gone = pick(loose, () => 1, rnd)
       if (!gone) return null

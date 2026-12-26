@@ -1,6 +1,7 @@
-import type { CraftAdvice, CraftItem, CraftMod, CraftPlan, CraftPlay, CraftRoute, CraftState, CraftStep, CraftWay, Want } from '../shared/types.ts'
-import { priceList, target, type PriceTable, type Target } from './craft.ts'
+import type { CraftAdvice, CraftItem, CraftMethods, CraftMod, CraftPlan, CraftPlay, CraftRoute, CraftState, CraftStep, CraftWay, Want } from '../shared/types.ts'
+import { priceList, sideOf, target, type PriceTable, type Target } from './craft.ts'
 import { GOAL, LOST, Space, type Atlas, type Rule, type Solution, type State } from './craftmath.ts'
+import { craftMethods, reasons } from './craftmethods.ts'
 import { play, readItem, type Witness } from './craftsim.ts'
 import { FRESH, Workshop, resists, type Way } from './craftways.ts'
 import { BadRequest } from './errors.ts'
@@ -155,7 +156,7 @@ export class Planner {
     return this.keep(id, code, road)
   }
 
-  private state(code: number): CraftState {
+  state(code: number): CraftState {
     const k = this.shop.wants.length
     if (code === GOAL || code === LOST) return { rarity: 2, good: code === GOAL ? this.shop.wants.map((_, i) => i) : [], bad: [], prefixes: 0, suffixes: 0, fractured: [], special: null, influenced: false, end: code === GOAL ? 'done' : 'lost' }
     const x = this.shop.model.state(code), of = (n: number) => x.status.flatMap((v, i) => (v === n ? [i] : []))
@@ -191,7 +192,7 @@ export class Planner {
         if (!x) then.set(step, { step, chance: p, state: state(t), similar: false, top: p })
         else { x.chance += p; if (p > x.top) { x.top = p; x.state = state(t) } }
       })
-      return { ...this.show(w), ...(w.apart ? { prepare: w.apart.map(x => ({ name: x.name, cost: x.cost ?? 0, ways: x.uses.map(([y, n]) => ({ name: y.label, uses: n })) })) } : {}), name: w.label, cost: sp.rules[rule].cost, uses, repair: back(rule), chance, when: list.slice(0, 3).map(([s, n]) => ({ state: state(s), share: n / uses })), others: Math.max(0, list.length - 3), then: [...then.values()].map(({ top, ...x }) => ({ ...x, similar: top < x.chance * 0.9 })).sort((a, b) => b.chance - a.chance) }
+      return { ...this.show(w), ...(w.apart ? { prepare: w.apart.map(x => ({ name: x.name, cost: x.cost ?? 0, ways: x.uses.map(([y, n]) => ({ name: y.label, uses: n })) })) } : {}), name: w.label, cost: sp.rules[rule].cost, uses, repair: back(rule), chance, why: this.why(w, sp.codes[common]), when: list.slice(0, 3).map(([s, n]) => ({ state: state(s), share: n / uses })), others: Math.max(0, list.length - 3), then: [...then.values()].map(({ top, ...x }) => ({ ...x, similar: top < x.chance * 0.9 })).sort((a, b) => b.chance - a.chance) }
     })
     const buy = new Map<string, number>()
     const add = (w: Way, times: number) => { for (const [n, q] of w.parts) buy.set(n, (buy.get(n) ?? 0) + q * times); for (const s of w.apart ?? []) for (const [x, n] of s.uses) add(x, n * times) }
@@ -202,6 +203,7 @@ export class Planner {
     const safe = had.length && ways[first].id !== FRESH ? sp.safely(sol, start, c => { const now = status(c); return !now || had.some(i => now[i] !== 1) }) : undefined
     return { id, name: ROUTES[id]?.name ?? '', ...(safe === undefined ? {} : { safe }), cost: sol.cost[start], unlucky: Math.max(sol.cost[start], sp.unlucky(sol, start, all.reduce((n, r) => n + total(r), 0))), actions, steps, buy: this.shop.parts([...buy].sort((a, b) => b[1] - a[1])) }
   }
+  private why(w: Way, code: number) { const { shop } = this; return code < 0 ? [] : reasons(w, shop.model.state(code), { places: shop.model.most, wants: shop.wants.map(x => sideOf(shop.series(x))) }) }
   show(w: Way): CraftWay { return { id: w.id, family: w.family, label: w.label, parts: this.shop.parts(w.parts), note: w.note, ...(w.apart ? { apart: w.apart.reduce((n, s) => n + (s.cost ?? 0), 0) } : {}) } }
 
   /** What finishing costs from any item, once the map of everything is known: it is what tells one next action from another. */
@@ -350,6 +352,13 @@ export async function craftPlan(b: any, table: PriceTable, known: Known[] = [], 
   const r = done ? null : one === 'best' ? p.best(code) : p.route(one, code), base = p.shop.t.g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb'
   if (r && one === 'best' && tell) { const map = p.share(p.key!); if (map) tell(map) }
   return { routes: r ? [r] : [], more: r && one === 'best' ? p.others(r.steps.map(s => s.id), item.mods.length > 0) : [], divPrice: table['Divine Orb'] ?? null, manual: p.manual(n => n === base || table[n] !== undefined), done }
+}
+
+/** The short ways to change an item in hand without losing what is good on it. */
+export async function methodsFor(b: any, table: PriceTable): Promise<CraftMethods> {
+  if (!Array.isArray(b.wants) || !b.wants.length) throw new BadRequest('Scegli almeno un mod.')
+  const p = await planner(b, table), base = p.shop.t.g === 'poe1' ? 'Chaos Orb' : 'Exalted Orb', divPrice = table['Divine Orb'] ?? null
+  return { ...craftMethods(p, checkItem(p.shop.t, b.item), divPrice), divPrice, manual: p.manual(n => n === base || table[n] !== undefined) }
 }
 
 const MAX_STEPS = 50_000

@@ -8,7 +8,7 @@ import { effects } from '../why.ts'
 const props = defineProps<{ c: Change & { now?: Change | null } }>()
 const differs = computed(() => { const n = props.c.now; return !!n && (Math.abs(n.dps - props.c.dps) > 1 || Math.abs(n.ehp - props.c.ehp) > 1) })
 /** Something chosen for another reason says which one: two zeros would look like a mistake. */
-const other = computed(() => (Math.abs(props.c.dps) < 0.5 && Math.abs(props.c.ehp) < 0.5 ? effects(props.c.diff ?? []).find(e => e.good) : undefined))
+const other = computed(() => (Math.abs(props.c.dps) < 0.5 && Math.abs(props.c.ehp) < 0.5 ? effects(props.c.diff ?? []).find(e => e.good && e.size > .01 && !e.label.includes('oltre il massimo')) : undefined))
 </script>
 
 <template>

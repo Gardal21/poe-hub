@@ -128,7 +128,7 @@ function use(w: CraftWay) { if (w.off) refused.value = `${w.label}: ${w.off}.`; 
       <div class="stack tools">
         <section class="stack tight">
           <h3>Cosa conviene usare adesso</h3>
-          <p v-if="!wants.length" class="muted small">Scegli nella tabella i mod che vuoi (con il +) e qui metto in ordine tutti i metodi, dal più conveniente. Intanto puoi provare gli orb qui sotto come vuoi.</p>
+          <p v-if="!wants.length" class="muted small">Scegli i mod che vuoi in «Crafta» o in «Tutti i mod» e qui metto in ordine tutti i metodi, dal più conveniente. Intanto puoi provare gli orb qui sotto come vuoi.</p>
           <p v-else-if="now.play.done" class="muted small">Niente: l'item è finito.</p>
           <p v-else-if="!ranked.length" class="muted small">Su questo item non si può più usare niente.</p>
           <template v-else>

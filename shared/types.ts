@@ -397,6 +397,8 @@ export interface Improve {
 export interface CraftState { rarity: 0 | 1 | 2; good: number[]; bad: number[]; prefixes: number; suffixes: number; fractured: (number | 'prefix' | 'suffix')[]; special: number | 'prefix' | 'suffix' | null; influenced: boolean; end?: 'done' | 'lost' }
 export interface CraftStep {
   id: string; name: string; note?: string; parts: CraftPart[]; cost: number; uses: number
+  /** why it is there, in the most common case */
+  why?: CraftReason[]
   /** off the main road: only when something went wrong */
   repair: boolean
   /** items to make apart for each use */
@@ -411,6 +413,22 @@ export interface CraftStep {
 export interface CraftRoute { id: string; name: string; safe?: number; cost: number; unlucky: number; actions: number; steps: CraftStep[]; buy: CraftPart[] }
 /** `more`: the other strategies, to be asked for one by one. `manual`: what the exchange does not trade, with the price typed by the user. */
 export interface CraftPlan { routes: CraftRoute[]; more: { id: string; name: string }[]; divPrice: number | null; manual: { name: string; price: number | null }[]; done: boolean }
+/** Why a step is there. `block`: a full or locked side sends the new modifier to the other; `aim`: an omen or something like it; `order`: it prepares the next one; `risk`: left to chance; `sure`: nothing at stake */
+export interface CraftReason { kind: 'block' | 'aim' | 'order' | 'risk' | 'sure'; text: string }
+export interface MethodStep extends CraftWay {
+  cost: number; uses: number
+  /** the item in the most common case, the one in hand for the first step */
+  state: CraftState
+  /** chance that one of the missing modifiers comes out */
+  hit: number
+  why: CraftReason[]
+  /** `lost`: a good modifier goes, one of `mods`; `stuck`: its place is taken for ever; `stop`: from there it is not worth going on */
+  then: { kind: 'done' | 'step' | 'lost' | 'stuck' | 'stop'; step: number; chance: number; mods?: string[] }[]
+}
+/** A short way to change the item in hand. `chance`: of finishing with every good modifier still there; `cost`: what is spent on average, however it ends. */
+export interface CraftMethod { id: string; chance: number; cost: number; tags: ('best' | 'sure' | 'cheap')[]; steps: MethodStep[]; buy: CraftPart[] }
+/** `none`: why there is nothing to tell */
+export interface CraftMethods { methods: CraftMethod[]; /** crafted modifiers to take off at the bench first */ before?: string[]; none?: 'done' | 'stuck' | 'long' | 'none'; divPrice: number | null; manual: CraftPlan['manual'] }
 export interface CraftWay {
   id: string; family: string; label: string; parts: CraftPart[]; note?: string; /** what the items made apart cost on average */ apart?: number
   /** on the bench: why the item as it is now does not take it */

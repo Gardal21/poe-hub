@@ -202,10 +202,17 @@ export class Workshop {
         const lock = named(n === 3 ? `${what} Modifiers cannot be changed` : n === 1 ? `1 ${what} Modifier cannot be changed` : `2 ${what} Modifiers cannot be changed`)
         if (!lock) continue
         const needs: Needs = { rarity: [2], count: [keep, n], room: other }, name = `Blocca i ${SIDE_NAMES[keep]} al banco (${n})`, base = { family: 'Blocchi', needs, kinds: ['lock'], extra: !useful, note: `I ${n} ${SIDE_NAMES[keep]} restano, il resto cambia` }
+        // the lock is one of the modifiers that may go: when it is, nothing else is lost
+        out.push({ ...base, id: `lock-${keep}-${n}-annul`, label: `${name}, poi Orb of Annulment`, parts: merge([...lock.cost!, ['Orb of Annulment', 1], ['Orb of Scouring', 1]]), ops: [{ do: 'remove', side: other, blank: 1 }], note: `Toglie solo un ${other ? 'suffisso' : 'prefisso'}. Può toccare anche al blocco stesso: allora ripeti. Alla fine il blocco si toglie al banco con un Orb of Scouring` })
         out.push({ ...base, id: `lock-${keep}-${n}-scour`, label: `${name}, poi Orb of Scouring`, parts: [...lock.cost!, ['Orb of Scouring', 1]], ops: [{ do: 'clear', keep }] })
         out.push({ ...base, id: `lock-${keep}-${n}-chaos`, label: `${name}, poi Chaos Orb`, parts: merge([...lock.cost!, ['Chaos Orb', 1]]), ops: [{ do: 'clear', keep }, rare] })
         for (const h of harvest) if (h.useful && wanted.some(s => sideOf(s) === other && s.tags.some(x => h.types.includes(x)))) out.push({ ...base, id: `lock-${keep}-${n}-${h.name}`, label: `${name}, poi Harvest ${h.name}`, parts: [...lock.cost!, h.cost], ops: [{ do: 'clear', keep }, ...h.ops] })
       }
+    }
+    // a cheap crafted modifier takes the last place of a side: whatever comes next can only go to the other
+    for (const side of [0, 1] as const) {
+      const other = (1 - side) as Side, filler = bench.filter(m => m.cost && (m.type === 'Suffix' ? 1 : 0) === other && !/changed|Can have|Cannot roll/i.test(m.text[0]) && !wanted.some(s => s.group === m.group)).map(m => ({ m, each: this.cost({ parts: m.cost! } as Way) })).filter(x => x.each !== null).sort((a, b) => a.each! - b.each!)[0]?.m
+      if (filler) out.push({ id: `block-${side}`, family: 'Blocchi', label: `Riempi i ${SIDE_NAMES[other]} al banco, poi Exalted Orb`, parts: merge([...filler.cost!, ['Exalted Orb', 1], ['Orb of Scouring', 1]]), needs: { rarity: [2], count: [other, this.model.most - 1], room: side }, ops: [{ ...add, side }], kinds: ['block'], note: `Metti al banco un ${other ? 'suffisso' : 'prefisso'} qualunque (il più economico è ${filler.text.join(' / ')}): con quel lato pieno l'Exalted può dare solo un ${side ? 'suffisso' : 'prefisso'}. Poi togli il mod craftato al banco, con un Orb of Scouring` })
     }
     // with two influences to add there is nothing to work on before the two items become one
     if (this.t.later && this.t.influences.length > 1) for (const w of out) if (w.needs.zone === undefined) w.needs = { ...w.needs, zone: 1 }

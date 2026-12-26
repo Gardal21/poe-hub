@@ -23,7 +23,7 @@ a { color: var(--accent); }
 .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .up { color: var(--up); } .down { color: var(--down); } .warn { color: var(--warn); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .6rem; } .spread { justify-content: space-between; } .grow { flex: 1 1 10rem; }
-.stack { display: grid; gap: .9rem; align-content: start; } .stack > * { min-width: 0; } .tight { gap: .45rem; }
+.stack { display: grid; gap: .9rem; align-content: start; } .stack > * { min-width: 0; } .stack > .segmented { justify-self: start; } .tight { gap: .45rem; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; }
 
 button, .button, input, select, textarea { font: inherit; color: inherit; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--raised); padding: .38rem .75rem; }
