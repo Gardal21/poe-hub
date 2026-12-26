@@ -4,25 +4,30 @@ import type { BuildItem } from '../../shared/types.ts'
 import Art from '../ui/Art.vue'
 import ItemCard from '../ui/ItemCard.vue'
 import WornCard from './WornCard.vue'
-import { isGoal, itemName, progress, slotName } from '../why.ts'
+import { isGoal, itemName, progress, setName, slotName } from '../why.ts'
 import { useBuild } from './store.ts'
 
 const props = defineProps<{ view: 'worn' | 'bis' | 'trial'; picked: string }>()
 const emit = defineEmits<{ pick: [slot: string] }>()
 const b = useBuild()
-interface Cell { slot: string; label: string; item: BuildItem | null; share: number | null; locked: boolean; trying: boolean }
+interface Cell { slot: string; area?: string; label: string; item: BuildItem | null; share: number | null; locked: boolean; trying: boolean }
+const AREA: Record<string, string> = { 'Weapon 1': 'w1', 'Weapon 2': 'w2', Helmet: 'he', 'Body Armour': 'bo', Gloves: 'gl', Boots: 'bt', Amulet: 'am', 'Ring 1': 'r1', 'Ring 2': 'r2', Belt: 'be' }
 const cells = computed<Cell[]>(() => (b.summary.value?.slots ?? []).filter(s => s.item || !/^(Arm|Leg) \d/.test(s.slot)).map(s => {
   const t = b.goal.value?.items.find(i => i.slot === s.slot)
   const tried = b.trial.state.value.items[s.slot], trial = props.view === 'trial'
-  const item = trial && tried ? tried.item : props.view === 'bis' && t ? t.item : s.item ?? null
-  return { slot: s.slot, label: slotName(s.slot, item ?? s.item ?? t?.item), item, share: t && !trial ? progress(t) : null, locked: !trial && b.entry.value?.prefs.locks[s.slot] === true, trying: trial && !!tried }
+  // what goes to the other set takes the place of both hands there
+  const freed = props.view === 'bis' && !t && s.other && b.goal.value?.items.some(i => i.moved?.out)
+  const item = trial && tried ? tried.item : props.view === 'bis' && t ? t.item : freed ? null : s.item ?? null
+  return { slot: s.slot, area: s.other ? undefined : AREA[s.slot.replace(/ (Swap|Set 3)$/, '')], label: slotName(s.slot, item ?? s.item ?? t?.item), item, share: t && !t.moved && !trial ? progress(t) : null, locked: !trial && b.entry.value?.prefs.locks[s.slot] === true, trying: trial && !!tried }
 }))
-const AREA: Record<string, string> = { 'Weapon 1': 'w1', 'Weapon 2': 'w2', Helmet: 'he', 'Body Armour': 'bo', Gloves: 'gl', Boots: 'bt', Amulet: 'am', 'Ring 1': 'r1', 'Ring 2': 'r2', Belt: 'be' }
-const body = computed(() => cells.value.filter(c => AREA[c.slot]))
+const body = computed(() => cells.value.filter(c => c.area))
+/** the set of weapons the main skill does not use */
+const other = computed(() => b.summary.value?.mainSet === 2 ? 1 : 2)
 const small = computed(() => [
+  { t: `Set di armi ${setName(other.value)}`, l: cells.value.filter(c => !c.area && c.slot.startsWith('Weapon')) },
   { t: 'Gioielli', l: cells.value.filter(c => c.slot.startsWith('Jewel')) },
   { t: b.game === 'poe2' ? 'Flask e charm' : 'Flask', l: cells.value.filter(c => /Flask|Charm/.test(c.slot)) },
-  { t: 'Altri', l: cells.value.filter(c => !AREA[c.slot] && !/^Jewel|Flask|Charm/.test(c.slot)) },
+  { t: 'Altri', l: cells.value.filter(c => !c.area && !/^Jewel|^Weapon|Flask|Charm/.test(c.slot)) },
 ].filter(g => g.l.length))
 /** Resting on a piece shows it, with its modifiers, and gets the answer about its slot ready. A tap picks it instead: the panel says the same. */
 let rest = 0
@@ -59,9 +64,9 @@ const about = (c: Cell) => `${c.label}: ${c.item ? itemName(c.item) : 'vuoto'}${
 
 <template>
   <div class="doll">
-    <button v-for="c in body" :key="c.slot" class="cell" :class="[c.item && `b-${c.item.rarity}`, { empty: !c.item, on: picked === c.slot, trying: c.trying, big: ['Weapon 1', 'Weapon 2', 'Body Armour'].includes(c.slot) }]" :style="{ gridArea: AREA[c.slot] }" :aria-pressed="picked === c.slot" :aria-label="about(c)" @pointerenter="hover(c, $event)" @pointerleave="leave" @focus="hover(c, $event)" @blur="leave" @keydown.esc="leave" @click="leave(); emit('pick', c.slot)">
+    <button v-for="c in body" :key="c.slot" class="cell" :class="[c.item && `b-${c.item.rarity}`, { empty: !c.item, on: picked === c.slot, trying: c.trying, big: /^(w1|w2|bo)$/.test(c.area!) }]" :style="{ gridArea: c.area }" :aria-pressed="picked === c.slot" :aria-label="about(c)" @pointerenter="hover(c, $event)" @pointerleave="leave" @focus="hover(c, $event)" @blur="leave" @keydown.esc="leave" @click="leave(); emit('pick', c.slot)">
       <span class="slot">{{ c.label }}</span>
-      <Art v-if="c.item" :key="c.item.name + c.item.base" class="pop-in" :game="b.game" :name="c.item.name" :base="c.item.base" :size="['Weapon 1', 'Weapon 2', 'Body Armour'].includes(c.slot) ? 96 : c.slot.startsWith('Ring') || c.slot === 'Amulet' ? 46 : 62" />
+      <Art v-if="c.item" :key="c.item.name + c.item.base" class="pop-in" :game="b.game" :name="c.item.name" :base="c.item.base" :size="/^(w1|w2|bo)$/.test(c.area!) ? 96 : c.slot.startsWith('Ring') || c.slot === 'Amulet' ? 46 : 62" />
       <span v-if="c.item" class="name" :class="`r-${c.item.rarity}`">{{ itemName(c.item) }}</span><span v-else class="muted small">Vuoto</span>
       <span v-if="c.share !== null" class="meter" :title="`${Math.round(c.share * 100)}% del lavoro del pezzo BiS`"><i :style="{ width: `${c.share * 100}%` }" /></span>
       <span v-if="c.trying" class="lock tag warn">prova</span><span v-else-if="c.locked" class="lock tag">bloccato</span><span v-else-if="view === 'bis' && c.item && isGoal(c.item)" class="lock tag">raro</span>

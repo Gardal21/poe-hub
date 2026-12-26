@@ -166,7 +166,7 @@ export const askBuild = (g: Game, b: Loaded, q: { cmd: string } | null, t?: Turn
   }
   if (!q) return r.summary
   // these change the build in memory: the next request has to load it again
-  if (q.cmd === 'convert' || q.cmd === 'apply') r.loaded = ''
+  if (q.cmd === 'convert' || q.cmd === 'apply' || q.cmd === 'strongest') r.loaded = ''
   return send(g, r, q)
 }, t)
 

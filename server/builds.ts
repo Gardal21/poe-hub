@@ -149,12 +149,20 @@ export function loaded(row: Row): Loaded {
   if (row.file && row.versions) xml = withKept(xml!, JSON.parse(row.versions))
   return asLoaded(xml!, row.main_group, prefsOf(row).plan)
 }
-const asLoaded = (xml: string, group: number | null, plan?: PlanWish): Loaded => ({ key: createHash('sha1').update(`${group}\n${plan ? JSON.stringify(plan) : ''}${xml}`).digest('hex'), xml, group, plan })
+export const asLoaded = (xml: string, group: number | null, plan?: PlanWish): Loaded => ({ key: createHash('sha1').update(`${group}\n${plan ? JSON.stringify(plan) : ''}${xml}`).digest('hex'), xml, group, plan })
+
+/** What a build is, also one that is not kept in the hub. */
+export const summaryOf = async (g: Game, l: Loaded) => (answered(g, [l.key]) as BuildSummary | null) ?? remember(g, [l.key], await askBuild(g, l, null) as BuildSummary)
+/** The main skill is a place in the list of the gems: with another set of them, the same skill there or the one that hits hardest. */
+export async function groupFor(g: Game, xml: string, skill?: string): Promise<number> {
+  const s = await summaryOf(g, asLoaded(xml, null))
+  return s.groups.find(x => x.on && x.gems.some(y => !y.support && y.on && y.name === skill))?.index ?? (await askBuild(g, asLoaded(xml, null), { cmd: 'strongest' }) as { group: number }).group
+}
 
 export async function buildSummary(id: unknown): Promise<BuildSummary> {
   const row = getBuild(id), l = loaded(row)
   const known = answered(row.game, [l.key]) as BuildSummary | null
-  const s = known ?? remember(row.game, [l.key], await askBuild(row.game, l, null) as BuildSummary)
+  const s = known ?? await summaryOf(row.game, l)
   record(row, l, s)
   // the next question will need the build loaded: do it now, while the page is being looked at
   if (known) void askBuild(row.game, l, null, { quiet: true }).catch(() => {})
@@ -170,12 +178,7 @@ export async function chooseVersion(b: any) {
   if (!moved.length) return { followed: [] }
   const xml = using(was.xml, want)
   let group = row.main_group
-  if (moved.includes('gems')) {
-    // the main skill was a place in the list of the other gems: the same skill here, or the one that hits hardest
-    const s = await askBuild(row.game, asLoaded(xml, null), null) as BuildSummary
-    group = s.groups.find(g => g.on && g.gems.some(x => !x.support && x.on && x.name === before.skill))?.index
-      ?? (await askBuild(row.game, asLoaded(xml, null), { cmd: 'strongest' }) as { group: number }).group
-  }
+  if (moved.includes('gems')) group = await groupFor(row.game, xml, before.skill)
   if (row.file) {
     const kept = keep(fs.readFileSync(row.file, 'utf8'), want)
     db.prepare('UPDATE builds SET versions = ?, main_group = ? WHERE id = ?').run(kept && JSON.stringify(kept), group, row.id)

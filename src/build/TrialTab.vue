@@ -17,7 +17,7 @@ import { useBuild } from './store.ts'
 
 const b = useBuild(), t = b.trial
 const slot = b.slot
-if (!slot.value) slot.value = 'Weapon 1'
+if (!slot.value) slot.value = b.mainHand.value
 function pick(s: string) { slot.value = s; if (matchMedia('(max-width: 900px)').matches) document.querySelector('[data-panel=pick]')?.scrollIntoView({ behavior: 'smooth' }) }
 const groups = computed(() => (b.summary.value?.groups ?? []).filter(g => g.gems.length && !g.source).sort((x, y) => Number(y.index === main.value) - Number(x.index === main.value) || Number(y.on) - Number(x.on)))
 const main = computed(() => b.summary.value?.mainGroup)

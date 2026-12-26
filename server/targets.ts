@@ -25,7 +25,7 @@ const asTier = (t: unknown) => { if (typeof t !== 'string' || !(t in TIERS)) thr
 const chase = (g: 'poe1' | 'poe2'): string[] => JSON.parse(fs.readFileSync(path.join(ROOT, 'chase.json'), 'utf8'))[g]
 
 /** Grows when the search changes so much that the sets found before are worth looking for again. */
-const SEARCH = 5
+const SEARCH = 6
 /** What the target depends on: tree, gems, options, choices and the builds to learn from, but not the gear worn. */
 export function core(row: Row, xml: string) {
   const parts = ['Build', 'Tree', 'Skills', 'Config'].map(tag => xml.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '')
@@ -89,7 +89,7 @@ export async function findTarget(b: any) {
   return { ok: true }
 }
 
-const wanted = (t: Target) => t.items.filter(i => !i.own).map(i => ({ slot: i.slot, raw: i.raw }))
+const wanted = (t: Target) => t.items.filter(i => !i.own).map(i => ({ slot: i.slot, raw: i.raw, moved: i.moved?.from }))
 export function targetItems(id: number, tier: unknown) {
   const s = saved(id).find(x => x.tier === asTier(tier))
   if (!s) throw new BadRequest('Calcola prima il BiS della build.')

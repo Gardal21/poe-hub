@@ -2,6 +2,7 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import type { AppState, BuildSummary, Game, GameState, PobFile } from '../../shared/types.ts'
 import DiaryTab from '../build/DiaryTab.vue'
+import FollowTab from '../build/FollowTab.vue'
 import GearTab from '../build/GearTab.vue'
 import GemsTab from '../build/GemsTab.vue'
 import Hero from '../build/Hero.vue'
@@ -20,7 +21,7 @@ const props = defineProps<{ game: Game; state: GameState; app: AppState; sub: st
 const b = createBuild(props.game, () => props.state)
 provideBuild(b)
 const { builds, entry, summary, busy, error, said } = b
-const TABS = [{ id: 'equip', t: 'Equipaggiamento', c: GearTab }, { id: 'prova', t: 'Prova', c: TrialTab }, { id: 'upgrade', t: 'Upgrade', c: PathTab }, { id: 'albero', t: 'Albero', c: TreeTab }, { id: 'gemme', t: 'Gemme', c: GemsTab }, { id: 'diario', t: 'Diario', c: DiaryTab }, { id: 'numeri', t: 'Numeri', c: NumbersTab }]
+const TABS = [{ id: 'equip', t: 'Equipaggiamento', c: GearTab }, { id: 'prova', t: 'Prova', c: TrialTab }, { id: 'upgrade', t: 'Upgrade', c: PathTab }, { id: 'confronto', t: 'Confronto', c: FollowTab }, { id: 'albero', t: 'Albero', c: TreeTab }, { id: 'gemme', t: 'Gemme', c: GemsTab }, { id: 'diario', t: 'Diario', c: DiaryTab }, { id: 'numeri', t: 'Numeri', c: NumbersTab }]
 const tab = computed(() => TABS.find(t => t.id === props.sub) ?? TABS[0])
 const files = ref<PobFile[]>([])
 const form = ref<'' | 'new' | 'update'>('')
@@ -33,7 +34,7 @@ onDeactivated(() => { live.value = false })
 onMounted(() => b.run(async () => { files.value = await api<PobFile[]>(`/pob-files?game=${props.game}`); await b.reload() }))
 watch(tab, () => { said.value = ''; void nextTick(() => nav.value?.querySelector('[aria-current]')?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })) })
 const nav = ref<HTMLElement>()
-const add = (body: object) => b.run(async () => { said.value = ''; await api('/builds', { game: props.game, ...body }); form.value = ''; code.value = name.value = ''; await b.reload(); several('La build importata') })
+const add = (body: object) => b.run(async () => { said.value = ''; await api('/builds', { game: props.game, ...body }); form.value = ''; code.value = name.value = ''; await b.reload(); several('La build importata'); if (said.value && builds.value!.length > 1) said.value += ' Se è una guida, metti come build attiva il tuo personaggio e apri «Confronto»: la segui tappa per tappa.' })
 /** a code can hold more than what is shown: say so where it can be chosen */
 const several = (what: string) => { const v = summary.value?.versions; if (v && v.tree.length > 1) said.value += `${said.value && ' '}${what} ha ${v.tree.length} alberi: ora vedi «${v.tree.find(x => x.id === v.now.tree)!.name}». Scegline un altro qui sotto.` }
 const update = () => b.run(async () => { await api('/builds/edit', { id: entry.value!.id, code: code.value }); form.value = ''; code.value = ''; await b.reload(); said.value = 'Build aggiornata. Nel diario trovi cosa è cambiato.'; several('Il codice') })

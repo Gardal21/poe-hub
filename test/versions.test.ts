@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readTreeLink, writeTreeLink } from '../shared/treelink.ts'
-import { goesWith, keep, treeText, using, versionsOf, withGroup, withKept, withOthers } from '../server/versions.ts'
+import { goesWith, keep, levelsIn, stageFor, treeText, using, versionsOf, withGroup, withKept, withOneTree, withOthers, withTree } from '../server/versions.ts'
 import { severalTrees, xml } from './engine-suite.ts'
 
 const GUIDE = `<PathOfBuilding>
@@ -80,5 +80,37 @@ describe('links of the passive tree', () => {
     expect(readTreeLink('https://pobb.in/abcdefgh')).toBeNull()
     expect(readTreeLink('ciao')).toBeNull()
     expect(() => readTreeLink(link.slice(0, -8))).toThrow('incompleto')
+  })
+})
+
+/** A guide with a tree for every moment, as many people publish them. */
+const steps = (trees: [name: string, nodes: number][], items: string[] = [], gems: string[] = []) => `<PathOfBuilding><Build level="95"/>
+<Items activeItemSet="1">${items.map((t, i) => `<ItemSet id="${i + 1}" title="${t}"><Slot itemId="1" name="Belt"/></ItemSet>`).join('')}</Items>
+<Skills activeSkillSet="1">${gems.map((t, i) => `<SkillSet id="${i + 1}" title="${t}"><Skill><Gem level="1"/></Skill></SkillSet>`).join('')}</Skills>
+<Tree activeSpec="${trees.length}">${trees.map(([t, n]) => `<Spec title="${t}" classId="1" ascendClassId="0" nodes="${Array.from({ length: n + 1 }, (_, i) => i + 1).join()}" treeVersion="0_3"><URL>x</URL></Spec>`).join('')}</Tree></PathOfBuilding>`
+
+describe('the moments of a guide', () => {
+  it('reads the levels a name is about', () => {
+    expect(['Lv 30-50', 'Level 65+', '1 - 28', 'lvl 90', 'Livello 12', 'Early 70+'].map(levelsIn)).toEqual([[30, 50], [65, 100], [1, 28], [1, 90], [1, 12], [70, 100]])
+    // acts, tiers of maps and leagues are other numbers
+    expect(['Act 1-3', 'Maps T1-T10', 'Endgame', '3.25 - 3.28', 'Atto 2'].map(levelsIn)).toEqual([null, null, null, null, null])
+  })
+  it('picks the one that suits the character, by level or by points', () => {
+    const named = steps([['1-30', 20], ['31-60', 50], ['61-90', 90], ['Boss', 110]], ['Lv 1-40', 'Lv 41-100'], ['Act 1', 'Endgame'])
+    expect(stageFor(named, { level: 45, points: 10 })).toMatchObject({ by: 'level', stage: { tree: 2, items: 2, gems: 1 } })
+    expect(stageFor(named, { level: 12, points: 10 })).toMatchObject({ by: 'level', stage: { tree: 1, items: 1 } })
+    expect(stageFor(named, { level: 99, points: 10 }).stage.tree).toBe(3)
+    const acts = steps([['Act 1', 20], ['Act 2', 45], ['Endgame', 120]], ['a', 'b', 'c'])
+    // the next one that is not behind yet, with the gear in the same place of its list
+    expect(stageFor(acts, { level: 40, points: 30 })).toMatchObject({ by: 'points', stage: { tree: 2, items: 2 } })
+    expect(stageFor(acts, { level: 100, points: 125 }).stage.tree).toBe(3)
+    expect(withTree(acts, 1)).toMatchObject({ tree: 1, items: 1 })
+    expect(stageFor(steps([['Unico', 40]]), { level: 3, points: 3 })).toMatchObject({ by: null, stage: { tree: 1 } })
+  })
+  it('leaves only the tree looked at', () => {
+    const acts = steps([['Act 1', 20], ['Act 2', 45], ['Endgame', 120]]), one = withOneTree(using(acts, { tree: 2 }))
+    expect(versionsOf(one).tree).toEqual([{ id: 1, name: 'Act 2', nodes: 45, tree: '0.3' }])
+    expect([one.match(/<Spec /g)!.length, one.includes('activeSpec="1"')]).toEqual([1, true])
+    expect(withOneTree(one)).toBe(one)
   })
 })

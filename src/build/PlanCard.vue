@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { BuildPlan, PlanWish } from '../../shared/types.ts'
 import { short } from '../lib.ts'
-import { slotName } from '../why.ts'
+import { setName, slotName } from '../why.ts'
 import { useBuild } from './store.ts'
 
 /** How the hub thinks the build works, in one line; open, the reasons and the choices to put it right. Every suggestion follows from here. */
@@ -31,6 +31,15 @@ function say(change: PlanWish) {
   if (w.style === p.value.styleAuto) delete w.style
   void b.prefs({ plan: w })
 }
+/** PoE 2: the piece that multiplies the projectiles does it from either set of weapons. What its skill does is in its own lines. */
+const copies = computed(() => {
+  const x = p.value.pieces.find(x => x.why === 'copies')
+  if (!x || !b.summary.value?.mainSet) return null
+  const text = b.summary.value.groups.flatMap(g => g.gems).find(g => g.name === x.skill && g.text)?.text?.parts.flatMap(t => t.lines).join('\n') ?? ''
+  const n = (re: RegExp) => text.match(re)?.[1]
+  const main = b.summary.value.mainSet
+  return { ...x, main: setName(main), set: setName(main === 2 ? 1 : 2), copies: n(/spits out (\d+) copies/), less: n(/deal (\d+)% less damage/), limit: n(/Limit (\d+) /), hits: n(/after being Hit (\d+) times/), lasts: n(/duration is ([\d.]+) seconds/) }
+})
 const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, ground: (s: string) => `con ${s} lascia il terreno in fiamme che fa partire il danno`, copies: (s: string) => `con ${s} moltiplica i proiettili`, skill: (s: string) => `dà ${s}` }
 </script>
 
@@ -64,7 +73,15 @@ const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, ground: 
       <section v-if="p.pieces.length">
         <h4>Pezzi su cui si regge</h4>
         <ul class="list small"><li v-for="x in p.pieces" :key="x.slot"><span class="name r-UNIQUE">{{ x.item }}</span> {{ WHY[x.why](x.skill) }}</li></ul>
-        <p class="muted small">Il BiS li tiene. Per farli cambiare lo stesso, togli la spunta «Tieni questo pezzo» nello slot.</p>
+        <p class="muted small">Il BiS li tiene. Se ne vuoi cambiare uno, apri il suo slot e di' al BiS cosa può farne.</p>
+      </section>
+      <section v-if="copies">
+        <h4>I due set di armi</h4>
+        <p v-if="copies.other" class="up">{{ copies.item }} è nel set {{ copies.set }}, e nel set {{ copies.main }} hai l'arma da danno: è così che la build rende di più.</p>
+        <p v-else class="notice">Oggi {{ copies.item }} è l'arma con cui tiri {{ p.skill }}. {{ copies.skill }} funziona anche dal set {{ copies.set }}: il BiS la sposta lì e cerca per il set {{ copies.main }} un'arma che faccia danno.</p>
+        <ol class="small steps"><li>Nel pannello delle skill assegna {{ copies.skill }} al set {{ copies.set }} e {{ p.skill }} al set {{ copies.main }}.</li><li>Usa {{ copies.skill }}: il gioco passa al set {{ copies.set }} da solo.</li><li>Tira {{ p.skill }} dentro il vortice: torni al set {{ copies.main }} e le copie escono da lì.</li></ol>
+        <p v-if="copies.copies" class="small">Ogni proiettile che entra ne fa uscire {{ copies.copies }}<template v-if="copies.less">, con il {{ copies.less }}% di danno in meno</template>. Path of Building non li conta: il danno che vedi è senza.</p>
+        <p v-if="copies.limit" class="muted small">In campo ne restano fino a {{ copies.limit }}<template v-if="copies.lasts">, {{ copies.lasts.replace('.', ',') }} secondi al massimo</template><template v-if="copies.hits">, e ognuno sparisce dopo {{ copies.hits }} proiettili</template>.</p>
       </section>
       <section v-if="p.ignored.length">
         <h4>Quello che non conto</h4>
@@ -77,5 +94,5 @@ const WHY = { detonator: (s: string) => `con ${s} fa partire il danno`, ground: 
 <style scoped>
 .how { padding: 0; } .how.lacks { border-color: var(--warn); }
 summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem 1.2rem; padding: .75rem 1.1rem; cursor: pointer; list-style: none; } summary::-webkit-details-marker { display: none; } summary > span:first-child { flex: 1 1 24rem; } .fix { color: var(--accent); font-size: .9rem; }
-.rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 1.1rem 1.8rem; padding: .3rem 1.1rem 1.2rem; } section { display: grid; gap: .45rem; align-content: start; justify-items: start; min-width: 0; } .wrap { flex-wrap: wrap; } li { padding: .2rem 0; }
+.rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 1.1rem 1.8rem; padding: .3rem 1.1rem 1.2rem; } .steps { margin: 0; padding-left: 1.2rem; } section { display: grid; gap: .45rem; align-content: start; justify-items: start; min-width: 0; } .wrap { flex-wrap: wrap; } li { padding: .2rem 0; }
 </style>

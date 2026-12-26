@@ -78,12 +78,18 @@ describe.skipIf(!engineInfo(g))('how a build works', () => {
   it('keeps the unique items the build stands on, and looks for no critical hits', async () => {
     const t = TIERS.massimo
     const r = await solve(g, plain, { cmd: 'bis', weight: .6, tier: t.tier, mods: t.mods, ilvl: 82, locks: {}, skip: [] } as { cmd: string }, () => {}, new AbortController().signal) as Target
-    expect(r.kept.map(k => k.slot).sort()).toEqual(expect.arrayContaining(['Boots', 'Weapon 1']))
+    expect(r.kept.map(k => k.slot)).toContain('Boots')
     expect(r.kept.find(k => k.slot === 'Boots')!.reason).toMatch(/Flamewalker fa esplodere Gas Arrow/)
     expect(r.items.flatMap(i => i.item.lines).filter(l => /Critical/.test(l))).toEqual([])
     // what stays is still the same item: only its runes may change
-    for (const i of r.items.filter(i => i.runes)) expect(r.kept.map(k => [k.slot, k.item!.name])).toContainEqual([i.slot, i.item.name])
+    for (const i of r.items.filter(i => i.runes && !i.moved)) expect(r.kept.map(k => [k.slot, k.item!.name])).toContainEqual([i.slot, i.item.name])
     expect(['Fire', 'Cold', 'Lightning'].map(e => r.profile[`${e}Resist`] >= 75)).toEqual([true, true, true])
+    // the bow worn for the skill it gives goes on giving it from the other set, and leaves its place to one that deals damage
+    const [bow, spare] = ['Weapon 1', 'Weapon 1 Swap'].map(n => r.items.find(i => i.slot === n)!)
+    expect(spare.item.name).toBe('The Flame of Hope')
+    expect(spare.moved!.from).toBe('Weapon 1')
+    expect(bow.item.name).not.toBe(spare.item.name)
+    expect(r.profile.DPS).toBeGreaterThan(s.profile.DPS * 2)
     const quiver = r.items.find(i => i.slot === 'Weapon 2')!
     expect([quiver.item.name, quiver.others[0]?.item.name]).not.toContain("Asphyxia's Wrath")
   }, 120_000)

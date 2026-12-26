@@ -87,7 +87,7 @@ export interface BuildPlan {
   /** what has to happen for the damage to be there */
   needs: { what: 'detonator'; ok: boolean; by: { skill?: string; slot?: string; node?: string; idle?: boolean; /** gear that sets the ground on fire, thanks to a charm or by itself */ item?: string; charm?: string; text?: string }[] }[]
   /** unique items worn for the skill they give */
-  pieces: { slot: string; item: string; skill: string; why: 'detonator' | 'ground' | 'copies' | 'skill' }[]
+  pieces: { slot: string; item: string; skill: string; why: 'detonator' | 'ground' | 'copies' | 'skill'; /** worn in the weapon set the main skill does not use */ other?: boolean }[]
   /** what Path of Building counts and this build never gets: a line of an item, or a state of the enemy ticked in the configuration */
   ignored: { slot?: string; item?: string; line?: string; state?: string; asks: string }[]
 }
@@ -126,8 +126,10 @@ export interface BuildSummary {
   cut?: { nodes: number; by: string; back: number }
   nodes: { id: number; name: string; kind: string; ascendancy?: boolean; lines?: string[] }[]
   stats: { label: string; value: number | 'inf'; percent: boolean }[]
-  slots: { slot: string; label: string; item?: BuildItem }[]
-  groups: { index: number; slot?: string; on: boolean; source?: string; gems: WornGem[] }[]
+  slots: { slot: string; label: string; item?: BuildItem; /** PoE 2: in the weapon set the main skill does not use, which the figures leave out */ other?: boolean }[]
+  groups: { index: number; slot?: string; on: boolean; source?: string; gems: WornGem[]; /** PoE 2: the weapon set it is kept to */ set?: number }[]
+  /** PoE 2: the weapon set the main skill is used with */
+  mainSet?: number
   plan?: BuildPlan
 }
 export interface Diff { k: string; a: number; b: number }
@@ -175,6 +177,8 @@ export type Tier = 'economico' | 'buono' | 'massimo'
 /** The gear the build wants for a slot; `mine` and `empty` say how many points the worn item and an empty slot are behind it. */
 export interface TargetItem {
   slot: string; item: BuildItem; raw: string; mods: RareMod[]; itemType: string; subType?: string; own?: boolean; runes?: boolean
+  /** PoE 2: a piece already worn that goes to the other weapon set, what leaves that set for it, and the skills that asked for that */
+  moved?: { from: string; reason?: string; out?: string[]; lost?: { skill: string; asks: string[] }[] }
   /** what to look for in a rare for this slot */
   valuable?: { type: string; chosen: number; mods: ModWorth[] }
   mine?: number; empty?: number; others: { item: BuildItem; raw: string; behind: number }[]
@@ -191,8 +195,50 @@ export interface PathStep extends Change {
   together?: string
   slot: string; item: BuildItem; raw: string; old?: BuildItem; onlyRunes: boolean
   gives: LineValue[]; loses?: LineValue[]; after: Profile
+  /** what was worn here and goes to the other weapon set instead of being taken off */
+  moves?: { slot: string; item: BuildItem; raw: string }
 }
 export interface BuildPath { steps: PathStep[]; has: string[]; rest: string[]; start: Profile; finish: Profile; diff: Diff[] }
+
+/** Something to be compared with: a build pasted by the user, another one kept in the hub, or the other moments of the same one. */
+export interface FollowSource { key: string; name: string; what: 'ref' | 'build' | 'self'; stages: number; /** only its summary was kept: the code has to be pasted again */ lost?: boolean }
+/** One line of two pieces that differ: `mine` or `theirs` is missing where the line is not there. */
+export interface LineGap { text: string; mine?: number; theirs?: number }
+export interface FollowSlot {
+  slot: string; mine?: BuildItem; theirs?: BuildItem; raw?: string; /** the kind of item theirs is */ type?: string
+  /** the same unique, or the very same item */
+  same: boolean
+  /** in the weapon set the main skill does not use, or something the figures say nothing about */
+  other?: boolean
+  /** what the other build has more of, and what this one has that would be given up */
+  gaps: LineGap[]
+  /** their piece on this build, everything else as it is today */
+  change?: Change | null
+  /** a piece already worn, that the other build has in another slot */
+  from?: string
+  /** what the piece worn here does for the build, that would be lost with it; and what theirs does for the other one */
+  holds?: BuildPlan['pieces'][number]; brings?: BuildPlan['pieces'][number]
+}
+export interface FollowGems { skill: string; role?: WornGem['role']; /** the group of this build with the same skill */ index?: number; main: boolean; theirs: WornGem[]; missing: WornGem[]; extra: WornGem[]; /** the same gem with another level */ levels: { name: string; mine: number; theirs: number }[] }
+export interface Follow {
+  source: FollowSource; versions?: Versions; /** nodes this build has taken, counted as those of the stages are */ nodes: number; /** how the moment was chosen, when it was not by the user */ by: 'level' | 'points' | 'next' | null
+  /** the moment after this one, for who has reached it */
+  later?: { tree: number; name: string }
+  them: Pick<BuildSummary, 'class' | 'ascendancy' | 'level' | 'skill' | 'passives' | 'points' | 'profile' | 'tree'>
+  /** the same skill and the same ascendancy: without them the comparison says less */
+  sameSkill: boolean; sameClass: boolean; sameTree: boolean
+  /** their tree was made for another league, and is seen on the new one: how many points were lost on the way */
+  moved?: { from: string; lost: number }
+  slots: FollowSlot[]; gems: FollowGems[]; /** skills of this build that the other one does not use */ spare: string[]
+  tree: { value: string; take: BuildSummary['nodes']; leave: BuildSummary['nodes'] }
+}
+/** What each part of the other build would do here, and what all of them would. */
+export interface FollowWorth {
+  gear?: Change; gems?: Change; tree?: Change; all?: Change
+  swaps: (Change & { name: string; replaces?: string })[]
+  /** each piece of gear by itself */
+  slots: Record<string, Change>
+}
 
 export interface TreeData {
   version: string

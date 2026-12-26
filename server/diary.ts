@@ -48,7 +48,10 @@ export function compareStates(a: BuildState, b: BuildState): DiaryChange[] {
 export const SLOTS: Record<string, string> = {
   'Weapon 1': 'Arma', 'Weapon 2': 'Seconda mano', Helmet: 'Elmo', 'Body Armour': 'Armatura', Gloves: 'Guanti', Boots: 'Stivali', Amulet: 'Amuleto', 'Ring 1': 'Anello 1', 'Ring 2': 'Anello 2', Belt: 'Cintura',
 }
-const slotName = (s: string, base?: string) => (s === 'Weapon 2' && /Quiver/.test(base ?? '') ? 'Faretra' : null) ?? SLOTS[s] ?? (s.startsWith('Jewel') ? 'Gioiello' : s)
+const slotName = (s: string, base?: string): string => {
+  if (s.endsWith(' Swap')) return `${slotName(s.slice(0, -5), base)} (set II)`
+  return (s === 'Weapon 2' && /Quiver/.test(base ?? '') ? 'Faretra' : null) ?? SLOTS[s] ?? (s.startsWith('Jewel') ? 'Gioiello' : s)
+}
 const gemTitle = (c: DiaryChange) => (c.got!.length === 1 && c.lost!.length < 2 ? `${c.slot}: ${c.got![0]}${c.lost![0] ? ` al posto di ${c.lost![0]}` : ''}` : `Gemme di ${c.slot}`)
 export function titleOf(changes: DiaryChange[]) {
   const text = changes.map(c => c.kind === 'item' ? `${slotName(c.slot!, c.base)}: ${c.to ?? 'tolto'}` : c.kind === 'gemme' ? gemTitle(c) : c.kind === 'albero' ? (c.main?.length && c.main.length < 3 ? `Albero: ${c.main.join(', ')}` : `Albero ${[c.got!.length && `+${c.got!.length}`, c.lost!.length && `−${c.lost!.length}`].filter(Boolean).join(' ')}`)
