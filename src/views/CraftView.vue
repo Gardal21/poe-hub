@@ -22,6 +22,7 @@ import { parseItem, titleOf, type Item } from '../parsers/index.ts'
 import Art from '../ui/Art.vue'
 import Both from '../ui/Both.vue'
 import Chips from '../ui/Chips.vue'
+import EngineWait from '../ui/EngineWait.vue'
 import { tryOn, type TryOn } from '../ui/tryon.ts'
 import Wait from '../ui/Wait.vue'
 import { NOTHING, readItems } from '../found.ts'
@@ -31,6 +32,7 @@ import { openPane, pane, taste } from '../float/pane.ts'
 import { itemName, mend, slotInText, slotName } from '../why.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState; sub?: string }>()
+const emit = defineEmits<{ changed: [] }>()
 const INFLUENCES = [['', 'Nessuna'], ['shaper', 'Shaper'], ['elder', 'Elder'], ['crusader', 'Crusader'], ['basilisk', 'Hunter'], ['eyrie', 'Redeemer'], ['adjudicator', 'Warlord']]
 const bases = shallowRef<CraftBase[] | null>(null)
 const type = ref('')
@@ -477,10 +479,7 @@ const NONE = { done: 'L\'item ha già tutti i mod che vuoi.', stuck: 'Così non 
 </script>
 
 <template>
-  <section v-if="!state.engine" class="card stack">
-    <h2>Mancano i dati dei mod</h2>
-    <p>Arrivano con il motore di Path of Building. Installalo dalla <a :href="`#${game}/lega`">pagina Lega</a>.</p>
-  </section>
+  <section v-if="!state.engine" class="card"><EngineWait :game="game" :app="app" @changed="emit('changed')" /></section>
   <template v-else>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-if="!bases && !error" class="muted" role="status">Leggo i mod dai dati di gioco…</p>

@@ -9,6 +9,7 @@ import Art from '../ui/Art.vue'
 import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
 import Chips from '../ui/Chips.vue'
+import EngineWait from '../ui/EngineWait.vue'
 import HowToCopy from '../ui/HowToCopy.vue'
 import ItemCard from '../ui/ItemCard.vue'
 import PasteBox from '../ui/PasteBox.vue'
@@ -19,6 +20,7 @@ import { itemName, keptText, lineReason, mend, slotInText, slotName } from '../w
 import { bareItem, externalLinks, parseItem, titleOf, type Item, type ItemMod } from '../parsers/index.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
+const emit = defineEmits<{ changed: [] }>()
 const text = ref('')
 const item = ref<Item | null>(null)
 const error = ref('')
@@ -145,6 +147,8 @@ const groups = computed(() => {
 })
 /** Without tiers and rolls the reader knows little of an item: what to search for comes from the site's own list of modifiers. */
 const sought = ref<Item | null>(null)
+/** an item pasted while Path of Building was still arriving */
+watch(() => !!props.state.engine, on => { if (on && item.value && !compared.value) void compare(item.value) })
 watch([item, compared], async ([i, c]) => {
   sought.value = i
   if (!i?.needsAdvanced || !c?.item) return
@@ -212,7 +216,7 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
     </template>
 
     <template #build>
-      <p v-if="!state.engine" class="empty">Serve il motore di Path of Building: installalo dalla <a :href="`#${game}/lega`">pagina Lega</a>.</p>
+      <EngineWait v-if="!state.engine" :game="game" :app="app" @changed="emit('changed')" />
       <p v-else-if="!build" class="empty">Importa una build nella <a :href="`#${game}/build`">pagina Build</a> per vedere se questo item ti serve.</p>
       <p v-else-if="buildError && !compared" class="notice" role="alert">{{ buildError }}</p>
       <p v-else-if="compared?.error" class="muted">{{ compared.error }}.</p>

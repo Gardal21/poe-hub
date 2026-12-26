@@ -3,6 +3,7 @@ import { computed, onActivated, ref } from 'vue'
 import type { AppState, Game, GameState, LeagueDiff, Strategy } from '../../shared/types.ts'
 import { api, when } from '../lib.ts'
 import Board from '../ui/Board.vue'
+import { SIZE, stage } from '../ui/engine.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -40,9 +41,9 @@ const checks = computed(() => [
     text: props.state.parser ? `Versione del ${date(props.state.parser.date)}. ${older(props.state.parser.date) ? 'È precedente alla lega: aggiornalo con npm run vendor.' : 'Successiva all\'inizio della lega.'}` : 'Mancante: esegui npm run vendor.',
   },
   {
-    name: 'Motore di Path of Building', ok: !!props.state.engine && !props.app.engineUpdate.error && !older(props.state.engine.date) && !props.state.engineNewer, engine: true,
-    text: props.app.engineUpdate.running ? 'Lo sto scaricando da GitHub, ci vuole circa un minuto.'
-      : props.app.engineUpdate.error ?? (props.state.engine ? `Versione ${props.state.engine.version} del ${date(props.state.engine.date)}. Serve a Build e Crafting.${props.state.engineNewer ? ` È uscita la ${props.state.engineNewer}: aggiornalo per avere i nodi e i mod dell'ultima patch.` : older(props.state.engine.date) ? ' È precedente alla lega: aggiornalo.' : ''}` : 'Non installato. Serve a Build e Crafting e occupa circa 600 MB.'),
+    name: 'Motore di Path of Building', ok: !!props.state.engine && !props.app.engineUpdate.errors[props.game] && !older(props.state.engine.date) && !props.state.engineNewer, engine: true,
+    text: stage(props.app.engineUpdate, props.game, !props.state.engine)?.text
+      ?? props.app.engineUpdate.errors[props.game] ?? (props.state.engine ? `Versione ${props.state.engine.version} del ${date(props.state.engine.date)}. Serve a Build e Crafting.${props.state.engineNewer ? ` È uscita la ${props.state.engineNewer}: aggiornalo per avere i nodi e i mod dell'ultima patch.` : older(props.state.engine.date) ? ' È precedente alla lega: aggiornalo.' : ''}` : `Non ancora installato. Serve a Build, Item e Crafting e occupa circa ${SIZE[props.game].disk} MB.`),
   },
   {
     name: 'Strategie di farming', ok: !stale.value.length,
@@ -73,7 +74,7 @@ const PANELS = [{ id: 'checks', title: 'Cosa è aggiornato', w: 7 }, { id: 'diff
         <li v-for="c in checks" :key="c.name">
           <span class="mark" :class="c.ok ? 'up' : 'warn'">{{ c.ok ? '✓ A posto' : '! Da vedere' }}</span>
           <div><h3>{{ c.name }}</h3><p class="muted">{{ c.text }} <a v-if="c.link" :href="c.link" target="_blank" rel="noopener noreferrer">Apri le regole</a></p>
-            <button v-if="c.engine" class="engine" :disabled="busy || app.engineUpdate.running" @click="run(() => api('/engine/update', {}))">{{ app.engineUpdate.running ? 'Scarico…' : state.engine ? 'Cerca aggiornamenti' : 'Installa' }}</button></div>
+            <button v-if="c.engine" class="engine" :disabled="busy || app.engineUpdate.queue.includes(game)" @click="run(() => api('/engine/update', { game }))">{{ app.engineUpdate.queue.includes(game) ? 'Scarico…' : app.engineUpdate.errors[game] ? 'Riprova' : state.engine ? 'Cerca aggiornamenti' : 'Installa' }}</button></div>
         </li>
       </ul>
     </template>
