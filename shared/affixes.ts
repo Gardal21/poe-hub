@@ -86,3 +86,12 @@ export function explain(lines: Line[], list: CraftSeries[], most = 3): CraftMod[
   }
   return mods
 }
+
+/** "+(41-45)% to Fire Resistance" is "Fire Resistance": enough to name a modifier in a sentence. */
+export function brief(text: string[]) {
+  const s = text.map(l => l.replace(/[+-]?\(?-?\d[\d.]*(?:-[\d.]+)?\)?%?/g, ' ').replace(/\s+/g, ' ').trim().replace(/^to (?=\S)/, '').replace(/^Adds to /, 'Adds ')).join(' e ')
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+const one = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 }), whole = new Intl.NumberFormat('it-IT', { notation: 'compact', maximumFractionDigits: 1 })
+/** A chance in words. */
+export const odds = (p: number) => (p > 0.9995 ? 'sicuro' : p >= 0.01 ? `${one.format(p * 100)}%` : p > 0 ? `1 su ${whole.format(Math.round(1 / p))}` : 'mai')

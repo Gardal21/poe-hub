@@ -1,25 +1,28 @@
-import type { CraftPlan, Improve, ImproveStep } from '../../shared/types.ts'
+import type { CraftMethods, CraftPlan, Improve, ImproveStep } from '../../shared/types.ts'
 import { num } from '../lib.ts'
+import { title } from './words.ts'
 
 /** What a step costs on average, in the currency of the game. */
 export interface Price {
   /** null: something has no price, or there is no way to get there */
   cost: number | null
-  /** the cheapest way starts from a new base: this is what it takes to go on with the item in hand, when that is possible */
-  fresh?: boolean; mine?: number | null
+  /** the cheapest way starts from a new base */
+  fresh?: boolean
   /** chance of getting there without losing a good modifier of the item in hand */
   safe?: number
-  /** what to use first */
-  first?: string
+  /** the tools, in the order they come */
+  how?: string
   /** no way known */
   none?: boolean
 }
-export function priceOf(p: CraftPlan, mine?: CraftPlan | null): Price {
-  const best = p.routes[0]
-  if (!best) return { cost: null, none: true }
-  const fresh = best.steps[0]?.id === 'base', first = best.steps.find(s => s.id !== 'base')
-  return { cost: best.cost, fresh, ...(fresh ? { mine: mine?.routes[0]?.cost ?? null } : {}), safe: (fresh ? mine?.routes[0] : best)?.safe, first: first?.name }
+/** One try on the item in hand, or the whole strategy when there is nothing on it to lose. */
+export function priceOf(a: CraftMethods | CraftPlan): Price {
+  if ('methods' in a) { const m = a.methods[0]; return m ? { cost: m.cost, safe: m.chance, how: title(m) } : { cost: null, none: true } }
+  const best = a.routes[0]
+  return best ? { cost: best.cost, fresh: best.steps[0]?.id === 'base', safe: best.safe, how: best.steps.find(s => s.id !== 'base')?.name } : { cost: null, none: true }
 }
+/** What one that ends well takes: the tries that fail are paid too. */
+const real = (p: Price) => p.cost! / Math.max(.02, p.safe ?? 1)
 /** What costs little and touches no modifier has its price already. */
 export const partsPrice = (s: ImproveStep): Price | undefined => (!s.parts?.length ? undefined : { cost: s.parts.some(p => p.price === null) ? null : s.parts.reduce((n, p) => n + p.qty * p.price!, 0) })
 
@@ -27,13 +30,13 @@ export const partsPrice = (s: ImproveStep): Price | undefined => (!s.parts?.leng
 export const yieldOf = (score: number, cost: number, div: number) => score / (cost / div + .05)
 /** The most convenient first; what has no price goes last, the biggest gain first. */
 export function ranked(steps: ImproveStep[], prices: Record<string, Price>, div: number | null): ImproveStep[] {
-  const y = (s: ImproveStep) => { const c = prices[s.id]?.cost; return c === null || c === undefined ? -1 / (1 + Math.max(0, s.gain.score)) : yieldOf(s.gain.score, c, div || 1) }
+  const y = (s: ImproveStep) => { const p = prices[s.id]; return p?.cost === null || p?.cost === undefined ? -1 / (1 + Math.max(0, s.gain.score)) : yieldOf(s.gain.score, real(p), div || 1) }
   return [...steps].sort((a, b) => y(b) - y(a))
 }
 
 /** Under this many points for each divine, and over this many divines, the money does more somewhere else. */
 const POOR = .5, DEAR = 3
-export const poor = (s: ImproveStep, p: Price | undefined, div: number | null) => !!p?.cost && !!div && p.cost / div > DEAR && s.gain.score / (p.cost / div) < POOR
+export const poor = (s: ImproveStep, p: Price | undefined, div: number | null) => !!p?.cost && !!div && real(p) / div > DEAR && s.gain.score / (real(p) / div) < POOR
 const touch = (s: ImproveStep) => !s.wants && s.kind !== 'anoint'
 
 /** One change after another. */

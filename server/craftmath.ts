@@ -13,7 +13,7 @@ export type Op =
   /** takes every modifier away, except fractured ones and those of a protected side */
   | { do: 'clear'; keep?: Side }
   /** `room`: the side the next modifier needs; when it is full the removed one comes from there. `full`: only when the next one has no room at all. `marked`: the special modifier */
-  | { do: 'remove'; side?: Side; lowest?: boolean; room?: Side; full?: boolean; marked?: boolean }
+  | { do: 'remove'; side?: Side; lowest?: boolean; room?: Side; full?: boolean; marked?: boolean; /** something else that may go in place of a modifier, like the lock of the bench */ blank?: number }
   /** `like`: only types that the modifiers on the item already have */
   | { do: 'add'; draw: number; side?: Side; like?: boolean }
   /** adds until the item has as many modifiers as one of the totals, each with its chance */
@@ -119,6 +119,8 @@ export class Model {
   private pow: number[]
   private unit: number
   private levels: Levels | null
+  /** the wanted ones that must never go: an item without one of them counts as lost */
+  private guard: number[] = []
   private seen = new Map<number, State>()
   constructor(sides: Side[], draws: Draw[], levels: Levels | null = null, most = 3, crafts = false) {
     this.sides = sides; this.draws = draws; this.levels = levels; this.most = most
@@ -128,6 +130,13 @@ export class Model {
     // each wanted one: missing, good, bad, good and fractured, bad and fractured
     this.pow = Array.from({ length: this.k + 1 }, (_, i) => 6 ** i)
     this.unit = 6 * this.F * this.C
+  }
+  /** The same rules for an item in hand: `guard` are the modifiers it cannot afford to lose, `level` tells the level of those already known. */
+  guarded(guard: number[], level: (i: number) => number | undefined): Model {
+    const sure = (l: number) => { const a = new Float64Array(101); a[Math.min(100, l)] = 1; return a }, L = this.levels
+    const m = new Model(this.sides, this.draws, L && { ...L, good: L.good.map((x, i) => { const l = level(i); return l === undefined ? x : sure(l) }) }, this.most, this.C > 1)
+    m.plain = this.plain; m.like = this.like; m.spares.push(...this.spares); m.guard = guard
+    return m
   }
   code(s: Shape) {
     let w = 0
@@ -317,8 +326,9 @@ export class Model {
       }
       const mine = loose.map((n, side) => (only !== undefined && only !== side ? 0 : n))
       const wanted = s.status.map((x, i) => (x && !s.locked[i] && (only === undefined || only === this.sides[i]) ? 1 : 0))
-      const n = mine[0] + mine[1] + wanted.filter(Boolean).length
-      if (!n) return null
+      const real = mine[0] + mine[1] + wanted.filter(Boolean).length, n = real + (op.blank ?? 0)
+      if (!real) return null
+      if (op.blank) put(code, op.blank / n)
       for (const side of [0, 1] as const) if (mine[side]) drop(side, mine[side] / n)
       wanted.forEach((x, i) => { if (x) lose(i, 1 / n) })
     }
@@ -386,6 +396,7 @@ export class Model {
     if (code < 0 || this.open) return code
     const s = this.state(code)
     if (s.rarity === 2 && s.status.every(x => x === 1)) return GOAL
+    if (this.guard.some(i => s.status[i] !== 1)) return LOST
     // a fractured one stays for ever: with a tier too low, or in the place that a wanted one needs
     return s.fractured && (s.locked.some((x, i) => x && s.status[i] === 2) || s.held[0] + this.need[0] > this.most || s.held[1] + this.need[1] > this.most) ? LOST : code
   }
@@ -901,6 +912,13 @@ export class Space {
 
   /** How many times each state is met on average before the end. */
   visits(sol: Solution, start: number): Map<number, number> { return new Map([...this.met(sol, start)].filter(([s]) => s)) }
+  /**
+   * The best way for an item that must not be lost: `loss` is what losing it costs, or giving it up halfway. No new bases: the
+   * states where nothing is worth doing have no action.
+   */
+  careful(start: number, loss: number, allowed: (rule: number) => boolean, from?: Solution): Solution { return this.settle({ start, limit: loss, keep: true, allowed: a => a !== this.fresh && allowed(a), from }) }
+  /** The chance of getting to the end, and how many times each state is met before, whatever way it ends. */
+  outcome(sol: Solution, start: number) { const met = this.met(sol, start); return { done: Math.min(1, met.get(0) ?? 0), met } }
   /** The chance of getting to the end without ever going through a state that `lost` tells of. */
   safely(sol: Solution, start: number, lost: (code: number) => boolean) { return Math.min(1, this.met(sol, start, lost).get(0) ?? 0) }
   /** As `visits`, the end included; nothing goes on from where `stop` says so. */

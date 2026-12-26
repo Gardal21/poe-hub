@@ -7,7 +7,7 @@ import { artFile } from './art.ts'
 import { atlasChoice, atlasData, listAtlases, saveAtlas } from './atlas.ts'
 import { addBuild, buildSummary, chooseVersion, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade, treeFrom } from './builds.ts'
 import { craftBases } from './craft.ts'
-import { planFor, playFor, poolFor } from './craftjobs.ts'
+import { methodsFor, planFor, playFor, poolFor } from './craftjobs.ts'
 import { improve } from './improve.ts'
 import { hubVersion } from './version.ts'
 import { db } from './db.ts'
@@ -114,6 +114,7 @@ const routes: Record<string, Handler> = {
   'GET /api/craft/bases': q => craftBases(asGame(q.get('game'))),
   'POST /api/craft/pool': (_, b) => poolFor(b),
   'POST /api/craft/plan': (_, b, signal) => planFor(b, signal),
+  'POST /api/craft/methods': (_, b, signal) => methodsFor(b, signal),
   'POST /api/craft/improve': (_, b, signal) => improve(b, signal),
   'POST /api/craft/play': (_, b) => playFor(b),
   'POST /api/trade/mods': (_, b) => tradeFor(b),
