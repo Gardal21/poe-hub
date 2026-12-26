@@ -44,6 +44,8 @@ export function openDb(file: string) {
   if (!has('builds', 'prefs')) db.exec("ALTER TABLE builds ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'")
   // which tree, gear and gems to look at in a build that stays in a file of Path of Building
   if (!has('builds', 'versions')) db.exec('ALTER TABLE builds ADD COLUMN versions TEXT')
+  // the whole build, to look at its other moments and put it beside the user's own
+  if (!has('refs', 'xml')) db.exec('ALTER TABLE refs ADD COLUMN xml TEXT')
   if (!has('strategies', 'atlas_id')) db.exec('ALTER TABLE strategies ADD COLUMN atlas_id INTEGER REFERENCES atlases(id) ON DELETE SET NULL')
   return db
 }

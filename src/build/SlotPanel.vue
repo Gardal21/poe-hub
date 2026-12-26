@@ -11,7 +11,7 @@ import ItemCard from '../ui/ItemCard.vue'
 import { craftRequest } from '../ui/request.ts'
 import TradeLink from '../ui/TradeLink.vue'
 import Wait from '../ui/Wait.vue'
-import { afterStep, isGoal, itemName, mend, slotName } from '../why.ts'
+import { afterStep, isGoal, itemName, mend, setName, slotName } from '../why.ts'
 import Choice from './Choice.vue'
 import Others from './Others.vue'
 import WornCard from './WornCard.vue'
@@ -32,7 +32,7 @@ const wornFirst = computed(() => props.first === 'worn')
 
 // ---- the target item against the worn one, alone: with today's gear or with the rest of the target
 const alone = useAsk(() => [props.slot, b.revision.value, b.goal.value?.madeAt, b.context.value], async signal => {
-  if (!goal.value || goal.value.own) return null
+  if (!goal.value || goal.value.own || goal.value.moved) return null
   return (await b.compareGoal(goal.value.raw, props.slot, { signal })).list[0].slots?.[0] ?? null
 }, here)
 
@@ -67,6 +67,22 @@ const lock = computed(() => b.entry.value?.prefs.locks[props.slot] ?? piece.valu
 const tryIt = (raw: string, item: BuildItem) => { b.trial.setItem(props.slot, raw, item); b.said.value = '' }
 const trying = (raw: string) => b.trial.state.value.items[props.slot]?.raw === raw
 const setLock = (v: boolean) => { const locks = { ...b.entry.value!.prefs.locks }; if (v !== piece.value) locks[props.slot] = v; else delete locks[props.slot]; void b.prefs({ locks }) }
+// ---- PoE 2: the two sets of weapons
+/** of the set the main skill does not use: the figures say nothing about it */
+const other = computed(() => b.summary.value?.slots.find(s => s.slot === props.slot)?.other ?? false)
+const mainSet = computed(() => setName(b.summary.value?.mainSet)), otherSet = computed(() => setName(b.summary.value?.mainSet === 2 ? 1 : 2))
+/** a weapon worn for the skill it grants: it can go to the other set, stay in hand or be given up */
+const movable = computed(() => game === 'poe2' && piece.value && !other.value && props.slot === b.mainHand.value)
+const place = computed(() => { const l = b.entry.value?.prefs.locks[props.slot]; return l === undefined ? 'other' : l ? 'here' : 'free' })
+const setPlace = (v: string) => { const locks = { ...b.entry.value!.prefs.locks }; if (v === 'other') delete locks[props.slot]; else locks[props.slot] = v === 'here'; void b.prefs({ locks }) }
+/** what the target sends from here to the other set, and what it brings here */
+const leaves = computed(() => b.goal.value?.items.find(i => i.moved?.from === props.slot) ?? null)
+const arrives = computed(() => goal.value?.moved ?? null)
+const granted = computed(() => b.summary.value?.plan?.pieces.find(p => p.slot === (arrives.value?.from ?? props.slot))?.skill)
+/** the skills used from this set */
+const from = computed(() => [...new Set((b.summary.value?.groups ?? []).filter(g => g.on && g.set && setName(g.set) === otherSet.value && g.source !== 'Default').flatMap(g => g.gems.filter(x => x.on && !x.support).map(x => x.name)))])
+const ASKS: Record<string, string> = { Dagger: 'un pugnale', Bow: 'un arco', Crossbow: 'una balestra', Spear: 'una lancia', Quarterstaff: 'un bastone', Staff: 'un bastone', Wand: 'una bacchetta', Claw: 'un artiglio', None: 'mani nude' }
+const asked = (l: string[]) => [...new Set(l.map(k => ASKS[k] ?? k))].join(' o ')
 const exclude = (name: string) => b.prefs({ skip: [...new Set([...b.entry.value!.prefs.skip, name])] })
 const rareItem = (r: RareResult): BuildItem => ({ name: 'BiS', base: r.base, rarity: 'RARE', level: 0, lines: r.mods.filter(m => m.type !== 'Rune').map(m => `${m.lines.join(' / ')}${m.tier ? `  (T${m.tier})` : ''}`), trade: r.mods.filter(m => m.type !== 'Rune').flatMap(m => m.lines.map(text => ({ text }))) })
 const RARES = [{ v: 1, t: 'Il massimo (T1)' }, { v: 2, t: 'Alto (T2)' }, { v: 3, t: 'Medio (T3)' }, { v: 5, t: 'Facile (T5)' }]
@@ -77,11 +93,27 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
   <div class="stack">
     <div class="row spread">
       <h3 class="big">{{ title }}</h3>
-      <label v-if="worn" class="inline small"><input type="checkbox" :checked="lock" @change="setLock(!lock)" /> Tieni questo pezzo nel BiS</label>
+      <label v-if="movable" class="inline small">Nel BiS <select :value="place" @change="setPlace(($event.target as HTMLSelectElement).value)"><option value="other">può andare nel set {{ otherSet }}</option><option value="here">resta qui</option><option value="free">non serve, sostituiscilo</option></select></label>
+      <label v-else-if="worn && !other" class="inline small"><input type="checkbox" :checked="lock" @change="setLock(!lock)" /> Tieni questo pezzo nel BiS</label>
     </div>
-    <div class="segmented" role="group" aria-label="Cosa guardare"><button :aria-pressed="tab === 'bis'" @click="tab = 'bis'">BiS</button><button :aria-pressed="tab === 'altri'" @click="tab = 'altri'">Gli altri</button><button :aria-pressed="tab === 'unici'" @click="tab = 'unici'">Unici</button><button :aria-pressed="tab === 'raro'" @click="tab = 'raro'">Raro su misura</button></div>
+    <div v-if="!other" class="segmented" role="group" aria-label="Cosa guardare"><button :aria-pressed="tab === 'bis'" @click="tab = 'bis'">BiS</button><button :aria-pressed="tab === 'altri'" @click="tab = 'altri'">Gli altri</button><button :aria-pressed="tab === 'unici'" @click="tab = 'unici'">Unici</button><button :aria-pressed="tab === 'raro'" @click="tab = 'raro'">Raro su misura</button></div>
 
-    <template v-if="tab === 'bis'">
+    <template v-if="other">
+      <p class="muted">Il calcolo riguarda {{ b.summary.value?.skill }}, che usi con il set {{ mainSet }}: quello che metti qui non cambia danno e sopravvivenza. {{ from.length ? `Da qui usi ${from.join(', ')}.` : 'Serve per le abilità che lanci da qui: usandone una il gioco cambia arma da solo, e torna indietro quando riprendi quella principale.' }}</p>
+      <template v-if="arrives">
+        <p class="notice ok">È il pezzo che hai già: passa qui dallo slot {{ slotName(arrives.from, goal!.item).toLowerCase() }}.<template v-if="granted && arrives.reason"> Continua a dare {{ granted }}, e nel set {{ mainSet }} si libera il posto per un'arma che faccia danno.</template><template v-else> Una qualunque va bene: serve solo ad accompagnare l'arma.</template></p>
+        <p v-for="l in arrives.lost ?? []" :key="l.skill" class="notice"><b>Cosa perdi:</b> {{ l.skill }} vuole {{ asked(l.asks) }}, quindi da questo set non la usi più. Se ci tieni, apri lo slot dell'arma e scegli «resta qui».</p>
+        <ItemCard :game="game" :item="goal!.item" label="Cosa ci va nel BiS" />
+        <p v-if="arrives.out" class="muted small">Escono {{ arrives.out.join(' e ') }}.</p>
+      </template>
+      <p v-else-if="kept" class="notice ok">Questo pezzo resta: {{ kept.reason }}.</p>
+      <WornCard v-if="worn" :slot="slot" :item="worn" label="Quello che indossi qui" quiet />
+      <p v-else class="muted">Oggi è vuoto.</p>
+      <div class="row"><a class="button" :href="`#${game}/build/prova`">Prova un altro pezzo</a></div>
+    </template>
+    <template v-else-if="tab === 'bis'">
+      <p v-if="leaves?.moved?.reason" class="notice ok"><b>{{ leaves.item.name }} non si butta:</b> passa nel set {{ otherSet }}, da dove continua a dare {{ granted }}. Qui va un'arma scelta solo per il danno di {{ b.summary.value?.skill }}.</p>
+      <p v-else-if="leaves" class="muted small">Quella che hai ora passa nel set {{ otherSet }}, insieme all'arma.</p>
       <WornCard v-if="worn && wornFirst" :slot="slot" :item="worn" label="Quello che indossi" />
       <p v-if="!b.goal.value" class="empty">Calcola il BiS: qui vedrai il pezzo che la build vuole in questo slot e perché.</p>
       <p v-else-if="kept" class="notice ok">Questo pezzo resta: {{ kept.reason }}. Il resto del BiS è costruito attorno.</p>

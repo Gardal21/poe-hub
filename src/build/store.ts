@@ -1,5 +1,5 @@
 import { computed, inject, onActivated, onDeactivated, onScopeDispose, onUnmounted, provide, ref, shallowRef, watch, type InjectionKey } from 'vue'
-import type { BuildEntry, BuildPath, BuildSummary, Compared, Game, GameState, RefsState, TargetState, Tier } from '../../shared/types.ts'
+import type { BuildEntry, BuildPath, BuildSummary, Compared, Game, GameState, PathStep, RefsState, TargetState, Tier } from '../../shared/types.ts'
 import { api, type ApiOptions } from '../lib.ts'
 import { createDraft } from './draft.ts'
 import { createTrial } from './trial.ts'
@@ -23,6 +23,8 @@ export function createBuild(game: Game, state: () => GameState) {
   const against = ref<'bis' | 'worn'>((localStorage.getItem('against') as 'bis') || 'bis')
   /** the piece of gear being looked at */
   const slot = ref('')
+  /** where the weapon of the main skill is: PoE 2 has two sets */
+  const mainHand = computed(() => summary.value?.slots.find(s => s.slot.startsWith('Weapon 1') && !s.other)?.slot ?? 'Weapon 1')
   const error = ref(''), busy = ref(false), said = ref('')
   const entry = computed(() => builds.value?.find(b => b.active) ?? null)
   /** going to another build, the target of the one left behind says nothing */
@@ -92,14 +94,20 @@ export function createBuild(game: Game, state: () => GameState) {
   const prefs = (change: Partial<BuildEntry['prefs']>) => edit({ prefs: { ...entry.value!.prefs, ...change } })
 
   const trial = createTrial({ entry, summary, revision, ask })
+  /** Tries a step of the path, with what it sends to the other weapon set. */
+  const tryStep = (s: PathStep) => { trial.setItem(s.slot, s.raw, s.item); if (s.moves) trial.setItem(s.moves.slot, s.moves.raw, s.moves.item) }
   const draft = createDraft({ entry, summary, revision, context, madeAt: () => goal.value?.madeAt })
   /** Asks ahead for what a slot will show. */
   const peek = (s: string) => { const i = goal.value?.items.find(x => x.slot === s); if (i && !i.own) void compareGoal(i.raw, s, { quiet: true }).catch(() => {}) }
   const compareGoal = (raw: string, s: string, o: ApiOptions = {}) => ask<{ list: Compared[] }>('compare', { slot: s, items: [{ raw, slot: s }], explain: true }, o)
-  const addRefs = (text: string) => run(async () => { const r = await api<{ added: number; failed: string[] }>('/refs', { id: entry.value!.id, text }); await Promise.all([readRefs(), readTarget()]); return r })
+  /** the build this one is put beside, in the page that compares them */
+  const beside = ref('')
+  watch(() => entry.value?.id, id => { beside.value = (id && localStorage.getItem(`follow:${id}`)) || '' }, { immediate: true, flush: 'sync' })
+  const compareWith = (key: string) => { beside.value = key; localStorage.setItem(`follow:${entry.value!.id}`, key) }
+  const addRefs = (text: string) => run(async () => { const r = await api<{ added: number; ids: number[]; failed: string[] }>('/refs', { id: entry.value!.id, text }); await Promise.all([readRefs(), readTarget()]); return r })
   const dropRef = (id: number) => run(async () => { await api('/refs/delete', { id: entry.value!.id, ref: id }); await Promise.all([readRefs(), readTarget()]) })
 
-  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, trial, draft, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
+  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, beside, compareWith, mainHand, trial, tryStep, draft, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
 }
 export type BuildStore = ReturnType<typeof createBuild>
 const KEY: InjectionKey<BuildStore> = Symbol('build')

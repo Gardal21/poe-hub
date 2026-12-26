@@ -60,10 +60,18 @@ const RES: Record<string, string> = { FireResist: 'fuoco', ColdResist: 'freddo',
 const LACK: Record<string, string> = { LackStr: 'Forza', LackDex: 'Destrezza', LackInt: 'Intelligenza' }
 const join = (l: string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`)
 
+/** What the build was short of and this change brings: resistances up to 75%, attributes to equip everything. */
+export function brings(l: Diff[]): string {
+  const up = l.filter(d => RES[d.k] && d.a < 75 && d.b > d.a), caps = up.filter(d => d.b >= 75), near = up.filter(d => d.b < 75), given = l.filter(d => LACK[d.k] && d.b < d.a)
+  return [
+    caps.length && `Porta al massimo la resistenza ${join(caps.map(d => RES[d.k]))}.`,
+    near.length && `Alza la resistenza ${join(near.map(d => `${RES[d.k]} (${Math.round(d.a)}% → ${Math.round(d.b)}%)`))}.`,
+    given.length && `Dà quello che manca per equipaggiare tutto: ${join(given.map(d => `${Math.ceil(d.a - d.b)} ${LACK[d.k]}`))}.`,
+  ].filter(Boolean).join(' ')
+}
 /** One sentence: what this change is for and what it costs. */
 export function verdict(c: Pick<Change, 'dps' | 'ehp' | 'diff' | 'problems'>): string {
   const up = c.dps > 1.5, tough = c.ehp > 1.5, weak = c.dps < -1.5, frail = c.ehp < -1.5
-  const caps = c.diff.filter(d => RES[d.k] && d.a < 75 && d.b >= 75).map(d => RES[d.k])
   const rest = effects(c.diff).filter(e => e.size > .12), good = rest.filter(e => e.good), bad = rest.filter(e => !e.good)
   const first = up && tough ? 'Più danno e più resistenza insieme.'
     : up && frail ? `Più danno, ma diventi più fragile (${change(c.ehp)}).`
@@ -74,11 +82,9 @@ export function verdict(c: Pick<Change, 'dps' | 'ehp' | 'diff' | 'problems'>): s
               : weak ? `Costa danno (${change(c.dps)}).` : frail ? `Ti rende più fragile (${change(c.ehp)}).`
                 : good.length ? 'Danno e sopravvivenza cambiano poco: conta per il resto.' : 'Cambia poco.'
   const more: string[] = []
-  if (caps.length) more.push(`Porta al massimo la resistenza ${join(caps)}.`)
-  const lack = c.diff.filter(d => LACK[d.k]), text = (l: Diff[], f: (d: Diff) => number) => join(l.map(d => `${Math.ceil(f(d))} ${LACK[d.k]}`))
-  const given = lack.filter(d => d.b < d.a), taken = lack.filter(d => d.b > d.a)
-  if (given.length) more.push(`Dà quello che manca per equipaggiare tutto: ${text(given, d => d.a - d.b)}.`)
-  if (taken.length) more.push(`Dopo mancano ${text(taken, d => d.b)} per equipaggiare tutto.`)
+  const given = brings(c.diff), taken = c.diff.filter(d => LACK[d.k] && d.b > d.a)
+  if (given) more.push(given)
+  if (taken.length) more.push(`Dopo mancano ${join(taken.map(d => `${Math.ceil(d.b)} ${LACK[d.k]}`))} per equipaggiare tutto.`)
   const extra = good.filter(e => !RES[e.k] && !LACK[e.k] && !e.k.endsWith('OverCap') && !/MaximumHitTaken|DPS$/.test(e.k)).slice(0, 2)
   if (extra.length) more.push(`Migliora anche ${join(extra.map(e => `${e.label.toLowerCase()} (${e.a} → ${e.b})`))}.`)
   const cost = bad.filter(e => !LACK[e.k] && !e.k.endsWith('OverCap') && !/DPS$|MaximumHitTaken/.test(e.k)).slice(0, 2)
@@ -101,7 +107,13 @@ export function lineReason(l: LineValue): { text: string; tone: '' | 'up' | 'dow
 }
 
 const SLOT: Record<string, string> = { 'Weapon 1': 'Arma', 'Weapon 2': 'Seconda mano', Helmet: 'Elmo', 'Body Armour': 'Armatura', Gloves: 'Guanti', Boots: 'Stivali', Amulet: 'Amuleto', 'Ring 1': 'Anello 1', 'Ring 2': 'Anello 2', 'Ring 3': 'Anello 3', Belt: 'Cintura' }
-export const slotName = (s: string, item?: { base: string } | null) => (s === 'Weapon 2' && item && /Quiver/.test(item.base) ? 'Faretra' : SLOT[s] ?? (s.startsWith('Jewel') ? 'Gioiello' : s.replace('Flask', 'Flask').replace('Charm', 'Charm')))
+export function slotName(s: string, item?: { base: string } | null): string {
+  const set = / Swap$/.test(s) ? ' (set II)' : /Set 3$/.test(s) ? ' (set III)' : '', slot = set ? s.replace(/ (Swap|Set 3)$/, '') : s
+  if (slot === 'Weapon 2' && item && /Quiver/.test(item.base)) return `Faretra${set}`
+  return (SLOT[slot] ?? (slot.startsWith('Jewel') ? 'Gioiello' : slot)) + set
+}
+/** PoE 2: the name the game gives to a weapon set. */
+export const setName = (n?: number) => ['', 'I', 'II', 'III'][n ?? 1]
 /** Which of two items to keep; `c` is the build with the first in place of the second. */
 export function winner(c: Pick<Change, 'dps' | 'ehp' | 'score'>, a: string, b: string): string {
   if (a === b) { a = 'il primo'; b = 'il secondo' }
@@ -132,7 +144,7 @@ export function mend(problems: string[], target: Target | null | undefined, slot
   return problems.map(text => {
     const re = WORD.find(([w]) => w.test(text))?.[1]
     const by = re && target ? target.items.filter(i => i.slot !== slot && !i.own && i.item.lines.some(l => re.test(l))).slice(0, 2) : []
-    return `${text}${by.length ? `: nel BiS la portano ${join(by.map(i => slotName(i.slot, i.item).toLowerCase()))}` : ': recuperala da un altro pezzo'}`
+    return `${text}${by.length ? `: nel BiS arriva da ${join(by.map(i => slotName(i.slot, i.item).toLowerCase()))}` : ': da recuperare con un altro pezzo'}`
   }).join('; ')
 }
 

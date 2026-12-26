@@ -900,10 +900,14 @@ export class Space {
   action(sol: Solution, s: number) { if (sol.pick[s] < 0) return null; const i = this.first.data[s] + sol.pick[s]; return { rule: this.rule.data[i], next: this.flat(this.then.data[i]) } }
 
   /** How many times each state is met on average before the end. */
-  visits(sol: Solution, start: number): Map<number, number> {
+  visits(sol: Solution, start: number): Map<number, number> { return new Map([...this.met(sol, start)].filter(([s]) => s)) }
+  /** The chance of getting to the end without ever going through a state that `lost` tells of. */
+  safely(sol: Solution, start: number, lost: (code: number) => boolean) { return Math.min(1, this.met(sol, start, lost).get(0) ?? 0) }
+  /** As `visits`, the end included; nothing goes on from where `stop` says so. */
+  private met(sol: Solution, start: number, stop?: (code: number) => boolean): Map<number, number> {
     const local = new Map<number, number>([[start, 0]]), states = [start], steps: Outcomes[] = [], number = new Map<Outcomes, number>(), row: number[] = []
     for (let i = 0; i < states.length; i++) {
-      const next = states[i] ? this.action(sol, states[i])?.next : undefined
+      const next = states[i] && !stop?.(this.codes[states[i]]) ? this.action(sol, states[i])?.next : undefined
       if (!next) { row.push(-1); continue }
       let d = number.get(next)
       if (d === undefined) { number.set(next, d = steps.length); steps.push(next); for (const t of next.to) if (!local.has(t)) { local.set(t, states.length); states.push(t) } }
@@ -915,7 +919,7 @@ export class Space {
       const here = steps.map(({ to, p }) => ({ to: to.map(t => local.get(t)!), p }))
       for (const [d, n] of loops(d => here[d], Int32Array.from(row), steps.map((_, d) => d)).times(row[0])) here[d].to.forEach((t, i) => { out[t] += n * here[d].p[i] })
     }
-    return new Map(states.flatMap((s, i): [number, number][] => (s ? [[s, out[i]]] : [])))
+    return new Map(states.map((s, i): [number, number] => [s, out[i]]))
   }
 
   /** What it costs when luck is bad: nine crafts out of ten stay below. */

@@ -24,8 +24,8 @@ describe('reasons', () => {
   })
   it('finds who mends a problem in the target gear', () => {
     const target = { items: [{ slot: 'Gloves', item: { name: 'BiS', base: 'Iron Gloves', rarity: 'RARE', lines: ['+38% to Cold Resistance'] } }] } as unknown as Target
-    expect(mend(['resistenza freddo a 62%'], target, 'Ring 1')).toContain('nel BiS la portano guanti')
-    expect(mend(['resistenza freddo a 62%'], null, 'Ring 1')).toContain('recuperala da un altro pezzo')
+    expect(mend(['resistenza freddo a 62%'], target, 'Ring 1')).toContain('nel BiS arriva da guanti')
+    expect(mend(['resistenza freddo a 62%'], null, 'Ring 1')).toContain('da recuperare con un altro pezzo')
   })
 })
 

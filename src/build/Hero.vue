@@ -8,7 +8,7 @@ import { useBuild } from './store.ts'
 defineProps<{ compact?: boolean }>()
 const b = useBuild()
 const s = computed(() => b.summary.value!), p = computed(() => s.value.profile), g = computed(() => b.goal.value?.profile)
-const face = computed(() => s.value.slots.find(x => x.slot === 'Weapon 1')?.item ?? s.value.slots.find(x => x.item)?.item)
+const face = computed(() => s.value.slots.find(x => x.slot.startsWith('Weapon 1') && !x.other)?.item ?? s.value.slots.find(x => x.item)?.item)
 const RES = [['FireResist', 'Fuoco', '#e2694a'], ['ColdResist', 'Freddo', '#5aa7e0'], ['LightningResist', 'Fulmine', '#e0c04a'], ['ChaosResist', 'Caos', '#b56ad0']] as const
 const heads = computed(() => [
   { t: s.value.fullDps ? 'Full DPS' : 'DPS', v: p.value.DPS, f: short, z: g.value && short(g.value.DPS) },

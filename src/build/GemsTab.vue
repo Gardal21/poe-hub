@@ -7,7 +7,7 @@ import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
 import Chips from '../ui/Chips.vue'
 import GemCard from '../ui/GemCard.vue'
-import { mend } from '../why.ts'
+import { mend, setName } from '../why.ts'
 import TradeLink from '../ui/TradeLink.vue'
 import Wait from '../ui/Wait.vue'
 import { useAsk, useBuild } from './store.ts'
@@ -58,6 +58,7 @@ const PANELS = [{ id: 'worn', title: 'Le gemme che hai', w: 6 }, { id: 'swap', t
               <Art :game="b.game" :name="x.name" :size="x.support ? 30 : 42" />
               <span><span :class="{ strong: !x.support }">{{ x.name }}</span><span v-if="!x.support" class="muted small block">{{ g.source === 'Item' ? 'dall\'equipaggiamento, ' : '' }}livello {{ x.text?.level ?? x.level }}<template v-if="x.quality">, qualità {{ x.quality }}%</template><template v-if="x.spirit">, riserva {{ Math.round(x.spirit) }} Spirit</template></span></span>
               <span v-if="worth(x, g)" class="tag" :class="tone(-worth(x, g)!.dps)" title="Cosa perdi togliendola">senza: {{ lost(worth(x, g)!) }}</span><span v-else-if="g.index === main && !x.support" class="tag">principale</span><span v-else-if="!x.on || !g.on" class="tag">spenta</span><span v-else-if="x.role === 'detonator'" class="tag up">fa esplodere</span>
+              <span v-if="!i && g.set && b.summary.value?.mainSet && g.set !== b.summary.value.mainSet" class="tag" title="La usi con l'altro set di armi">set {{ setName(g.set) }}</span>
             </button>
             <div v-if="open === `w${g.index}/${i}`" class="stack more tight">
               <p v-if="roleOf(x)" class="small">{{ roleOf(x) }}</p>

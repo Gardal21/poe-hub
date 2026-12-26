@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import type { AppState, BuildEntry, CraftBase, CraftItem, CraftMod, CraftPlan, CraftPool, CraftRoute, CraftSeries, Game, GameState, GearItem } from '../../shared/types.ts'
+import type { AppState, BuildEntry, CraftBase, CraftItem, CraftMod, CraftPlan, CraftPool, CraftRoute, CraftSeries, Game, GameState, GearItem, Want } from '../../shared/types.ts'
 import TradeSearch from '../TradeSearch.vue'
 import Bench from '../craft/Bench.vue'
+import ImprovePanel, { type Held } from '../craft/Improve.vue'
 import PickItem from '../craft/PickItem.vue'
 import StartItem from '../craft/StartItem.vue'
-import { ONE, explain, skeleton, wantsOf, within } from '../craft/affixes.ts'
+import { ONE, explain, skeleton, wantsOf, within } from '../../shared/affixes.ts'
 import ModTable from '../craft/ModTable.vue'
 import RouteView from '../craft/RouteView.vue'
 import { brief, money as moneyIn } from '../craft/words.ts'
 import { gameText, tradeCategory } from '../gametext.ts'
 import { api, num } from '../lib.ts'
-import { parseItem, type Item } from '../parsers/index.ts'
+import { parseItem, titleOf, type Item } from '../parsers/index.ts'
 import Art from '../ui/Art.vue'
 import Board from '../ui/Board.vue'
 import Both from '../ui/Both.vue'
@@ -44,7 +45,7 @@ const poe1 = props.game === 'poe1'
 const types = computed(() => [...new Set((bases.value ?? []).map(b => b.type))])
 const choices = computed(() => (bases.value ?? []).filter(b => b.type === type.value))
 /** what the build asked for, chosen as soon as the modifiers of its base are in */
-let pending: Exclude<typeof craftRequest.value, { text: string } | null> | null = null
+let pending: Extract<typeof craftRequest.value, { wants: unknown }> | null = null
 const from = ref('')
 const build = ref<BuildEntry | null>(null)
 onActivated(async () => { build.value = (await api<BuildEntry[]>(`/builds?game=${props.game}`).catch(() => [])).find(b => b.active) ?? null })
@@ -53,7 +54,10 @@ onMounted(async () => {
   try { bases.value = await api<CraftBase[]>(`/craft/bases?game=${props.game}`)
     const ask = craftRequest.value?.game === props.game ? craftRequest.value : null
     craftRequest.value = null
-    if (ask && 'text' in ask) { redoing.value = true; await paste(ask.text, true); if (base.value) return }
+    if (ask && 'text' in ask) {
+      if (ask.improve) await pasteToImprove(ask.text); else { redoing.value = true; await paste(ask.text, true) }
+      if (base.value) return
+    } else if (ask && 'improve' in ask) wornAsked = ask.improve
     const goal = ask && 'wants' in ask ? ask : null
     type.value = goal && types.value.includes(goal.type) ? goal.type : 'Ring'
     if (goal) { pending = goal; from.value = goal.slot }
@@ -78,7 +82,7 @@ watch(setup, async s => {
     wants.value = new Map([...wants.value].flatMap(([k, t]) => { const x = series(k); return x ? [[k, Math.min(t, x.tiers.length)] as [string, number]] : [] }))
     // the item in hand belongs to its base: on another one it means nothing
     if (source?.base === s.base) read(); else lost.value = null
-    if (held !== s.base) { picked.value = ''; mine.value = { rarity: 0, mods: [] }; held = s.base }
+    if (held !== s.base) { picked.value = improvePick.value = ''; mine.value = { rarity: 0, mods: [] }; held = s.base; origin.value = null }
     else mine.value = { ...mine.value, mods: mine.value.mods.filter(m => !m.tier || series(m.key)) }
   } catch (e) { if (turn === ticket) { pool.value = null; loaded = ''; error.value = (e as Error).message } }
 })
@@ -103,22 +107,28 @@ function toggle(s: CraftSeries) {
 const twoAbyss = computed(() => chosen.value.filter(s => s.source === 'desecrated').length > 1)
 const setTier = (k: string, t: number) => { if (wants.value.has(k)) wants.value = new Map(wants.value).set(k, t) }
 
+/** the worn item to make better, as soon as the gear is in */
+let wornAsked = ''
 /** the item to make again: open or not, which one, what could not be copied */
 const redoing = ref(false), copied = ref(''), lost = ref<{ of: number; list: string[] } | null>(null)
 
 // ---- where the work starts: a white base, or an item already in hand
-const owned = ref(false), mine = ref<CraftItem>({ rarity: 0, mods: [] }), gear = ref<GearItem[] | null>(null), picked = ref(''), trouble = ref('')
+/** everything the build has, and what of it can be crafted */
+const everything = shallowRef<GearItem[] | null>(null), gear = computed(() => everything.value?.filter(g => !g.unique) ?? null)
+const owned = ref(false), mine = ref<CraftItem>({ rarity: 0, mods: [] }), picked = ref(''), trouble = ref('')
 /** an item just chosen, to be read as soon as the modifiers of its base are in */
 let source: { base: string; read: (list: CraftSeries[]) => void } | null = null, held = ''
 function read() { const s = source!; source = null; s.read(pool.value!.list) }
-const begin = (b: CraftBase, item: CraftItem) => { mine.value = item; held = b.name }
+const begin = (b: CraftBase, item: CraftItem, from: Origin | null = null) => { mine.value = item; held = b.name; origin.value = from }
 const start = computed<CraftItem>(() => (owned.value ? mine.value : { rarity: 0, mods: [] }))
-watch([() => owned.value || redoing.value, build, from], async ([on, b, slot], old) => {
-  if (old[1]?.id !== b?.id) gear.value = null
-  if (!on && !slot || gear.value) return
-  if (!b) { gear.value = []; return }
+watch([build, bases], async ([b, all], old) => {
+  if (old[0]?.id !== b?.id) { everything.value = null; if (improvePick.value) stopImproving() }
+  if (everything.value || !all) return
+  if (!b) { everything.value = []; return }
   const list = await api<GearItem[]>(`/craft/gear?build=${b.id}`).catch(e => { trouble.value = (e as Error).message; return [] })
-  if (build.value?.id === b.id) gear.value = list.filter(g => find(g.item.base))
+  if (build.value?.id !== b.id) return
+  everything.value = list.filter(g => find(g.item.base))
+  if (wornAsked) { const i = everything.value.findIndex(g => g.slot === wornAsked && !g.kept); wornAsked = ''; if (i >= 0) pickToImprove(`${i}|${everything.value[i].slot}`) }
 })
 const find = (name: string) => (bases.value ?? []).find(b => b.name === name) ?? (bases.value ?? []).find(b => b.name.replace(/ \(.+\)$/, '') === name)
 /** Moves the page to the base of an item, then reads its modifiers. */
@@ -135,21 +145,82 @@ const RARITY: Record<string, 0 | 1 | 2> = { NORMAL: 0, MAGIC: 1, RARE: 2 }
 function pick(key: string, again = false) {
   if (again) copied.value = key; else picked.value = key
   const g = gear.value?.[parseInt(key)], b = g && find(g.item.base)
+  if (!again) improves.value = false
   if (!g || !b) { source = null; if (!again) mine.value = { rarity: 0, mods: [] }; return }
-  void take(b, g.item.ilvl, g.influences, list => { const mods = explain(g.mods, list, b.type === 'Jewel' ? 2 : 3); if (again) copy(mods); else begin(b, { rarity: RARITY[g.item.rarity] ?? 2, mods }) })
+  void take(b, g.item.ilvl, g.influences, list => { const mods = explain(g.mods, list, b.type === 'Jewel' ? 2 : 3); if (again) copy(mods); else begin(b, { rarity: RARITY[g.item.rarity] ?? 2, mods }, originOf(g)) })
 }
 /** The worn item that a target of the build would replace: a craft can start from it too. */
 const rival = computed(() => { const i = from.value ? (gear.value ?? []).findIndex(g => g.slot === from.value && !g.kept && !g.corrupted) : -1; return i < 0 ? null : { key: `${i}|${from.value}`, item: gear.value![i].item } })
 async function paste(text: string, again = false) {
+  if (!again) improves.value = false
   try {
     const it = await parseItem(props.game, text), b = find(it.base), advanced = !it.needsAdvanced
     if (!advanced) throw new Error('Copialo dal gioco con Ctrl+Alt+C, così ci sono anche i nomi dei mod.')
     if (it.rarity === 'Unique' || (it.corrupted && !again)) throw new Error(it.rarity === 'Unique' ? 'Un unico non si crafta.' : 'È corrotto: non si può più craftare.')
     if (!b) throw new Error(`Non trovo la base ${it.base} tra quelle craftabili.`)
     if (again) copied.value = ''; else picked.value = ''
-    await take(b, it.itemLevel, INFLUENCES.filter(([id, name]) => id && new RegExp(`^${name} Item$`, 'm').test(it.rawText)).map(x => x[0]), list => { const mods = named(it, list); if (again) copy(mods); else begin(b, { rarity: it.rarity === 'Rare' ? 2 : it.rarity === 'Magic' ? 1 : 0, mods }) })
+    await take(b, it.itemLevel, INFLUENCES.filter(([id, name]) => id && new RegExp(`^${name} Item$`, 'm').test(it.rawText)).map(x => x[0]), list => { const mods = named(it, list); if (again) copy(mods); else begin(b, { rarity: it.rarity === 'Rare' ? 2 : it.rarity === 'Magic' ? 1 : 0, mods }, { name: titleOf(it), base: it.base, rarity: it.rarity.toUpperCase(), raw: it.rawText, frozen: '' }) })
   } catch (e) { trouble.value = (e as Error).message }
 }
+// ---- an item to make better: anything the build has, or pasted
+type Origin = Omit<Held, 'item' | 'setup'>
+/** where the item in hand comes from, with the text the build needs to try it */
+const origin = shallowRef<Origin | null>(null)
+/** one that takes no modifiers: unique, corrupted or mirrored. It leaves the rest of the page alone */
+const fixed = shallowRef<Origin | null>(null)
+/** asked for: trying everything on an item takes the processor for a while */
+const improves = ref(false), improvePick = ref(''), unread = ref('')
+const plain = (l: string) => l.replace(/ \(Not supported in PoB yet\)$/, '')
+const originOf = (g: GearItem): Origin => ({ lines: g.item.lines.map(plain), name: itemName(g.item), base: g.item.base, rarity: g.item.rarity, raw: g.raw, slot: g.slot, worn: !g.kept, frozen: g.mirrored ? 'specchiato' : g.unique ? 'unico' : g.corrupted ? 'corrotto' : '' })
+const improving = computed<Held | null>(() => {
+  if (fixed.value || !improves.value) return fixed.value
+  // written by hand: the base alone, its modifiers come apart
+  const from = origin.value ?? (mine.value.mods.length && held === base.value ? { name: base.value, base: base.value, rarity: ['NORMAL', 'MAGIC', 'RARE'][mine.value.rarity], raw: gameText(props.game, { type: type.value, base: base.value, ilvl: ilvl.value, implicit: baseNow.value?.implicit, quality: baseNow.value?.quality, mods: [] }), frozen: '' as const } : null)
+  return from && { ...from, item: mine.value, setup: { ...setup.value, prices: own.value } }
+})
+function stopImproving() { improves.value = false; fixed.value = null; improvePick.value = unread.value = '' }
+function pickToImprove(key: string) {
+  stopImproving(); trouble.value = ''
+  const g = everything.value?.[parseInt(key)]
+  if (!g) return
+  const from = originOf(g)
+  if (from.frozen) fixed.value = from
+  else { origin.value = null; owned.value = true; pick(`${gear.value!.indexOf(g)}|${g.slot}`); improves.value = true }
+  improvePick.value = key
+}
+async function pasteToImprove(text: string) {
+  stopImproving(); trouble.value = ''
+  try {
+    const it = await parseItem(props.game, text), frozen = it.mirrored ? 'specchiato' : it.rarity === 'Unique' ? 'unico' : it.corrupted ? 'corrotto' : ''
+    if (frozen) { fixed.value = { name: titleOf(it), base: it.base, rarity: it.rarity.toUpperCase(), raw: it.rawText, frozen, lines: it.mods.flatMap(m => m.lines.map(l => l.text)) }; return }
+    origin.value = null
+    await paste(text)
+    // what is wrong with it is told where it was pasted
+    if (trouble.value) { unread.value = trouble.value; trouble.value = '' } else owned.value = improves.value = true
+  } catch (e) { unread.value = (e as Error).message }
+}
+/** The strategies already worked out for the changes of the item: whoever opens one finds it ready, until the prices have had time to change. */
+const plans = new Map<string, { plan: CraftPlan; at: number }>(), FRESH_FOR = 10 * 60_000
+const readyPlan = (key: string) => { const p = plans.get(key); return p && Date.now() - p.at < FRESH_FOR ? p.plan : undefined }
+async function costOf(wants: Want[], route: string | undefined, signal: AbortSignal) {
+  const body = { ...setup.value, wants, basePrice: Number(basePrice.value) || 0, prices: own.value, item: mine.value }, key = JSON.stringify(body), ready = route ? undefined : readyPlan(key)
+  if (ready) return ready
+  const p = await api<CraftPlan>('/craft/plan', { ...body, route }, { signal, quiet: true })
+  if (!route) { plans.delete(key); plans.set(key, { plan: p, at: Date.now() }); if (plans.size > 40) plans.delete(plans.keys().next().value!) }
+  return p
+}
+async function howTo(list: Want[]) {
+  owned.value = true; from.value = ''; warn.value = ''; lost.value = null
+  wants.value = new Map(list.map(w => [w.key, w.tier]))
+  // the plan on screen goes first, then comes the new one
+  await nextTick()
+  await calculate()
+  await nextTick()
+  void board.value?.show('plan')
+}
+function chooseMods() { if (!fixed.value) owned.value = true; void board.value?.show('goal') }
+async function improveMine() { fixed.value = null; improves.value = true; await nextTick(); void board.value?.show('improve') }
+
 // ---- an item to make again: all its modifiers become the wanted ones
 function copy(mods: CraftMod[]) {
   const r = wantsOf(mods, pool.value!.list)
@@ -233,7 +304,7 @@ async function calculate() {
   const { signal } = work = new AbortController(), body = question(), { item, ...full } = body
   busy.value = true; looking.value = 0
   try {
-    const p = await look()
+    const p = readyPlan(JSON.stringify(body)) ?? await look()
     if (signal.aborted) return
     asked.value = { request: full, start: item }
     plan.value = p; error.value = ''
@@ -295,7 +366,7 @@ const verdict = computed(() => {
 const enough = computed(() => (chosen.value.length && chosen.value.length < 3 && new Set(chosen.value.map(s => s.side)).size === chosen.value.length ? 'Magico o raro' : 'Raro'))
 const missing = computed(() => plan.value?.manual.filter(m => m.price === null).length ?? 0)
 const slotsLeft = (side: string) => Math.max(0, most.value - chosen.value.filter(s => s.side === side).length)
-const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }, { id: 'goal', title: 'L\'item che vuoi', w: 4 }, { id: 'bench', title: 'Banco di prova', w: 12 }, { id: 'plan', title: 'Strategia migliore', w: 7 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 5 }, { id: 'buy', title: 'Craftare o comprare', w: 5 }].filter(p => plan.value || ['mods', 'goal', 'bench'].includes(p.id)))
+const PANELS = computed(() => [{ id: 'improve', title: 'Migliora un item', w: 12 }, { id: 'mods', title: 'Mod, pesi e chance', w: 8 }, { id: 'goal', title: 'L\'item che vuoi', w: 4 }, { id: 'bench', title: 'Banco di prova', w: 12 }, { id: 'plan', title: 'Strategia migliore', w: 7 }, { id: 'build', title: build.value ? `Con la tua build ${build.value.name}` : 'Con la tua build', w: 5 }, { id: 'buy', title: 'Craftare o comprare', w: 5 }].filter(p => plan.value || ['improve', 'mods', 'goal', 'bench'].includes(p.id)))
 </script>
 
 <template>
@@ -307,6 +378,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-if="!bases && !error" class="muted" role="status">Leggo i mod dai dati di gioco…</p>
     <Board v-if="bases" ref="board" id="craft-2" :panels="PANELS">
+      <template #improve><ImprovePanel :game="game" :build="build" :gear="everything" :picked="improvePick" :error="unread || (improves ? trouble : '')" :held="improving" :busy="improves && !trouble" :unit="unit" :cost="costOf" @pick="pickToImprove" @paste="pasteToImprove" @plan="howTo" @choose="chooseMods" /></template>
       <template #mods><div class="stack">
         <div class="row">
           <label>Tipo <select v-model="type"><option v-for="t in types" :key="t">{{ t }}</option></select></label>
@@ -345,6 +417,7 @@ const PANELS = computed(() => [{ id: 'mods', title: 'Mod, pesi e chance', w: 8 }
         <div class="segmented" role="group" aria-label="Da dove parti"><button :aria-pressed="!owned" @click="owned = false">Parto da una base bianca</button><button :aria-pressed="owned" @click="owned = true">Ho già un item</button></div>
         <p v-if="!owned && rival" class="small muted">Oggi in questo slot hai {{ itemName(rival.item) }}, {{ rival.item.base }}. <button class="quiet" @click="owned = true; pick(rival.key)">Parti da quello</button></p>
         <StartItem v-if="owned" :game="game" :base="base" :pool="pool" :item="mine" :wants="wants" :gear="gear" :picked="picked" :error="trouble" @change="mine = $event" @pick="pick" @paste="paste" @want="want" />
+        <div v-if="owned && mine.mods.length && !improves" class="row"><button @click="improveMine">Cosa posso migliorare</button></div>
         <label class="buy">Una base bianca nuova ti costa, in {{ unit }} <input v-model.number="basePrice" type="number" min="0" step="any" /></label>
         <div class="row"><button class="primary" :disabled="!chosen.length || busy" @click="calculate">{{ busy ? 'Cerco la strategia…' : 'Trova la strategia migliore' }}</button><button @click="board?.show('bench')">Prova al banco</button><span v-if="!chosen.length" class="muted small">Scegli i mod con il + nella tabella.</span></div>
       </div></template>

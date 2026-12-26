@@ -9,7 +9,10 @@ import { db } from '../server/db.ts'
 import { change, changedCode, editDiary, listDiary, restore } from '../server/diary.ts'
 import { askBuild, engineInfo, stopEngine, study } from '../server/engine.ts'
 import { type Study, metaFor, refsState, saveStudies } from '../server/refs.ts'
+import { poolFor } from '../server/craftjobs.ts'
+import { improve } from '../server/improve.ts'
 import { treeOf } from '../server/tree.ts'
+import { explain } from '../shared/affixes.ts'
 import { writeTreeLink } from '../shared/treelink.ts'
 import type { Change, Game, NodeResult, Target, TreeDraft, TreeEdit, TreeNode } from '../shared/types.ts'
 import { RING_POE1, RING_POE2 } from './items.ts'
@@ -69,12 +72,29 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     deleteBuild(other)
     expect(listBuilds(g).find(b => b.active)?.id).toBe(id)
   }, 60_000)
+  it.skipIf(!has)('finds what makes an item better, and what is left for one that takes no modifiers', async () => {
+    const gear = await listGear(id), piece = gear.find(x => !x.unique && !x.corrupted && x.mods.length > 1 && x.slot !== 'Weapon 1 Swap')!
+    const at = { game: g, base: piece.item.base, ilvl: Number(/Item Level: (\d+)/.exec(piece.raw)?.[1] ?? 84), influences: piece.influences }
+    const item = { rarity: 2 as const, mods: explain(piece.mods, (await poolFor(at)).list) }
+    const ask = (raw: string, of?: object) => improve({ ...at, id, tier: 'massimo', raw, slot: piece.slot, item: of })
+    const r = await ask(piece.raw, item)
+    expect(r.slot).toBe(piece.slot)
+    expect(r.mods).toHaveLength(piece.mods.length)
+    expect(r.steps.length).toBeGreaterThan(0)
+    // everything proposed helps, breaks nothing and says how to get there
+    for (const s of r.steps.filter(s => s.kind !== 'anoint')) expect([s.id, s.gain.score > 0, s.gain.problems, !!(s.wants ?? s.parts)]).toEqual([s.id, true, [], true])
+    const best = r.steps.filter(s => s.kind === 'add' || s.kind === 'swap').sort((a, b) => b.gain.score - a.gain.score)[0], all = r.steps.find(s => s.kind === 'all')
+    if (all) expect(all.gain.score).toBeGreaterThanOrEqual(best.gain.score)
+    // a corrupted one takes runes at most
+    const spoiled = await ask(`${piece.raw}\nCorrupted`)
+    expect(spoiled.steps.every(s => s.kind === 'runes')).toBe(true)
+  }, 90_000)
   it.skipIf(!has)('lists the gear a craft can start from, with what is on it', async () => {
     const ring = g === 'poe2' ? RING_POE2 : RING_POE1
     saveUpgrade({ buildId: id, slot: 'Ring 1', name: 'Prova', raw: ring })
     const gear = await listGear(id), worn = gear.filter(x => !x.kept), kept = gear.filter(x => x.kept)
     expect(worn.length).toBeGreaterThan(0)
-    expect(worn.every(x => x.item.rarity !== 'UNIQUE')).toBe(true)
+    expect(worn.every(x => !!x.unique === (x.item.rarity === 'UNIQUE') && x.raw.includes(x.item.base))).toBe(true)
     expect(worn.some(x => x.mods.length > 2 && x.mods.every(m => m.text))).toBe(true)
     expect(kept).toHaveLength(1)
     expect(kept[0].slot).toBe('Ring 1')

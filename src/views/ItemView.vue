@@ -10,7 +10,7 @@ import Versus, { type Pasted } from '../ui/Versus.vue'
 import { craftRequest } from '../ui/request.ts'
 import { tryOn, type Tried } from '../ui/tryon.ts'
 import { lineReason, mend, slotName } from '../why.ts'
-import { externalLinks, parseItem, type Item, type ItemMod } from '../parsers/index.ts'
+import { externalLinks, parseItem, titleOf, type Item, type ItemMod } from '../parsers/index.ts'
 
 const props = defineProps<{ game: Game; state: GameState; app: AppState }>()
 const text = ref('')
@@ -51,8 +51,7 @@ async function compare(i: Item) {
     if (mine === ticket) ideal.value = Object.fromEntries(best.list.flatMap(x => x.slots?.map(s => [s.slot, s.score]) ?? []))
   } catch (e) { if (mine === ticket) buildError.value = (e as Error).message }
 }
-/** The reader keeps the base as the name of a rare. */
-const title = computed(() => { const i = item.value; return i?.rarity === 'Rare' && i.name === i.base ? i.rawText.split(/\r?\n/).map(l => l.trim()).find((_, k, l) => /^Rarity:/.test(l[k - 1] ?? '')) ?? i.name : i?.name ?? '' })
+const title = computed(() => (item.value ? titleOf(item.value) : ''))
 /** How much of the target piece's improvement this item already gives. */
 const reach = computed(() => { const s = today.value, top = s && ideal.value[s.slot]; return !s || !top || top < 1 ? null : s.score / top })
 const advice = computed(() => {
@@ -110,6 +109,9 @@ const free = (n: number) => { const f = 3 - n; return f > 0 ? `${f} ${f === 1 ? 
 const count = (side: string) => item.value!.mods.filter(m => m.side === side).length
 /** Whether the crafting page can say how to make it. */
 const again = computed(() => !!props.state.engine && !!item.value && ['Magic', 'Rare'].includes(item.value.rarity) && !item.value.needsAdvanced && !item.value.unidentified && item.value.mods.some(m => m.side))
+/** Anything to wear can be looked at: a unique or corrupted one too still takes something. */
+const better = computed(() => !!props.state.engine && !!item.value && !!compared.value?.slots?.length && (item.value.rarity === 'Unique' || item.value.corrupted || !item.value.needsAdvanced) && !item.value.unidentified && !/Flask|Charm/.test(compared.value.slots[0].slot))
+function improve() { craftRequest.value = { game: props.game, text: item.value!.rawText, improve: true }; location.hash = `${props.game}/crafting` }
 function redo() { craftRequest.value = { game: props.game, text: item.value!.rawText }; location.hash = `${props.game}/crafting` }
 /** Only the usual three-prefix, three-suffix rares; jewels and similar have other limits. */
 const sixMods = computed(() => isRare.value && !/Jewel|Ruby|Emerald|Sapphire|Diamond|Charm|Flask|Map|Waystone|Tablet|Relic|Contract|Blueprint|Logbook/i.test(item.value!.base + ' ' + item.value!.rawText.split('\n')[0]))
@@ -147,7 +149,7 @@ const PANELS = computed(() => [{ id: 'paste', title: 'Incolla un item', w: 4 }, 
             </div>
           </div>
         </div>
-        <div v-if="again" class="row"><button @click="redo">Come rifarlo al meglio</button></div>
+        <div v-if="again || better" class="row"><button v-if="better" class="primary" @click="improve">Cosa posso migliorare</button><button v-if="again" @click="redo">Come rifarlo al meglio</button></div>
         <div v-if="item.unknown.length"><h4>Righe non riconosciute</h4><p v-for="u in item.unknown" :key="u" class="muted">{{ u }}</p></div>
       </div>
     </template>

@@ -1,4 +1,4 @@
-import type { CraftMod, CraftSeries, GearItem } from '../../shared/types.ts'
+import type { CraftMod, CraftSeries, GearItem } from './types.ts'
 
 const NUMBER = /-?\d[\d.]*/g
 /** A line without its numbers: the same for every tier and every roll. */

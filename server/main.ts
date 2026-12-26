@@ -8,6 +8,7 @@ import { atlasChoice, atlasData, listAtlases, saveAtlas } from './atlas.ts'
 import { addBuild, buildSummary, chooseVersion, convert, copyWith, deleteBuild, deleteUpgrade, editBuild, encode, listBuilds, listGear, listUpgrades, pobFiles, run, saveUpgrade, treeFrom } from './builds.ts'
 import { craftBases } from './craft.ts'
 import { planFor, playFor, poolFor } from './craftjobs.ts'
+import { improve } from './improve.ts'
 import { hubVersion } from './version.ts'
 import { db } from './db.ts'
 import { change, changedCode, diaryXml, editDiary, listDiary, restore } from './diary.ts'
@@ -17,6 +18,7 @@ import { forgetHoursSince, missing, runSync, sync } from './exchange.ts'
 import { listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
 import { gameData, refreshGameData } from './gamedata.ts'
 import { history, lastHour, leagueDiff, market } from './market.ts'
+import { follow, followNodes, followPath, followSources, followWorth } from './follow.ts'
 import { addRefs, deleteRef, refsState } from './refs.ts'
 import { tradeFor } from './tradeids.ts'
 import { findTarget, targetPath, targetState } from './targets.ts'
@@ -91,6 +93,11 @@ const routes: Record<string, Handler> = {
   'GET /api/refs': q => refsState(q.get('id')),
   'POST /api/refs': (_, b) => addRefs(b),
   'POST /api/refs/delete': (_, b) => deleteRef(b),
+  'GET /api/follow/sources': q => followSources(q.get('id')),
+  'POST /api/follow': (_, b) => follow(b),
+  'POST /api/follow/worth': (_, b, signal) => followWorth(b, signal),
+  'POST /api/follow/path': (_, b, signal) => followPath(b, signal),
+  'POST /api/follow/nodes': (_, b, signal) => followNodes(b, signal),
   'GET /api/build/tree': q => treeOf(q.get('id')),
   'POST /api/build/change': (_, b) => change(b),
   'GET /api/target': q => targetState(q.get('id')),
@@ -107,6 +114,7 @@ const routes: Record<string, Handler> = {
   'GET /api/craft/bases': q => craftBases(asGame(q.get('game'))),
   'POST /api/craft/pool': (_, b) => poolFor(b),
   'POST /api/craft/plan': (_, b, signal) => planFor(b, signal),
+  'POST /api/craft/improve': (_, b, signal) => improve(b, signal),
   'POST /api/craft/play': (_, b) => playFor(b),
   'POST /api/trade/mods': (_, b) => tradeFor(b),
   'POST /api/engine/update': () => { updateEngine(); return { ok: true } },

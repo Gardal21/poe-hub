@@ -11,10 +11,10 @@ export interface Study {
   items: { slot: string; item: RefItem['item']; type: string; raw: string }[]
   gems: { name: string; support?: boolean; main?: boolean }[]
 }
-interface Saved { id: number; build_id: number; name: string; link: string; source: string; added_at: string; study: string }
+export interface Saved { id: number; build_id: number; name: string; link: string; source: string; added_at: string; study: string; xml: string | null }
 
 const MOST = 40
-const rows = (id: number) => db.prepare('SELECT * FROM refs WHERE build_id = ? ORDER BY id').all(id) as unknown as Saved[]
+export const refRows = (id: number) => db.prepare('SELECT * FROM refs WHERE build_id = ? ORDER BY id').all(id) as unknown as Saved[]
 
 const plain = (skill?: string) => (skill ?? '').replace(/^Vaal | of .+$/g, '').toLowerCase()
 /** Mutated versions of a unique count as the unique itself. */
@@ -55,7 +55,7 @@ export function habits(list: Study[]): Record<string, SlotHabits> {
 }
 
 export async function refsState(id: unknown): Promise<RefsState> {
-  const row = getBuild(id), all = rows(row.id).map(r => ({ ...r, study: JSON.parse(r.study) as Study }))
+  const row = getBuild(id), all = refRows(row.id).map(r => ({ ...r, study: JSON.parse(r.study) as Study }))
   if (!all.length) return { refs: [], n: 0, slots: {} }
   const { skill } = await buildSummary(row.id)
   const refs = all.map((r): RefBuild => ({ id: r.id, name: r.name, link: r.link, source: r.source, addedAt: r.added_at, alike: alike(r.study, skill), ascendancy: r.study.ascendancy, level: r.study.level, skill: r.study.skill, dps: r.study.profile.DPS, ehp: r.study.profile.TotalEHP,
@@ -73,11 +73,11 @@ export async function metaFor(row: Row) {
 }
 
 /** Changes when the builds to learn from do. */
-export const refsKey = (id: number) => rows(id).map(r => r.id).join()
+export const refsKey = (id: number) => refRows(id).map(r => r.id).join()
 
-export function saveStudies(row: Row, list: { name: string; link: string; source: string; study: Study }[]) {
-  const put = db.prepare('INSERT INTO refs (build_id, name, link, source, added_at, study) VALUES (?, ?, ?, ?, ?, ?)')
-  for (const r of list) put.run(row.id, r.name, r.link, r.source, new Date().toISOString(), JSON.stringify(r.study))
+export function saveStudies(row: Row, list: { name: string; link: string; source: string; study: Study; xml?: string }[]) {
+  const put = db.prepare('INSERT INTO refs (build_id, name, link, source, added_at, study, xml) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  return list.map(r => Number(put.run(row.id, r.name, r.link, r.source, new Date().toISOString(), JSON.stringify(r.study), r.xml ?? null).lastInsertRowid))
 }
 
 /** Builds pasted by hand: pobb.in links or codes, one per line. */
@@ -85,17 +85,17 @@ export async function addRefs(b: any) {
   const row = getBuild(b.id)
   const texts = [...new Set(String(b.text ?? '').split(/\s+/).filter(Boolean))].slice(0, 20) as string[]
   if (!texts.length) throw new BadRequest('Incolla uno o più link pobb.in, uno per riga.')
-  if (rows(row.id).length + texts.length > MOST) throw new BadRequest(`Al massimo ${MOST} build di confronto: togline qualcuna.`)
-  const known = new Set(rows(row.id).map(r => r.link).filter(Boolean)), failed: string[] = [], xmls: { link: string; xml: string }[] = []
+  if (refRows(row.id).length + texts.length > MOST) throw new BadRequest(`Al massimo ${MOST} build di confronto: togline qualcuna.`)
+  const known = new Set(refRows(row.id).map(r => r.link).filter(Boolean)), failed: string[] = [], xmls: { link: string; xml: string }[] = []
   for (const t of texts) {
     const link = /^https?:/.test(t) ? t : ''
     if (link && known.has(link)) continue
     try { xmls.push({ link, xml: checkXml(row.game as Game, await fromText(t)) }) } catch (e) { failed.push(`${link || 'codice'}: ${(e as Error).message}`) }
   }
   const { done, errors } = await study<Study>(row.game, xmls.map(x => x.xml))
-  saveStudies(row, done.flatMap((s, i) => (s ? [{ name: `${s.skill ?? 'Build'} ${s.ascendancy}`, link: xmls[i].link, source: 'mano', study: s }] : [])))
+  const ids = saveStudies(row, done.flatMap((s, i) => (s ? [{ name: `${s.skill ?? 'Build'} ${s.ascendancy}`, link: xmls[i].link, source: 'mano', study: s, xml: xmls[i].xml }] : [])))
   failed.push(...errors.map((e, i) => (e ? `${xmls[i].link || 'codice'}: ${e}` : '')).filter(Boolean))
-  return { added: done.filter(Boolean).length, failed }
+  return { added: ids.length, ids, failed }
 }
 
 export function deleteRef(b: any) {

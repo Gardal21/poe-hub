@@ -6,7 +6,7 @@ import { Dropped, GOAL, Space, junkLeft, random, work } from '../server/craftmat
 import { Planner, checkItem, checkWants } from '../server/craftplan.ts'
 import { play, readItem, type Witness } from '../server/craftsim.ts'
 import { FRESH, RECOMBINE, Workshop } from '../server/craftways.ts'
-import { explain, wantsOf } from '../src/craft/affixes.ts'
+import { explain, wantsOf } from '../shared/affixes.ts'
 
 const mod = (id: string, type: 'Prefix' | 'Suffix', group: string, level: number, weight: number, extra: Partial<RawMod> = {}): RawMod =>
   ({ id, source: 'Item', type, affix: id, text: [`+(${level}-${level + 5}) ${group}`], level, group, stats: group, keys: ['ring', 'default'], weights: [weight, 0], ...extra })
@@ -420,6 +420,20 @@ describe('jewels', () => {
 })
 
 describe('starting from an item already owned', () => {
+  it.each(['poe1', 'poe2'] as const)('%s: knows how often the good modifiers get to the end', g => {
+    const { shop, p } = plan(g, [want('Life3'), want('Fire2')], MONEY, 2), item = checkItem(shop.t, { rarity: 2, mods: ['Life3', 'Cold1', 'Str1', 'Mana1'].map(id => ({ key: want(id).key, tier: 1 })) })
+    const code = readItem(shop, item), r = p.route('mine', code)!, life = want('Life3').key, rnd = random(11), RUNS = 3000
+    let safe = 0
+    for (let n = 0; n < RUNS; n++) {
+      let now = item
+      while (!p.done(now) && now.mods.some(m => m.key === life && m.tier === 1)) now = play(shop, p.advise('mine', now)!.rule, now, rnd)!
+      if (p.done(now)) safe++
+    }
+    expect(r.safe).toBeGreaterThan(0)
+    expect(Math.abs(safe / RUNS - r.safe!)).toBeLessThan(4 * Math.sqrt(r.safe! * (1 - r.safe!) / RUNS) + .01)
+    // nothing good to lose, nothing to say
+    expect(p.best(readItem(shop, white))!.safe).toBeUndefined()
+  }, 20_000)
   it('also tells how to go on with it when a new base is cheaper', () => {
     const { shop, p } = ready('poe2', [['Life3', 1], ['Fire2', 1]]), mine = checkItem(shop.t, { rarity: 2, mods: ['Fire2', 'Cold1', 'Str1', 'Mana1', 'Es1', 'Eva1'].map(id => ({ key: want(id).key, tier: 1 })) })
     const code = readItem(shop, mine), best = p.best(code)!

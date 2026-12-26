@@ -57,6 +57,40 @@ export function goesWith(xml: string, tree: number): Partial<Choice> {
   return out
 }
 
+/** The levels a name is about: "Lv 30-50", "Level 65+", "1 - 28". Acts, maps and tiers are other numbers. */
+export function levelsIn(name: string): [number, number] | null {
+  const word = '\\b(?:lv|lvl|levels?|liv|livell[oi])\\b\\.?\\s*'
+  const range = name.match(new RegExp(`${word}(\\d{1,3})\\s*(?:-|–|to|a|→)\\s*(\\d{1,3})`, 'i')) ?? (/\b(?:acts?|att[oi]|maps?|mapp[ae]|tiers?|t\d)/i.test(name) ? null : name.match(/(?:^|[^\d.])(\d{1,2})\s*[-–]\s*(\d{2,3})(?![\d.])/))
+  if (range && Number(range[1]) < Number(range[2]) && Number(range[2]) <= 100) return [Number(range[1]), Number(range[2])]
+  const one = name.match(new RegExp(`${word}(\\d{1,3})\\s*(\\+)?`, 'i')) ?? name.match(/\b(\d{1,3})\s*(\+)/)
+  return one && Number(one[1]) <= 100 ? [one[2] ? Number(one[1]) : 1, one[2] ? 100 : Number(one[1])] : null
+}
+/** The first of the moments in order that is not behind the character already; the last when all of them are. */
+function next<T>(list: T[], upTo: (x: T) => number, here: number): T | undefined {
+  const sorted = [...list].sort((a, b) => upTo(a) - upTo(b))
+  return sorted.find(x => upTo(x) >= here) ?? sorted.at(-1)
+}
+/** Among names that say the level they are for: that of this level. None when fewer than two of them do. */
+function atLevel(list: Version[], level: number): Version | undefined {
+  const known = list.flatMap(v => { const l = levelsIn(v.name); return l && !v.empty ? [{ v, l }] : [] })
+  return known.length < 2 ? undefined : next(known, x => x.l[1], level)?.v
+}
+/** The moment of a guide that suits a character: its tree by level or by points, with the gear and gems that go with it. `by` says how it was found. */
+export function stageFor(xml: string, me: { level: number; points: number }): { stage: Choice; by: 'level' | 'points' | null } {
+  const { now, apart: _, ...v } = versionsOf(xml), many = v.tree.length > 1
+  const named = many ? atLevel(v.tree, me.level) : undefined, tree = named ?? (many ? next(v.tree.filter(t => t.nodes), t => t.nodes!, me.points) : undefined)
+  return { stage: withTree(xml, tree?.id ?? now.tree, me.level), by: named ? 'level' : tree ? 'points' : null }
+}
+/** The sets a guide means for one of its trees: those tied to it, those for this level, those in the same place of an equally long list. */
+export function withTree(xml: string, tree: number, level?: number): Choice {
+  const { now, apart: _, ...v } = versionsOf(xml), own = goesWith(xml, tree), at = v.tree.findIndex(t => t.id === tree)
+  const chosen = v.tree[at], upTo = (chosen && levelsIn(chosen.name)?.[1]) ?? level
+  // none of its own: that of the first moment after this one that has it, or of the last before; what the code was saved with may be far ahead
+  const near = (part: 'items' | 'gems' | 'options') => [...v.tree.slice(at + 1), ...v.tree.slice(0, Math.max(at, 0)).reverse()].map(t => goesWith(xml, t.id)[part]).find(x => x !== undefined)
+  const pick = (part: 'items' | 'gems' | 'options') => own[part] ?? (upTo === undefined ? undefined : atLevel(v[part], upTo)?.id) ?? (v[part].length > 1 && v[part].length === v.tree.length && !v[part][at]?.empty ? v[part][at]?.id : undefined) ?? (part === 'options' ? undefined : near(part)) ?? now[part]
+  return { tree, items: pick('items'), gems: pick('gems'), options: pick('options') }
+}
+
 function set(xml: string, tag: string, name: string, value: number) {
   const t = tags(xml, tag)[0]
   if (!t) return xml
@@ -96,6 +130,13 @@ export function treeText(xml: string) {
   const { list, now } = read(xml, 'tree'), t = tags(xml, 'Spec')[now - 1]
   if (!t) throw new BadRequest('In questo codice non c\'è un albero.')
   return { value: whole(xml, t, 'Spec'), name: plain(list[now - 1].title), of: list.length }
+}
+
+/** The build with only the tree in use: a guide with a dozen of them takes seconds to read, and one is all that is looked at. */
+export function withOneTree(xml: string) {
+  const { now } = read(xml, 'tree'), all = tags(xml, 'Spec')
+  for (let i = all.length - 1; i >= 0; i--) if (i !== now - 1) xml = xml.slice(0, all[i].index) + xml.slice(all[i].index + whole(xml, all[i], 'Spec').length)
+  return all.length > 1 ? set(xml, 'Tree', 'activeSpec', 1) : xml
 }
 
 /** After a change Path of Building writes the other trees too, without the nodes it could not reach: they go back as they were. */

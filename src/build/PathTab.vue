@@ -22,8 +22,8 @@ const points = (k: 'DPS' | 'TotalEHP') => [{ x: 0, y: b.path.value!.start[k] }, 
 const at = (x: number) => (x === 0 ? 'Oggi' : `Passo ${x}: ${slotName(steps.value[x - 1].slot, steps.value[x - 1].item)}`)
 const xt = computed(() => [{ x: 0, t: 'Oggi' }, ...steps.value.map((_, i) => ({ x: i + 1, t: String(i + 1) }))])
 const wish = (slot: string) => b.goal.value?.items.find(i => i.slot === slot)?.valuable ?? null
-const everything = () => { b.trial.clear(); for (const s of steps.value) b.trial.setItem(s.slot, s.raw, s.item); location.hash = `${b.game}/build/prova` }
-const put = (i: number) => { const s = steps.value[i]; return b.apply({ items: [{ slot: s.slot, raw: s.raw }] }, `${itemName(s.item)} è nella build.`) }
+const everything = () => { b.trial.clear(); for (const s of steps.value) b.tryStep(s); location.hash = `${b.game}/build/prova` }
+const put = (i: number) => { const s = steps.value[i]; return b.apply({ items: [{ slot: s.slot, raw: s.raw }, ...(s.moves ? [{ slot: s.moves.slot, raw: s.moves.raw }] : [])] }, `${itemName(s.item)} è nella build.`) }
 
 const seen = useAsk(() => [b.revision.value, b.said.value], () => (b.entry.value ? api<Upgrade[]>(`/upgrades?build=${b.entry.value.id}`) : Promise.resolve(null)))
 const perDiv = (u: Upgrade) => (u.price && u.change && u.change.score > 0 ? u.change.score / u.price : null)
@@ -53,11 +53,12 @@ const openSeen = ref(0)
             <div v-else class="stack body">
               <Impact :c="s" />
               <p class="next"><b>Prossimo passo.</b> {{ afterStep(b.path.value, i) }}</p>
+              <p v-if="s.moves" class="notice ok"><b>{{ s.moves.item.name }} non si butta:</b> passa allo slot {{ slotName(s.moves.slot, s.moves.item).toLowerCase() }}.</p>
               <div class="pair">
                 <ItemCard :game="b.game" :item="s.item" :values="s.gives" label="Metti" small />
                 <ItemCard v-if="s.old && !s.onlyRunes" :game="b.game" :item="s.old" :values="s.loses" label="Al posto di" small />
               </div>
-              <div class="row"><TradeLink v-if="!s.onlyRunes" primary :game="b.game" :league="b.state().config.current" :item="s.item" :wish="wish(s.slot)" /><button @click="b.trial.setItem(s.slot, s.raw, s.item)">Provalo</button><button class="quiet" @click="look(s.slot)">Crafta o vedi alternative</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(i)">Fatto, mettilo nella build</button></div>
+              <div class="row"><TradeLink v-if="!s.onlyRunes" primary :game="b.game" :league="b.state().config.current" :item="s.item" :wish="wish(s.slot)" /><button @click="b.tryStep(s)">Provalo</button><button class="quiet" @click="look(s.slot)">Crafta o vedi alternative</button><button v-if="!b.entry.value?.fromPob" class="quiet" :disabled="b.busy.value" @click="put(i)">Fatto, mettilo nella build</button></div>
               <p v-if="b.entry.value?.fromPob" class="muted small">Quando l'hai preso, aggiornalo in Path of Building e salva: il diario lo registra da solo.</p>
             </div>
           </li>
