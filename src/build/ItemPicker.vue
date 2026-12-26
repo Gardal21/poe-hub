@@ -6,6 +6,7 @@ import Art from '../ui/Art.vue'
 import Chips from '../ui/Chips.vue'
 import ItemCard from '../ui/ItemCard.vue'
 import Wait from '../ui/Wait.vue'
+import { readItems } from '../found.ts'
 import { itemName, slotName } from '../why.ts'
 import { useAsk, useBuild } from './store.ts'
 
@@ -39,10 +40,13 @@ const text = ref(''), wrong = ref('')
 watch([() => props.slot, from, catalog.data], () => { wrong.value = ''; text.value = from.value === 'testo' ? now.value?.raw ?? catalog.data.value?.worn ?? '' : '' }, { immediate: true })
 let ticket = 0
 async function tryText() {
-  const raw = text.value.trim(), mine = ++ticket
+  let raw = text.value.trim()
+  const mine = ++ticket
   if (!raw) return
   wrong.value = ''
   try {
+    // selected on the trade site: written again the way the game does
+    if (!/^(?:Item Class|Rarity):/m.test(raw)) { const [f] = await readItems(b.game, raw, now.value?.item?.base ?? worn.value?.base); if (mine !== ticket) return; if (f) raw = text.value = f.raw }
     const [r] = (await b.ask<{ list: Compared[] }>('compare', { with: undefined, items: [{ raw, slot: props.slot }] })).list
     if (mine !== ticket) return
     if (r.error || !r.slots?.length) wrong.value = r.error ?? 'Non va in questo slot.'

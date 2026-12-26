@@ -13,6 +13,7 @@ import TradeLink from '../ui/TradeLink.vue'
 import Wait from '../ui/Wait.vue'
 import { afterStep, isGoal, itemName, mend, setName, slotName } from '../why.ts'
 import Choice from './Choice.vue'
+import FoundHere from './FoundHere.vue'
 import Others from './Others.vue'
 import WornCard from './WornCard.vue'
 import { useAsk, useBuild } from './store.ts'
@@ -141,6 +142,9 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
           </div>
           <details v-if="search && isGoal(goal.item)"><summary>Cerca questi mod esatti</summary><div class="stack tight drop"><TradeSearch :game="game" :league="league" :item="search" :category="tradeCategory(goal.itemType, game)" :share="90" /></div></details>
         </template>
+      </template>
+      <FoundHere :slot="slot" :base="goal?.item.base ?? worn?.base" />
+      <template v-if="goal">
         <div v-if="goal.others.length" class="stack tight">
           <h3>Se non lo trovi</h3>
           <ul class="list"><Choice v-for="o in goal.others" :key="slot + o.item.name + o.item.base" :slot="slot" :item="o.item" :raw="o.raw" :wish="goal.valuable">{{ o.behind < 1 ? 'praticamente uguale' : o.behind < 8 ? 'poco sotto' : o.behind < 30 ? 'un gradino sotto' : 'molto sotto: solo se costa pochissimo' }}<template v-if="isChase(o.item.name)">, di solito molto caro</template></Choice></ul>
