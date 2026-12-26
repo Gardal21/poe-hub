@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from 'vue'
 import type { AppState, Game } from '../shared/types.ts'
 import { api, waiting, when } from './lib.ts'
+import FloatPane from './float/FloatPane.vue'
+import { awaited, canPin, closePane, mayRead, openPane, pane, readCopied, taste } from './float/pane.ts'
 import Icon from './ui/Icon.vue'
 import { looksLikeItem } from './found.ts'
 import { craftRequest, craftTimes, handed, looksLikeBuild } from './ui/request.ts'
@@ -65,6 +67,14 @@ async function load() {
   try { state.value = await api<AppState>('/state'); error.value = '' } catch (e) { error.value = (e as Error).message }
   timer = window.setTimeout(load, state.value?.syncing || state.value?.engineUpdate.running ? 5_000 : 60_000)
 }
+// ---- the window over the game
+const paneError = ref('')
+const raise = (pin?: boolean) => openPane(pin).then(() => { paneError.value = '' }, e => { paneError.value = (e as Error).message })
+/** The browser asks for the permission here, in the page; from then on a click on the window is enough. */
+async function allow() { try { await readCopied(); taste.auto = true; paneError.value = '' } catch { paneError.value = 'Il browser non ha dato il permesso di leggere gli appunti. Lo cambi dall\'icona accanto all\'indirizzo; intanto nella finestra funziona Ctrl+V.' } }
+const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') awaited.value = false }
+watch(awaited, on => { if (on) addEventListener('keydown', onKey); else removeEventListener('keydown', onKey) })
+
 onMounted(() => { addEventListener('hashchange', onHash); addEventListener('paste', onPaste); void load() })
 onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListener('paste', onPaste); clearTimeout(timer) })
 </script>
@@ -80,10 +90,19 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListen
         <div class="segmented games" role="group" aria-label="Gioco"><button v-for="g in (['poe1', 'poe2'] as Game[])" :key="g" :aria-pressed="here.game === g" @click="go(g, here.tab.id)">{{ g === 'poe1' ? 'PoE 1' : 'PoE 2' }}</button></div>
         <p v-if="league" class="where"><b>{{ league.name }}</b> <span class="muted">giorno {{ cur!.day }}</span></p>
         <p v-if="state?.syncing && pending > 20" class="muted small" role="status">Scarico lo storico prezzi: mancano {{ pending }} ore</p>
-        <div id="board-tools" />
+        <div class="tools">
+          <div class="overlay"><button :aria-pressed="!!pane" title="Una finestra piccola che resta sopra il gioco" @click="pane ? closePane() : raise()"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4ZM12 13v8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" /></svg>{{ pane ? 'Chiudi overlay' : 'Overlay' }}</button>
+            <details class="menu"><summary class="button" aria-label="Come funziona l'overlay">⋯</summary><div class="pop small">
+              <p v-if="canPin">Si apre una finestra piccola che resta sopra il gioco: spostala e ridimensionala come vuoi. Il gioco deve essere in «Windowed Fullscreen» e questa scheda deve restare aperta.</p>
+              <p v-else>Questo browser non sa tenere una finestra sopra le altre: per averla sopra il gioco apri l'hub con Chrome o Edge.</p>
+              <button v-if="mayRead !== 'granted'" @click="allow">Leggi l'item copiato con un clic</button><p v-else class="muted">Copi un item in gioco, clicchi sulla finestra e lo legge da sola.</p>
+            </div></details></div>
+          <div id="board-tools" />
+        </div>
       </header>
       <main>
         <p v-if="error" class="notice" role="alert">{{ error }}</p>
+        <p v-if="paneError" class="notice" role="alert">{{ paneError }}</p>
         <details v-if="state?.hub?.failed" class="notice"><summary>L'hub non è riuscito ad aggiornarsi: stai usando la versione del {{ built(state.hub.date) }}.</summary><p class="small">Chiudilo e riapri start.cmd. Se succede ancora, manda questo messaggio a chi lo sviluppa:</p><pre class="small">{{ state.hub.failed }}</pre></details>
         <p v-if="cur?.unknownLeagues.length" class="notice">Nei dati GGG c'è una lega nuova: {{ cur.unknownLeagues[0].id }}. <a :href="`#${here.game}/lega`">Aggiungila all'hub</a></p>
         <KeepAlive :max="10"><component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}${here.tab.id === 'crafting' ? craftTimes : ''}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" /></KeepAlive>
@@ -94,6 +113,8 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListen
         <p v-if="cur?.lastHour">Prezzi: currency exchange ufficiale GGG, aggiornati al {{ when(cur.lastHour + 3600) }}.</p>
       </footer>
     </div>
+    <button v-if="awaited" class="awaited" @click="raise(true)"><b>Fai un clic qui</b><span>e la finestra torna sopra il gioco. Il browser lo chiede per sicurezza. Esc per lasciar perdere.</span></button>
+    <FloatPane v-if="pane && state && cur" :key="here.game" :game="here.game" :state="cur" :app="state" />
   </div>
 </template>
 
@@ -105,7 +126,9 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListen
 .rail a { position: relative; display: grid; justify-items: center; gap: .15rem; padding: .6rem 0 .5rem; font-size: .76rem; color: var(--muted); text-decoration: none; border-radius: 9px; }
 .rail a:hover { color: var(--text); background: var(--surface); } .rail a[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .page { min-width: 0; display: flex; flex-direction: column; }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.2rem; padding: .7rem 1.5rem; } #board-tools { margin-left: auto; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.2rem; padding: .7rem 1.5rem; } .tools { margin-left: auto; display: flex; align-items: center; gap: .6rem; }
+.overlay { display: flex; gap: 2px; } .overlay > button { display: inline-flex; align-items: center; gap: .4rem; border-radius: 7px 3px 3px 7px; } .overlay > button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); } .overlay summary { border-radius: 3px 7px 7px 3px; } .overlay .pop { width: 19rem; }
+.awaited { position: fixed; z-index: 80; inset: 0; display: grid; place-content: center; justify-items: center; gap: .4rem; border: 0; border-radius: 0; white-space: normal; background: color-mix(in srgb, var(--bg) 97%, transparent); } .awaited:active { transform: none; } .awaited b { font: 600 2rem/1.2 var(--display); color: var(--accent); }
 main { flex: 1; width: 100%; max-width: 1680px; padding: .3rem 1.5rem 2rem; display: grid; gap: 1rem; align-content: start; } main > * { min-width: 0; }
 footer { padding: 1rem 1.5rem 1.6rem; display: flex; flex-wrap: wrap; gap: .3rem 2rem; justify-content: space-between; border-top: 1px solid var(--line); }
 @media (max-width: 760px) {
