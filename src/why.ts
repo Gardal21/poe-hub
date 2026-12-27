@@ -1,4 +1,4 @@
-import type { BuildPath, BuildSummary, Change, Diff, LineValue, PathStep, Profile, Target } from '../shared/types.ts'
+import type { Asks, BuildItem, BuildPath, BuildSummary, Change, Diff, LineValue, PathStep, Profile, Target } from '../shared/types.ts'
 import { change, num, roll, short } from './lib.ts'
 
 type Group = 'Danno' | 'Difesa' | 'Recupero' | 'Risorse' | 'Altro'
@@ -151,6 +151,26 @@ export function mend(problems: string[], target: Target | null | undefined, slot
     return `${text}${by.length ? `: nel BiS arriva da ${join(by.map(i => slotInText(i.slot, i.item)))}` : ': da recuperare con un altro pezzo'}`
   }).join('; ')
 }
+
+const ASKS: Record<keyof Asks, [string, string]> = { Str: ['Forza', 'Str'], Dex: ['Destrezza', 'Dex'], Int: ['Intelligenza', 'Int'] }
+const asked = (a: Asks | undefined) => (Object.entries(a ?? {}) as [keyof Asks, number][])
+/** "67 Str, 67 Dex", like the game writes it. */
+export const requires = (i: BuildItem) => [i.level > 1 && `livello ${i.level}`, ...asked(i.asks).map(([k, n]) => `${n} ${ASKS[k][1]}`)].filter(Boolean).join(', ')
+/** Where the attributes an item asks for come from, once the target is on. */
+export function wearing(i: BuildItem, target: Target | null | undefined, slot: string): string {
+  return asked(i.asks).map(([k, n]) => {
+    const have = target?.attributes?.[k]
+    if (!have) return ''
+    const [name, word] = ASKS[k]
+    if (have.own >= n) return `Chiede ${n} ${name}: ne hai ${Math.floor(have.own)} anche senza equipaggiamento.`
+    const re = WORD.find(([w]) => w.test(word))![1], by = target!.items.filter(x => x.slot !== slot && x.item.lines.some(l => re.test(l)))
+    return `Chiede ${n} ${name}: senza equipaggiamento ne hai ${Math.floor(have.own)}, il resto arriva da ${by.length ? join(by.map(x => slotInText(x.slot, x.item))) : 'altri pezzi'}.`
+  }).filter(Boolean).join(' ')
+}
+/** What a piece makes worse than leaving the slot empty: "vita (1.338 → 1.083) e energy shield (…)". */
+export const drawbacks = (l: Diff[] | undefined, figures = true) => join(effects(l ?? [], true).filter(e => !e.good).slice(0, 4).map(e => e.label.toLowerCase() + (figures ? ` (${e.a} → ${e.b})` : '')))
+/** The attributes still missing to wear something, among what it leaves short. */
+export const unwearable = (problems: string[]) => problems.filter(p => /\b(Str|Dex|Int)\b/.test(p)).join(', ')
 
 /** How much of a target piece's job the worn item already does, 0 to 1. */
 export const progress = (i: Target['items'][number]) => (i.own ? 1 : i.mine === undefined || !i.empty ? null : Math.min(1, Math.max(0, 1 - i.mine / i.empty)))

@@ -107,7 +107,8 @@ export interface Versions { tree: Version[]; items: Version[]; gems: Version[]; 
 export interface TradeLine { text: string; lo?: string; hi?: string; kind?: string; pick?: boolean }
 /** The same line as the trade site knows it: more than one id when it could be any of them. `lo` and `hi`: worst and best value it can have. */
 export interface TradeMod { ids: string[]; text: string; value?: number; lo?: number; hi?: number; pick?: boolean; /** implicit or enchant */ base?: boolean }
-export interface BuildItem { name: string; price?: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[]; trade?: TradeLine[]; gear?: 'weapon' | 'armour' | 'other'; /** what a charm gives all the time, with the body armour worn */ always?: string[] }
+export interface BuildItem { name: string; /** the attributes it takes to wear it */ asks?: Asks; price?: string; base: string; rarity: string; level: number; ilvl?: number; lines: string[]; runes?: string[]; trade?: TradeLine[]; gear?: 'weapon' | 'armour' | 'other'; /** what a charm gives all the time, with the body armour worn */ always?: string[] }
+export type Asks = { Str?: number; Dex?: number; Int?: number }
 /** Path of Building's results by their own name: DPS, TotalEHP, Life, FireResist... */
 export type Profile = Record<string, number>
 export interface WornGem { name: string; level: number; quality: number; support: boolean; on: boolean; /** Spirit it reserves */ spirit?: number; about?: string; color?: number; text?: GemText
@@ -148,7 +149,7 @@ export interface Gap { k: string; n: number; text: string }
 export interface SlotChange extends Change { slot: string; replaces?: string; /** taken from what is worn, to judge it as it will be worn */ kept?: string[]
   /** like the score, without counting what is missing: that is in `gaps` */
   strength: number; gaps?: Gap[]; gives?: LineValue[]; loses?: LineValue[] }
-export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; /** made for another kind of build */ others?: boolean; gives: LineValue[] }
+export interface UniqueResult extends Change { item: BuildItem; raw: string; owned: boolean; /** made for another kind of build */ others?: boolean; gives: LineValue[]; /** what it makes worse than an empty slot */ takes?: Diff[] }
 export interface BaseChoice { name: string; type: string; subType?: string; level: number; score?: number }
 /** A modifier or, when type is Rune, a rune. `key` is the one the crafting page uses. */
 export interface RareMod { type: string; affix: string; lines: string[]; tier?: number; tiers?: number; level?: number; gain: number; key?: string }
@@ -188,9 +189,13 @@ export interface TargetItem {
   moved?: { from: string; reason?: string; out?: string[]; lost?: { skill: string; asks: string[] }[] }
   /** what to look for in a rare for this slot */
   valuable?: { type: string; chosen: number; mods: ModWorth[] }
+  /** what it makes worse than an empty slot */
+  takes?: Diff[]
   mine?: number; empty?: number; others: { item: BuildItem; raw: string; behind: number }[]
 }
-export interface Target { items: TargetItem[]; kept: { slot: string; reason: string; item?: BuildItem }[]; profile: Profile; diff: Diff[]; score: number }
+export interface Target { items: TargetItem[]; kept: { slot: string; reason: string; item?: BuildItem }[]; profile: Profile; diff: Diff[]; score: number
+  /** attributes some piece or gem asks for: those the character has with nothing on but what stays, those it needs anyway for its gems and kind of weapon, those asked and those in all */
+  attributes?: Partial<Record<keyof Asks, { own: number; needed: number; asked: number; total: number }>> }
 export interface TargetState {
   tiers: Partial<Record<Tier, Target & { madeAt: string; stale: boolean }>>
   /** uniques that usually cost a fortune */
