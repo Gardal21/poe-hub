@@ -190,10 +190,13 @@ export const askBuild = (g: Game, b: Loaded, q: { cmd: string } | null, t?: Turn
   return send(g, l, r, q)
 }, t)
 
-export const update: EngineUpdate = { queue: [], mb: 0, errors: {} }
+export const update: EngineUpdate = { queue: [], mb: 0, copying: false, errors: {} }
+/** where somebody says their Path of Building is */
+const folders: Partial<Record<Game, string>> = {}
 /** Installs or updates the engine of a game. One at a time: the other waits for its turn. */
-export function updateEngine(g: Game) {
+export function updateEngine(g: Game, folder?: string) {
   if (update.queue.includes(g)) return
+  folders[g] = folder
   delete update.errors[g]
   if (update.queue.push(g) === 1) download()
 }
@@ -201,12 +204,12 @@ function download() {
   const g = update.queue[0]
   if (!g) return
   const name = `Path of Building per ${g === 'poe1' ? 'PoE 1' : 'PoE 2'}`
-  update.mb = 0
+  Object.assign(update, { mb: 0, copying: false })
   stopEngine(g)
-  console.log(`Scarico ${name}...`)
-  const p = spawn(process.execPath, [path.join(ROOT, 'scripts', 'engine.mjs'), g], { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
+  console.log(`Preparo ${name}...`)
+  const p = spawn(process.execPath, [path.join(ROOT, 'scripts', 'engine.mjs'), g, ...(folders[g] ? [folders[g]] : [])], { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
   let log = '', over = false
-  p.on('message', mb => { update.mb = Number(mb) })
+  p.on('message', m => { Object.assign(update, m) })
   p.stderr!.on('data', d => { log = (log + d).slice(-2000) })
   const done = (error: string | null) => {
     if (over) return

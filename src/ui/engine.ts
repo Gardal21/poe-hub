@@ -8,6 +8,7 @@ export function stage(u: EngineUpdate, g: Game, first: boolean): { text: string;
   const at = u.queue.indexOf(g)
   if (at < 0) return null
   if (at) return { text: 'In coda: parte appena finisce quello dell\'altro gioco.' }
+  if (u.copying) return { text: 'Uso il Path of Building che hai già su questo computer: copio i file e li controllo.' }
   if (u.mb < .1) return { text: 'Mi collego a GitHub…' }
   if (!first) return { text: `Scaricati ${Math.round(u.mb)} MB…` }
   const all = SIZE[g].load
