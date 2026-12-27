@@ -11,7 +11,7 @@ import ItemCard from '../ui/ItemCard.vue'
 import { craftRequest } from '../ui/request.ts'
 import TradeLink from '../ui/TradeLink.vue'
 import Wait from '../ui/Wait.vue'
-import { afterStep, isGoal, itemName, mend, setName, slotInText, slotName } from '../why.ts'
+import { afterStep, drawbacks, isGoal, itemName, mend, setName, slotInText, slotName, unwearable, wearing } from '../why.ts'
 import Choice from './Choice.vue'
 import FoundHere from './FoundHere.vue'
 import Others from './Others.vue'
@@ -122,6 +122,8 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
         <p v-if="goal.own" class="notice ok">Quello che hai è già al livello del BiS per questa spesa.</p>
         <template v-else>
           <ItemCard :game="game" :item="goal.item" :values="inPath?.gives ?? alone.data.value?.gives" label="Quello che vuole la build" />
+          <p v-if="wearing(goal.item, b.goal.value, slot)" class="muted small">{{ wearing(goal.item, b.goal.value, slot) }}</p>
+          <p v-if="goal.takes" class="notice"><b>Ha un malus:</b> rispetto allo slot vuoto toglie {{ drawbacks(goal.takes) }}. Nel conto pesa il doppio, e resta la scelta migliore.</p>
           <div v-if="alone.data.value" class="stack">
             <div class="row spread"><h3>Cosa cambia in tutta la build</h3><label class="inline small muted">con <select v-model="b.against.value" aria-label="Con quale equipaggiamento"><option value="bis">il resto del BiS</option><option value="worn">quello che indossi oggi</option></select></label></div>
             <Impact :c="alone.data.value" />
@@ -166,11 +168,12 @@ const isChase = (n: string) => b.target.value?.chase.includes(n)
           <li v-for="u in uniques.data.value?.list" :key="u.item.name + u.item.base">
             <button class="line" :aria-expanded="open === u.item.name" @click="open = open === u.item.name ? '' : u.item.name">
               <Art :game="game" :name="u.item.name" :base="u.item.base" :rarity="u.item.rarity" :size="40" />
-              <span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.owned ? 'lo indossi, qui con roll medi' : u.item.base }}<template v-if="isChase(u.item.name)">, di solito molto caro</template></span><span v-if="u.others" class="small block warn">{{ u.item.price }}</span></span>
+              <span><span class="name r-UNIQUE">{{ u.item.name }}</span><span class="muted small block">{{ u.owned ? 'lo indossi, qui con roll medi' : u.item.base }}<template v-if="isChase(u.item.name)">, di solito molto caro</template></span><span v-if="u.others" class="small block warn">{{ u.item.price }}</span><span v-if="unwearable(u.problems)" class="small block down">Ti {{ unwearable(u.problems) }} per equipaggiare tutto</span><span v-if="u.takes" class="small block warn">Toglie {{ drawbacks(u.takes, false) }}</span></span>
               <span class="chips"><span class="tag" :class="tone(u.dps)">{{ change(u.dps) }} danno</span><span class="tag" :class="tone(u.ehp)">{{ change(u.ehp) }} soprav.</span></span>
             </button>
             <div v-if="open === u.item.name" class="stack more">
               <Impact :c="u" />
+              <p v-if="u.takes" class="notice"><b>Ha un malus:</b> rispetto allo slot vuoto toglie {{ drawbacks(u.takes) }}. Nell'ordine della lista pesa il doppio.</p>
               <p v-if="u.problems.length" class="notice"><b>Prima di metterlo:</b> {{ mend(u.problems, b.goal.value, slot) }}.</p>
               <ItemCard :game="game" :item="u.item" :values="u.gives" small />
               <div class="row"><TradeLink :game="game" :league="league" :item="u.item" /><button @click="tryIt(u.raw, u.item)">Provalo</button><button class="quiet" v-if="!b.entry.value?.fromPob" :disabled="b.busy.value" @click="put(u.raw, u.item.name)">Mettilo nella build</button><button class="quiet" @click="b.save(slot, u.item.name, u.raw)">Tienilo da valutare</button><button class="quiet" @click="exclude(u.item.name)">Non proporlo più</button></div>

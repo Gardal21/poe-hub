@@ -238,36 +238,73 @@ end
 -- more than any damage in its place. One item alone may leave a gap that the others fill: it costs less, and it is told.
 local CAP = { set = 10, item = 1.5 }
 local FULL = { res = CAP.item, chaos = 0.15, attr = 2, spirit = 1.5, mana = 0.5 }
--- PoE 2: attacks that empty the mana in a couple of seconds are damage only on paper. Eight seconds are enough for a flask to
--- do the rest; every time the mana lasts half as long costs as much as losing about a fifth of the damage. What is paid with
--- life has to last longer, because life is also what keeps the character standing: moving the cost there is no way out.
-local LASTS, LIFE_LASTS, THIRST = 8, 40, 18
-local function worth(p, w, cost)
-	cost = cost or FULL
-	local function ln(v) return 100 * math.log(m_max(v, 1)) end
-	local v = w * ln(p.DPS) + (1 - w) * (0.5 * ln(p.TotalEHP) + 0.25 * ln(p.PhysicalMaximumHitTaken) + 0.25 * ln(m_min(p.FireMaximumHitTaken, p.ColdMaximumHitTaken, p.LightningMaximumHitTaken)))
-	v = v + 30 * p.EffectiveMovementSpeedMod
-	-- where the damage is an area, how many enemies it takes at once counts as well: the figures are about one
-	if plan and plan.area then v = v + 8 * math.log(p.Area) end
-	-- below 75% counts as missing even when a lower maximum makes it "capped"; but some builds want a resistance
-	-- negative and take that element in another way: it shows when it hurts far less than the other resistances explain
-	for _, e in ipairs(CAPPED) do
-		local lack = m_max(p["Missing" .. e .. "Resist"], 75 - p[e .. "Resist"], 0)
-		if lack > 0 then
-			local like = 0
-			for _, o in ipairs(CAPPED) do if o ~= e then like = m_max(like, p[o .. "MaximumHitTaken"] * (100 - p[o .. "Resist"]) / m_max(100 - p[e .. "Resist"], 1)) end end
-			if p[e .. "MaximumHitTaken"] < 2 * like then v = v - cost.res * lack end
+local judge, worth = {}, nil -- a table, because Lua allows so many names in a file and in a function
+do
+	function judge.ln(v) return 100 * math.log(m_max(v, 1)) end
+	-- Life counts for itself as well: bleeding and poison go past the energy shield, and flasks, stuns and ailments follow it.
+	local LIFE = 0.2
+	function judge.guard(p)
+		return (1 - LIFE) * (0.5 * judge.ln(p.TotalEHP) + 0.25 * judge.ln(p.PhysicalMaximumHitTaken) + 0.25 * judge.ln(m_min(p.FireMaximumHitTaken, p.ColdMaximumHitTaken, p.LightningMaximumHitTaken)))
+			+ LIFE * judge.ln(p.immune == 1 and p.EnergyShield or p.Life)
+	end
+	-- `judge.has`, while a whole set is looked for: the attributes the build has, or needs whatever it wears (tree, gems, kind of weapon, pieces that stay).
+	-- Asking for more takes modifiers away from everything else, and more than one modifier can bring makes it an item for another class.
+	local REACH, STRETCH, BEYOND = 30, 0.15, 2
+	function judge.missing(p, a) return judge.has and m_max(p["Req" .. a] - judge.has[a], 0) or 0 end
+	function judge.asks(p)
+		local v = 0
+		for _, a in ipairs(ATTRIBUTES) do local n = judge.missing(p, a); v = v + STRETCH * m_min(n, REACH) + BEYOND * m_max(n - REACH, 0) end
+		return v
+	end
+	function judge.wearable(p) for _, a in ipairs(ATTRIBUTES) do if judge.missing(p, a) > REACH then return false end end return true end
+	-- What an item makes worse than an empty slot is taken from the rest of the gear, which has to give it back before there is
+	-- any gain: it counts twice. Even who plays for damage alone pays part of it, because a dead character deals none.
+	local LEAST = 0.3
+	function judge.toll(with, without, w)
+		return m_max(1 - w, LEAST) * m_max(judge.guard(without) - judge.guard(with), 0) + m_max(w, LEAST) * m_max(judge.ln(without.DPS) - judge.ln(with.DPS), 0)
+	end
+	-- the same, told: what goes below an empty slot
+	function judge.takes(with, without)
+		local list = {}
+		for _, k in ipairs({ "DPS", "Life", "EnergyShield", "Evasion", "Armour", "Mana", "FireResist", "ColdResist", "LightningResist", "ChaosResist" }) do
+			if without[k] - with[k] > 0.01 * m_max(math.abs(without[k]), 100) then t_insert(list, { k = k, a = without[k], b = with[k] }) end
 		end
+		return #list > 0 and list or nil
 	end
-	if p.immune == 0 then v = v - cost.chaos * p.MissingChaosResist end
-	v = v - cost.attr * (p.LackStr + p.LackDex + p.LackInt) - cost.spirit * m_max(p.LackSpirit - spiritAllowed, 0) - cost.mana * p.LackMana
-	if isPoe2 then
-		local function thirst(net, pool, lasts) return net > 0 and THIRST * math.log(m_max(lasts * net / m_max(pool, 1), 1)) or 0 end
-		v = v - thirst(p.ManaPerSecondCost - p.ManaRegenRecovery - p.ManaLeechGainRate, p.Mana, LASTS)
-		v = v - thirst(p.LifePerSecondCost - p.LifeRegenRecovery - p.LifeLeechGainRate, p.Life, LIFE_LASTS)
+	judge.RES = 0.1 -- about what a point of resistance costs: the modifier that gives it back could have been something else
+	judge.FLEX = 2 -- a rare can have what the rest is short of, a unique is what it is: it has to be clearly better
+	-- PoE 2: attacks that empty the mana in a couple of seconds are damage only on paper. Eight seconds are enough for a flask to
+	-- do the rest; every time the mana lasts half as long costs as much as losing about a fifth of the damage. What is paid with
+	-- life has to last longer, because life is also what keeps the character standing: moving the cost there is no way out.
+	local LASTS, LIFE_LASTS, THIRST = 8, 40, 18
+	-- With everything on one side the other still decides between equals: boots of the kind the tree makes strong, not any boots.
+	local TIE = 0.05
+	function worth(p, w, cost)
+		cost = cost or FULL
+		local v = m_max(w, TIE) * judge.ln(p.DPS) + m_max(1 - w, TIE) * judge.guard(p) - judge.asks(p)
+		v = v + 30 * p.EffectiveMovementSpeedMod
+		-- where the damage is an area, how many enemies it takes at once counts as well: the figures are about one
+		if plan and plan.area then v = v + 8 * math.log(p.Area) end
+		-- below 75% counts as missing even when a lower maximum makes it "capped"; but some builds want a resistance
+		-- negative and take that element in another way: it shows when it hurts far less than the other resistances explain
+		for _, e in ipairs(CAPPED) do
+			local lack = m_max(p["Missing" .. e .. "Resist"], 75 - p[e .. "Resist"], 0)
+			if lack > 0 then
+				local like = 0
+				for _, o in ipairs(CAPPED) do if o ~= e then like = m_max(like, p[o .. "MaximumHitTaken"] * (100 - p[o .. "Resist"]) / m_max(100 - p[e .. "Resist"], 1)) end end
+				if p[e .. "MaximumHitTaken"] < 2 * like then v = v - cost.res * lack end
+			end
+		end
+		if p.immune == 0 then v = v - cost.chaos * p.MissingChaosResist end
+		v = v - cost.attr * (p.LackStr + p.LackDex + p.LackInt) - cost.spirit * m_max(p.LackSpirit - spiritAllowed, 0) - cost.mana * p.LackMana
+		if isPoe2 then
+			local function thirst(net, pool, lasts) return net > 0 and THIRST * math.log(m_max(lasts * net / m_max(pool, 1), 1)) or 0 end
+			v = v - thirst(p.ManaPerSecondCost - p.ManaRegenRecovery - p.ManaLeechGainRate, p.Mana, LASTS)
+			v = v - thirst(p.LifePerSecondCost - p.LifeRegenRecovery - p.LifeLeechGainRate, p.Life, LIFE_LASTS)
+		end
+		-- the same sum done in another order differs in the last digits
+		return math.floor(v * 1e6 + 0.5) / 1e6
 	end
-	-- the same sum done in another order differs in the last digits
-	return math.floor(v * 1e6 + 0.5) / 1e6
 end
 
 -- effect of a change between two profiles; weight 1 = damage only, 0 = survival only
@@ -403,7 +440,9 @@ local function describeItem(item)
 	if env and env.modDB:Flag(nil, "WildwoodEmpowermentsFromCharms") then
 		always = data.charmEmpowerments[((item.rarity == "UNIQUE" or item.rarity == "RELIC") and item.title or item.baseName or ""):lower()]
 	end
-	return { always = always, trade = tradeLines(item), gear = item.base and (item.base.weapon and "weapon" or item.base.armour and "armour" or "other") or nil, name = nameOf(item), price = item.title and (item.rarity == "UNIQUE" or item.rarity == "RELIC") and PRICE[item.title] and PRICE[item.title].cost or nil, base = item.baseName, rarity = item.rarity, level = item.requirements and item.requirements.level or 0, ilvl = item.itemLevel, lines = lines(item), runes = item.runes and #item.runes > 0 and item.runes or nil }
+	local r, asks = item.requirements or {}, nil
+	for _, a in ipairs(ATTRIBUTES) do local n = r[a:lower() .. "Mod"] or r[a:lower()] or 0; if n > 0 then asks = asks or {}; asks[a] = n end end
+	return { asks = asks, always = always, trade = tradeLines(item), gear = item.base and (item.base.weapon and "weapon" or item.base.armour and "armour" or "other") or nil, name = nameOf(item), price = item.title and (item.rarity == "UNIQUE" or item.rarity == "RELIC") and PRICE[item.title] and PRICE[item.title].cost or nil, base = item.baseName, rarity = item.rarity, level = item.requirements and item.requirements.level or 0, ilvl = item.itemLevel, lines = lines(item), runes = item.runes and #item.runes > 0 and item.runes or nil }
 end
 
 local function newItem(raw)
@@ -1909,7 +1948,7 @@ end
 
 function commands.uniques(q)
 	local calc, before = calculator()
-	local out, tested, cur = {}, 0, owned(q.slot)
+	local out, tested, cur, without = {}, 0, owned(q.slot), profile(output(calc, q.slot, nil))
 	for _, u in ordered(main.uniqueDB.list, true) do
 		if u.base and obtainable(u) and fits(u, q.slot) then
 			local item = u
@@ -1918,6 +1957,7 @@ function commands.uniques(q)
 			if ok then
 				tested = tested + 1
 				d.unique = item
+				d.takes, d.score = judge.takes(d.p, without), d.score - judge.toll(d.p, without, q.weight)
 				if forOthers(u) then d.others, d.score = true, m_min(d.score, 0) end
 				d.owned = cur and (cur.rarity == "UNIQUE" or cur.rarity == "RELIC") and cur.title == u.title or false
 				t_insert(out, d)
@@ -1949,7 +1989,8 @@ local function metaSlot(slotName) return meta and meta.slots[slotName:find("^Wea
 -- weighs the most; that others wear a rare, or none of them this unique, says little and must not hide a clear gain.
 local HABIT, HABIT_RARE, ODD, HABIT_MOD = 18, 6, 4, 3
 local heed = true -- off while a search follows the calculations alone
-local function trust() return heed and meta and meta.n / (meta.n + 1) or 0 end
+-- one build proves nothing: it takes several that agree to go against the figures
+local function trust() return heed and meta and meta.n / (meta.n + 6) or 0 end
 local function likesUnique(slotName, item)
 	local m = metaSlot(slotName)
 	if not m then return 0 end
@@ -2397,6 +2438,16 @@ local function roughRare(calc, slotName, baseName, q, cost, useless)
 	return worth(profile(output(calc, slotName, item)), q.weight, cost), item
 end
 
+-- A weapon the main skill cannot do without is needed whatever else is worn, and with it the attributes of its best bases.
+function judge.arm(weapons)
+	for _, base in pairs(weapons.asked and bases or {}) do
+		local req = base.req or {}
+		if base.type == weapons.main and (req.level or 0) <= build.characterLevel then
+			for _, a in ipairs(ATTRIBUTES) do judge.has[a] = m_max(judge.has[a], req[a:lower()] or 0) end
+		end
+	end
+end
+
 -- The kind of weapon the build wants, tried with nothing else on: the tree, the gems and the habits of other players decide.
 -- Changing weapon changes how the build is played, so today's kind wins when it is close.
 local function chooseWeapons(q, slots)
@@ -2410,6 +2461,7 @@ local function chooseWeapons(q, slots)
 	local calc, now = calculator()
 	local worn, off = owned(one), owned(two)
 	local allowed, shield = gemNeeds()
+	local asked = not allowed("Bow") or not allowed("Wand")
 	-- something held in the other hand for good leaves no choice
 	if not free[two] and off and worn then allowed = function(kind) return kind == worn.base.type end end
 	local skip, useless, uselessOff = {}, {}, {}
@@ -2457,7 +2509,7 @@ local function chooseWeapons(q, slots)
 	for _, x in ipairs(pairsOf) do if x.mine and x.value > win.value - 6 then win = x end end
 	-- a build made to fight with bare hands
 	if not worn and worth(now, q.weight, FREE) > (win and win.value or -huge) then return { main = "None", off = false, list = pairsOf } end
-	return win and { main = win.main, off = win.off, list = pairsOf }, win and hold[win] or nil
+	return win and { main = win.main, off = win.off, asked = asked, list = pairsOf }, win and hold[win] or nil
 end
 
 -- PoE 2 calls its emotions by the last word of their name, PoE 1 writes the oils without spaces
@@ -2556,6 +2608,9 @@ function commands.bis(q)
 	q.useless, q.fresh = {}, true
 	local slots, kept, mine, moved = clearSet(q.locks or {})
 	local one, two = arms.hand(1), arms.hand(2)
+	local bare = profile(calc())
+	judge.has = {}
+	for _, a in ipairs(ATTRIBUTES) do judge.has[a] = m_max(bare[a], bare["Req" .. a]) end
 	-- a weapon worn in the other set for the skill it gives already does its job from there
 	local there = { moved and moved.item or nil }
 	for name, x in pairs(plan and plan.pieces or {}) do if x.other then t_insert(there, itemIn(name)) end end
@@ -2591,13 +2646,14 @@ function commands.bis(q)
 			for title, share in pairs(m and m.uniques or {}) do
 				local taken = false
 				for _, other in pairs(seeds) do if other.title == title then taken = true end end
-				if share * trust() >= 0.25 and byTitle[title] and not taken and fits(byTitle[title], s.name) and (not top or share > m.uniques[top] or share == m.uniques[top] and title < top) then top = title end
+				if share >= 0.25 and byTitle[title] and not taken and fits(byTitle[title], s.name) and (not top or share > m.uniques[top] or share == m.uniques[top] and title < top) then top = title end
 			end
 			if top then seeds[s.name] = bestVariant(calc, s.name, byTitle[top], q.weight, FREE); place(s.name, seeds[s.name]) end
 		end
 	end
 	local weapons, hold = q.weapons, nil
 	if not weapons then weapons, hold = chooseWeapons(q, slots); weapons = weapons or {} end
+	judge.arm(weapons)
 	-- The calculator decides when it is made whether to add up the Full DPS, and with nothing in the hands it does not:
 	-- make it again with the weapon just chosen, so that a build imported without gear is measured like any other.
 	if hold then
@@ -2656,6 +2712,8 @@ function commands.bis(q)
 							local sign, tot = on[m.key] and -1 or 1, totals(p)
 							m.g, m.c = sign * (worth(p, q.weight, free) - value) + (m.like or 0), {}
 							for k = 1, NEEDS do m.c[k] = sign * (tot[k] - have[k]) end
+							-- a rune that takes resistances away is a drawback like those of uniques: it counts twice
+							for k = 1, 3 do m.g = m.g + judge.RES * m_min(m.c[k], 0) end
 							t_insert(list, m)
 							twin[m.key] = m
 						end
@@ -2679,7 +2737,51 @@ function commands.bis(q)
 			local seen = {}
 			for _, p in ipairs(r.s.picks) do for _, m in ipairs(r.list) do if m.key == p.key and not (seen[m.key] and not m.rune) then seen[m.key] = true; for k = 1, NEEDS do need[k] = need[k] + m.c[k] end break end end end
 		end
-		local price, best = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, nil
+		-- Prices alone swing: the pieces buy the same thing all at once or not at all, and some needs stay uncovered while others
+		-- are covered four times over. From there one modifier at a time is exchanged, as long as the whole gets better.
+		local function lacking(sum, old, new)
+			local v = 0
+			for k = 1, NEEDS do
+				local short = need[k] - sum[k] + (old and old.c[k] or 0) - (new and new.c[k] or 0)
+				if short > 0 then v = v + short * ((k <= 3 or k > 7) and CAP.set or 2) end
+			end
+			return v
+		end
+		local function exchanged(pick)
+			local sum, gain, out = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 0, {}
+			for i, chosen in ipairs(pick) do
+				out[i] = { unpack(chosen) }
+				for _, m in ipairs(chosen) do gain = gain + m.g; for k = 1, NEEDS do sum[k] = sum[k] + m.c[k] end end
+			end
+			for _ = 1, 80 do
+				local now, top, at = lacking(sum), 1e-6, nil
+				for i, r in ipairs(rares) do
+					local chosen, count, used, copies = out[i], { Prefix = 0, Suffix = 0, Rune = 0, Exarch = 0, Eater = 0 }, {}, {}
+					for _, m in ipairs(chosen) do
+						count[m.type] = count[m.type] + 1
+						if m.rune then copies[m] = (copies[m] or 0) + 1 else used[m.group] = m end
+					end
+					for j = 1, #chosen + 1 do
+						local old = chosen[j]
+						for _, m in ipairs(r.list) do
+							local same = old and old.type == m.type
+							local free = same or count[m.type] < r.room[m.type] and (not AFFIX[m.type] or old and AFFIX[old.type] or count.Prefix + count.Suffix < r.mods)
+							if free and m ~= old and (m.rune and (copies[m] or 0) < (m.limit or 9) or not m.rune and (not used[m.group] or used[m.group] == old)) then
+								local v = m.g - (old and old.g or 0) + now - lacking(sum, old, m)
+								if v > top then top, at = v, { i, j, old, m } end
+							end
+						end
+					end
+				end
+				if not at then break end
+				local i, j, old, m = unpack(at, 1, 4)
+				out[i][j] = m
+				gain = gain + m.g - (old and old.g or 0)
+				for k = 1, NEEDS do sum[k] = sum[k] + m.c[k] - (old and old.c[k] or 0) end
+			end
+			return { total = gain - lacking(sum), pick = out }
+		end
+		local price, best, first = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, nil, nil
 		for step = 1, 400 do
 			local sum, gain, pick = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 0, {}
 			for i, r in ipairs(rares) do
@@ -2712,7 +2814,11 @@ function commands.bis(q)
 				if short > 0 then total = total - short * ((k <= 3 or k > 7) and CAP.set or 2) end
 				price[k] = m_max(price[k] + short * 0.02 / (1 + step / 40), 0)
 			end
-			if not best or total > best.total then best = { total = total, pick = pick } end
+			if not first or total > first or step % 40 == 0 then
+				first = m_max(first or total, total)
+				local better = exchanged(pick)
+				if not best or better.total > best.total then best = better end
+			end
 		end
 		covered(false)
 		for i, r in ipairs(rares) do
@@ -2725,7 +2831,7 @@ function commands.bis(q)
 		end
 	end
 
-	local function valueOf(slotName, item, cost) return worth(profile(output(calc, slotName, item)), q.weight, cost) end
+	local function valueOf(slotName, item, cost) local p = profile(output(calc, slotName, item)); return worth(p, q.weight, cost), p end
 	-- a unique allowed once is no candidate when another slot has it
 	local function spare(s, u)
 		local n = 0
@@ -2746,14 +2852,16 @@ function commands.bis(q)
 		end
 	end
 	local function setsOff(item) if trailOf(item) then return true end for _, g in ipairs(item and item.grantedSkills or {}) do local e = data.skills[g.skillId]; if e and detonates(e) then return true end end return false end
-	local function liked(s, item)
+	local function liked(s, item, with, without)
 		if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
 			local _, twice = spare(s, item)
-			local extra = 0
+			local extra = -judge.FLEX - judge.toll(with or profile(output(calc, s.name, item)), without or profile(output(calc, s.name, nil)), q.weight)
 			if missing and setsOff(item) then
-				extra = 100
-				for _, o in ipairs(slots) do if o ~= s and setsOff(o.item) then extra = 0 end end
-			end
+				local first = true
+				for _, o in ipairs(slots) do if o ~= s and setsOff(o.item) then first = false end end
+				if first then extra = extra + 100 end
+			-- others wear it for something that a piece of this build already does
+			elseif setsOff(item) then twice = 1 end
 			return (twice > 0 and 0 or likesUnique(s.name, item)) + extra
 		end
 		-- the habits about its modifiers only choose among modifiers: added here they would keep any unique out
@@ -2771,11 +2879,11 @@ function commands.bis(q)
 				end
 			end
 		else list = scanned[s.kind] end
-		local out = {}
+		local out, without = {}, profile(output(calc, s.name, nil))
 		for _, u in ipairs(list) do
 			if spare(s, u.item) then
-				local ok, v = pcall(valueOf, s.name, u.item, cost)
-				if ok then t_insert(out, { item = u.item, value = v + liked(s, u.item) }) end
+				local ok, v, with = pcall(valueOf, s.name, u.item, cost)
+				if ok then t_insert(out, { item = u.item, value = v + liked(s, u.item, with, without) }) end
 			end
 		end
 		t_sort(out, function(a, b) return a.value > b.value end)
@@ -2861,7 +2969,8 @@ function commands.bis(q)
 				t_sort(options, function(a, b) return a.value > b.value end)
 				if options[1] then
 					local o = options[1]
-					s.bases = { o.rare.base }
+					-- which jewel is best depends on all the rest, which is not there yet the first time
+					s.bases = { o.rare.base, s.kind == "Jewel" and options[2] and options[2].rare.base or nil }
 					if not basesOf[s.kind] then basesOf[s.kind] = { o.rare.base, options[2] and options[2].rare.base } end
 					-- what to look for when buying a rare for this slot, even when a unique wins
 					s.valuable = { type = o.type, chosen = o.chosen, mods = {} }
@@ -3009,17 +3118,19 @@ function commands.bis(q)
 			for _, o in ipairs(s.options or {}) do
 				-- the second choice of rare is only a variation of the first
 				if o.item.title ~= s.item.title and not o.kept and not (o.rare and s.rare) and #others < 3 then
-					local ok, v = pcall(valueOf, s.name, o.item, FULL)
-					if ok then t_insert(others, { item = describeItem(o.item), raw = o.item:BuildRaw(), behind = worth(after, q.weight) - v }) end
+					local ok, v, p = pcall(valueOf, s.name, o.item, FULL)
+					if ok and judge.wearable(p) then t_insert(others, { item = describeItem(o.item), raw = o.item:BuildRaw(), behind = worth(after, q.weight) + liked(s, s.item) - v - liked(s, o.item, p) }) end
 				end
 			end
-			t_insert(out, { slot = s.name, item = describeItem(s.item), raw = s.item:BuildRaw(), mods = describePicks(s.picks), itemType = s.item.type, subType = s.item.base.subType, others = others, own = s.own, valuable = s.valuable,
+			t_insert(out, { slot = s.name, item = describeItem(s.item), raw = s.item:BuildRaw(), mods = describePicks(s.picks), itemType = s.item.type, subType = s.item.base.subType, others = others, own = s.own, valuable = s.valuable, takes = s.item.rarity ~= "RARE" and judge.takes(after, profile(output(calc, s.name, nil))) or nil,
 				-- how far the worn item (or an empty slot) is from the target, with the rest of the set on
 				mine = valueOf(s.name, mine[s.name], FULL) - worth(after, q.weight), empty = valueOf(s.name, nil, FULL) - worth(after, q.weight) })
 		end
 	end
-	heed = true
-	return { items = out, kept = kept, weapons = weapons, value = best.value, profile = after, diff = diff(worn, after), score = worth(after, q.weight) - worth(worn, q.weight) }
+	local attributes = {}
+	for _, a in ipairs(ATTRIBUTES) do if after["Req" .. a] > 0 then attributes[a] = { own = bare[a], needed = judge.has[a], asked = after["Req" .. a], total = after[a] } end end
+	heed, judge.has = true, nil
+	return { attributes = attributes, items = out, kept = kept, weapons = weapons, value = best.value, profile = after, diff = diff(worn, after), score = worth(after, q.weight) - worth(worn, q.weight) }
 end
 
 -- From what is worn to the target, one item at a time: each step is the one that helps most at that point.
@@ -3839,7 +3950,7 @@ for line in io.stdin:lines() do
 		local ok, r = xpcall(function()
 			if not command then error("comando sconosciuto") end
 			-- the rest of the gear can be the target set instead of what is worn
-			meta, heed, quick = q.meta, true, false
+			meta, heed, quick, judge.has = q.meta, true, false, nil
 			FULL.res = (q.cmd == "bis" or q.cmd == "path") and CAP.set or CAP.item
 			for _, e in ipairs(q.wear or {}) do if e.slot ~= q.slot then place(e.slot, newItem(e.raw)) end end
 			return command(q)
