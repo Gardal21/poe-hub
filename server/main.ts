@@ -121,7 +121,7 @@ const routes: Record<string, Handler> = {
   'POST /api/craft/play': (_, b) => playFor(b),
   'POST /api/trade/mods': (_, b) => tradeFor(b),
   'POST /api/item/read': (_, b) => readItems(b),
-  'POST /api/engine/update': (_, b) => { updateEngine(asGame(b?.game)); return { ok: true } },
+  'POST /api/engine/update': (_, b) => { updateEngine(asGame(b?.game), typeof b.folder === 'string' && b.folder.trim() ? b.folder : undefined); return { ok: true } },
   'POST /api/refresh': async () => { await Promise.all([refreshGameData(), checkEngine(true)]); void runSync(); return { ok: true } },
 }
 

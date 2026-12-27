@@ -18,7 +18,7 @@ describe('what went wrong while installing Path of Building', () => {
 })
 
 describe('how far the download is', () => {
-  const u = (more: Partial<EngineUpdate>): EngineUpdate => ({ queue: ['poe2', 'poe1'], mb: 0, errors: {}, ...more })
+  const u = (more: Partial<EngineUpdate>): EngineUpdate => ({ queue: ['poe2', 'poe1'], mb: 0, copying: false, errors: {}, ...more })
   it('says nothing about a game nobody is waiting for', () => expect(stage(u({ queue: ['poe1'] }), 'poe2', true)).toBeNull())
   it('fills up the first time and never goes past the end', () => {
     expect(stage(u({}), 'poe2', true)!.part).toBeUndefined()
@@ -26,5 +26,6 @@ describe('how far the download is', () => {
     expect(stage(u({ mb: 40 }), 'poe2', true)).toMatchObject({ part: 1 })
     expect(stage(u({ mb: 3 }), 'poe2', false)!.part).toBeUndefined()
   })
+  it('says when the files come from this computer', () => expect(stage(u({ copying: true }), 'poe2', true)!.text).toContain('hai già'))
   it('lets the second game wait', () => expect(stage(u({ mb: 10 }), 'poe1', true)!.text).toContain('In coda'))
 })

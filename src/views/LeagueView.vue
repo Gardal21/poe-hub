@@ -43,7 +43,7 @@ const checks = computed(() => [
   {
     name: 'Motore di Path of Building', ok: !!props.state.engine && !props.app.engineUpdate.errors[props.game] && !older(props.state.engine.date) && !props.state.engineNewer, engine: true,
     text: stage(props.app.engineUpdate, props.game, !props.state.engine)?.text
-      ?? props.app.engineUpdate.errors[props.game] ?? (props.state.engine ? `Versione ${props.state.engine.version} del ${date(props.state.engine.date)}. Serve a Build e Crafting.${props.state.engineNewer ? ` È uscita la ${props.state.engineNewer}: aggiornalo per avere i nodi e i mod dell'ultima patch.` : older(props.state.engine.date) ? ' È precedente alla lega: aggiornalo.' : ''}` : `Non ancora installato. Serve a Build, Item e Crafting e occupa circa ${SIZE[props.game].disk} MB.`),
+      ?? props.app.engineUpdate.errors[props.game] ?? (props.state.engine ? `Versione ${props.state.engine.version} del ${date(props.state.engine.date)}. Serve a Build e Crafting.${props.state.engine.from ? ` Copiato da quello che hai in ${props.state.engine.from}.` : ''}${props.state.engineNewer ? ` È uscita la ${props.state.engineNewer}: aggiornalo per avere i nodi e i mod dell'ultima patch.` : older(props.state.engine.date) ? ' È precedente alla lega: aggiornalo.' : ''}` : `Non ancora installato. Serve a Build, Item e Crafting e occupa circa ${SIZE[props.game].disk} MB.`),
   },
   {
     name: 'Strategie di farming', ok: !stale.value.length,

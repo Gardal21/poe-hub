@@ -31,7 +31,7 @@ const FORMAT = 9
 const cache: Partial<Record<Game, CraftData>> = {}
 export async function craftData(g: Game): Promise<CraftData> {
   const info = engineInfo(g), version = `${info?.commit}/${FORMAT}`
-  if (!info) throw new BadRequest('Il motore di Path of Building non è installato. Installalo dalla pagina Lega.')
+  if (!info) throw new BadRequest('Path of Building per questo gioco non è ancora pronto: nella pagina Crafting vedi a che punto è.')
   if (cache[g]?.version === version) return cache[g]
   const file = path.join(DATA, `craft-${g}.json`)
   if (fs.existsSync(file)) {

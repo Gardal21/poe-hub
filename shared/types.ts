@@ -67,11 +67,11 @@ export interface GameState {
 export interface HubVersion { date: string; id: string; failed?: string }
 export interface AppState { hub: HubVersion | null; policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: EngineUpdate; games: Record<Game, GameState> }
 
-/** Download of Path of Building: the games waiting for it, the first of which is under way, the MB arrived, what went wrong the last time. */
-export interface EngineUpdate { queue: Game[]; mb: number; errors: Partial<Record<Game, string>> }
+/** Download of Path of Building: the games waiting for it, the first of which is under way, the MB arrived or whether it is copied from the one on this computer, what went wrong the last time. */
+export interface EngineUpdate { queue: Game[]; mb: number; copying: boolean; errors: Partial<Record<Game, string>> }
 
 /** Path of Building release the calculations run on. */
-export interface EngineInfo { version: string; commit: string; date: string }
+export interface EngineInfo { version: string; commit: string; date: string; /** the folder of the Path of Building it was copied from */ from?: string }
 
 export interface PobFile { file: string; name: string; modified: string }
 /** What the player says about how the build is played, where the hub has guessed wrong. The part belongs to a skill: with another one it says nothing. */
