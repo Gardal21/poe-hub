@@ -33,8 +33,12 @@ jobs:
             $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height
             [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save("$env:GITHUB_WORKSPACE\shots\$name.png")
           }
-          function Answers { try { (Invoke-WebRequest http://localhost:4790 -TimeoutSec 2).StatusCode -eq 200 } catch { $false } }
-          function WaitHub($want, $seconds) { foreach ($i in 1..$seconds) { if ((Answers) -eq $want) { return $i }; Start-Sleep 1 }; Shot 'late'; throw "hub: expected $want" }
+          function Answers { try { (Invoke-WebRequest http://127.0.0.1:4790 -TimeoutSec 2).StatusCode -eq 200 } catch { $false } }
+          function WaitHub($want, $seconds) {
+            $t = Get-Date
+            while (((Get-Date) - $t).TotalSeconds -lt $seconds) { if ((Answers) -eq $want) { return [int]((Get-Date) - $t).TotalSeconds }; Start-Sleep 1 }
+            Shot 'late'; Get-CimInstance Win32_Process | Where-Object Name -match 'node|git|npm|cmd|csc' | Format-List Name, CommandLine | Out-Host; throw "hub: expected $want"
+          }
           function Hubs { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'start\.mjs|engine\.lua|scripts.engine\.mjs' -and $_.Name -notmatch 'pwsh|powershell' }) }
           '@ | Set-Content helpers.ps1
       - name: Open the hub, then stop the launcher by force
