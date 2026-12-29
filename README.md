@@ -2,7 +2,13 @@
 
 Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca mai il gioco.
 
-**Avvio:** doppio clic su `start.cmd`: scarica gli aggiornamenti da GitHub, ricostruisce quello che è cambiato e apre <http://localhost:4790>. Servono Node.js 24 o superiore e Git. Senza rete, o se un file cambiato su questo computer impedisce l'aggiornamento, parte la versione che hai già: lo dice un avviso in cima alla pagina. In fondo a ogni pagina leggi quale versione stai usando. Al primo avvio scarica da solo lo storico prezzi (qualche minuto) e i calcoli di Path of Building per PoE 2; l'hub si può già usare e la pagina Build dice a che punto è.
+**Avvio:** doppio clic su `PoE Hub.exe`, nella cartella dell'hub: scarica gli aggiornamenti da GitHub, ricostruisce quello che è cambiato e apre <http://localhost:4790>. Mentre lavora mostra a che punto è, poi resta un'icona accanto all'orologio, o sotto la freccetta ^: da lì riapri la pagina, metti l'icona sul desktop o chiudi l'hub. Chiudere la scheda del browser non basta.
+
+- **La prima volta** apri `start.cmd`: prepara `PoE Hub.exe` sul tuo computer, con il compilatore che fa già parte di Windows. Poi va bene l'uno o l'altro. Se Windows blocca i programmi non firmati, continua a usare `start.cmd`: fa le stesse cose in una finestra nera.
+- **Servono** Node.js 24 o superiore e Git. Se mancano, `PoE Hub.exe` propone di installarli con winget, il programma di installazione di Windows.
+- **Su un altro computer** basta il file `PoE Hub.exe`: se non trova l'hub accanto a sé, chiede conferma, lo scarica nella cartella `PoE Hub` dell'utente e mette l'icona sul desktop.
+- **Senza rete**, o se un file cambiato su questo computer impedisce l'aggiornamento, parte la versione che hai già: lo dice un avviso in cima alla pagina. In fondo a ogni pagina leggi quale versione stai usando.
+- **Al primo avvio** scarica da solo lo storico prezzi (qualche minuto) e i calcoli di Path of Building per PoE 2; l'hub si può già usare e la pagina Build dice a che punto è.
 
 ## Sezioni
 
@@ -146,6 +152,8 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 ## Per chi sviluppa
 
 `npm run check` controlla i tipi, `npm test` esegue i test, `npm run dev` avvia l'interfaccia con ricarica automatica (tieni acceso anche `npm start`).
+
+**`PoE Hub.exe`:** il codice è in `windows/PoEHub.cs`, senza file binari nel repository. `scripts/exe.mjs` lo compila sul computer di chi usa l'hub, e di nuovo quando cambia. A ogni modifica GitHub lo prova su Windows (`.github/workflows/windows.yml`).
 
 **Testi in inglese:** nel codice i testi si scrivono solo in italiano; l'inglese è in `lang/en.json`, diviso tra pagine (`pages`), server (`server`) e motore (`engine`). I valori calcolati sono `{0}`, `{1}`… nell'ordine in cui compaiono. `npm run build` prepara le pagine in tutte e due le lingue, il server traduce le sue risposte quando le manda. Se aggiungi o cambi un testo, `npm test` elenca quelli senza inglese.
 

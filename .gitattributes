@@ -3,3 +3,4 @@
 # copies kept exactly as published
 vendor/** -text
 public/vendor-data/** -text
+*.ico binary

@@ -113,13 +113,13 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListen
       <main>
         <p v-if="error" class="notice" role="alert">{{ error }}</p>
         <p v-if="paneError" class="notice" role="alert">{{ paneError }}</p>
-        <details v-if="state?.hub?.failed" class="notice"><summary>L'hub non è riuscito ad aggiornarsi: stai usando la versione del {{ built(state.hub.date) }}.</summary><p class="small">Chiudilo e riapri start.cmd. Se succede ancora, manda questo messaggio a chi lo sviluppa:</p><pre class="small">{{ state.hub.failed }}</pre></details>
+        <details v-if="state?.hub?.failed" class="notice"><summary>L'hub non è riuscito ad aggiornarsi: stai usando la versione del {{ built(state.hub.date) }}.</summary><p class="small">Chiudilo e riaprilo. Se succede ancora, manda questo messaggio a chi lo sviluppa:</p><pre class="small">{{ state.hub.failed }}</pre></details>
         <p v-if="cur?.unknownLeagues.length" class="notice">Nei dati GGG c'è una lega nuova: {{ cur.unknownLeagues[0].id }}. <a :href="`#${here.game}/lega`">Aggiungila all'hub</a></p>
         <KeepAlive :max="10"><component :is="here.tab.view" v-if="state && cur" :key="`${here.game}/${here.tab.id}${here.tab.id === 'crafting' ? craftTimes : ''}${cur.engine || here.tab.id === 'item' ? '' : '/bare'}`" :game="here.game" :state="cur" :app="state" :sub="here.sub" @changed="load" /></KeepAlive>
       </main>
       <footer class="muted small">
         <p>This product isn't affiliated with or endorsed by Grinding Gear Games in any way. Item art © Grinding Gear Games.</p>
-        <p v-if="state?.hub">Versione dell'hub: {{ built(state.hub.date) }} ({{ state.hub.id }}). Si aggiorna da sola ogni volta che apri start.cmd.</p>
+        <p v-if="state?.hub">Versione dell'hub: {{ built(state.hub.date) }} ({{ state.hub.id }}). Si aggiorna da sola ogni volta che apri l'hub.</p>
         <p v-if="cur?.lastHour">Prezzi: currency exchange ufficiale GGG, aggiornati al {{ when(cur.lastHour + 3600) }}.</p>
       </footer>
     </div>
