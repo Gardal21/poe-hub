@@ -8,7 +8,7 @@ export async function api<T>(path: string, body?: unknown, o: ApiOptions = {}): 
   if (!o.quiet) waiting.value++
   try {
     const res = await fetch('/api' + path, { signal: o.signal, ...(body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
-      .catch(e => { throw o.signal?.aborted ? e : new Error('Il server dell\'hub non risponde. Riavvialo con start.cmd.') })
+      .catch(e => { throw o.signal?.aborted ? e : new Error('Il server dell\'hub non risponde. Chiudi l\'hub e riaprilo.') })
     const data = await res.json()
     if (!res.ok) throw new Error(data.error)
     return data

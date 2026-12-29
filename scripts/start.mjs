@@ -1,4 +1,4 @@
-// What start.cmd runs: gets the updates from GitHub, installs and builds only if something changed, then starts the hub.
+// What PoE Hub.exe and start.cmd run: gets the updates from GitHub, installs and builds only if something changed, then starts the hub.
 // No step before the start may keep the hub from opening: without network it runs the version already here.
 import { execFileSync, execSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -14,6 +14,12 @@ const english = await import('node:sqlite').then(({ DatabaseSync }) => {
   try { return db.prepare("SELECT value FROM settings WHERE key = 'lang'").get()?.value === 'en' } finally { db.close() }
 }).catch(() => false)
 const say = (it, en) => (english ? en : it)
+/** Started by PoE Hub.exe: it reads these lines, and closing it closes the hub. */
+const launcher = !!process.env.HUB_LAUNCHER
+if (launcher) {
+  console.log(english ? '[en]' : '[it]')
+  process.stdin.on('end', () => process.exit()).resume()
+}
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'], timeout: 120_000 }).trim()
 
@@ -53,6 +59,8 @@ if (await fetch(url, { signal: AbortSignal.timeout(2000) }).then(() => true, () 
 } else {
   update()
   refresh('node_modules/.package-lock.json', ['package-lock.json'], 'npm ci --no-fund --no-audit')
+  await import('./exe.mjs')
+  if (!launcher && fs.existsSync('PoE Hub.exe')) console.log(say('Senza questa finestra: apri «PoE Hub.exe», in questa cartella.', 'Without this window: open “PoE Hub.exe”, in this folder.'))
   // the pages in English are the last ones built
   refresh('dist/en/index.html', ['src', 'shared', 'lang', 'public', 'vendor', 'index.html', 'vite.config.ts', 'package-lock.json'], 'npm run build')
   await import('../server/main.ts')

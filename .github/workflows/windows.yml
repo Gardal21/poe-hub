@@ -1,0 +1,73 @@
+# PoE Hub.exe can only be tried on Windows: compiles it there, opens the hub with it and closes it.
+name: Windows
+on:
+  push:
+    paths: ['windows/**', 'scripts/**', 'test/launcher.cs', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      POE_HUB_HELPERS: '0'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Compile
+        run: |
+          node scripts/exe.mjs
+          if (!(Test-Path 'PoE Hub.exe')) { exit 1 }
+          Get-Item 'PoE Hub.exe' | Select-Object Name, Length, @{ n = 'Product'; e = { $_.VersionInfo.ProductName } }
+      - name: Helpers
+        run: |
+          mkdir shots | Out-Null
+          @'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($name) {
+            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+            [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save("$env:GITHUB_WORKSPACE\shots\$name.png")
+          }
+          function Answers { try { (Invoke-WebRequest http://localhost:4790 -TimeoutSec 2).StatusCode -eq 200 } catch { $false } }
+          function WaitHub($want, $seconds) { foreach ($i in 1..$seconds) { if ((Answers) -eq $want) { return $i }; Start-Sleep 1 }; Shot 'late'; throw "hub: expected $want" }
+          function Hubs { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'start\.mjs|engine\.lua|scripts.engine\.mjs' -and $_.Name -notmatch 'pwsh|powershell' }) }
+          '@ | Set-Content helpers.ps1
+      - name: Open the hub, then stop the launcher by force
+        run: |
+          . ./helpers.ps1
+          $p = Start-Process 'PoE Hub.exe' -PassThru
+          Start-Sleep 4; Shot '1-starting'
+          "open after $(WaitHub $true 150) s more"; Start-Sleep 4; Shot '2-open'
+          # a second double click ends at once and leaves the first alone
+          $q = Start-Process 'PoE Hub.exe' -PassThru; if (!$q.WaitForExit(10000)) { throw 'the second one stays open' }
+          if ($p.HasExited) { throw 'the first one is gone' }
+          # a running launcher is replaced when its source changes
+          (Get-Item windows/PoEHub.cs).LastWriteTime = Get-Date; node scripts/exe.mjs
+          if ((Get-Item 'PoE Hub.exe').LastWriteTime -lt (Get-Item windows/PoEHub.cs).LastWriteTime) { throw 'not replaced while running' }
+          Stop-Process $p.Id -Force; "closed after $(WaitHub $false 20) s"; Start-Sleep 2
+          if (Hubs) { Hubs | Format-List Name, CommandLine; throw 'something is still running' }
+      - name: Close it from the menu
+        run: |
+          . ./helpers.ps1
+          $net = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $net /nologo /target:exe /main:Drive /codepage:65001 /win32icon:windows\hub.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:drive.exe" windows\PoEHub.cs test\launcher.cs
+          $p = Start-Process ./drive.exe -PassThru -Wait; if ($p.ExitCode -ne 0) { throw 'the hub did not open' }
+          WaitHub $false 10; Start-Sleep 2; if (Hubs) { Hubs | Format-List Name, CommandLine; throw 'something is still running' }
+      - name: Started from another folder, it downloads the hub
+        run: |
+          . ./helpers.ps1
+          mkdir "$env:TEMP\alone" | Out-Null; Copy-Item 'PoE Hub.exe' "$env:TEMP\alone"
+          $p = Start-Process "$env:TEMP\alone\PoE Hub.exe" -PassThru; Start-Sleep 5; Shot '3-question'
+          $w = New-Object -ComObject WScript.Shell; $w.AppActivate($p.Id) | Out-Null; $w.SendKeys('{ENTER}'); Start-Sleep 6; Shot '4-downloading'
+          "open after $(WaitHub $true 200) s more"; Start-Sleep 3
+          if (!(Test-Path "$env:USERPROFILE\PoE Hub\scripts\start.mjs")) { throw 'not downloaded' }
+          Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter 'PoE Hub.lnk' | ForEach-Object { $w.CreateShortcut($_.FullName).TargetPath }
+          Stop-Process $p.Id -Force; WaitHub $false 20
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: shots }
