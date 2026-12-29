@@ -24,6 +24,9 @@ jobs:
           node scripts/exe.mjs
           if (!(Test-Path 'PoE Hub.exe')) { exit 1 }
           Get-Item 'PoE Hub.exe' | Select-Object Name, Length, @{ n = 'Product'; e = { $_.VersionInfo.ProductName } }
+          # the program itself in the log, for a zip made in a cloud session, which cannot compile it
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\PoE Hub.exe")) -split '(.{4000})' -ne '' | ForEach-Object { "EXE $_" }
+          "SHA256 $((Get-FileHash 'PoE Hub.exe').Hash)"
       - name: Helpers
         run: |
           @'
