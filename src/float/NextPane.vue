@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { BuildStore } from '../build/store.ts'
+import { tierName, type BuildStore } from '../build/store.ts'
 import Art from '../ui/Art.vue'
 import Chips from '../ui/Chips.vue'
 import ItemCard from '../ui/ItemCard.vue'
@@ -17,7 +17,7 @@ const wish = computed(() => props.b.goal.value?.items.find(i => i.slot === step.
 <template>
   <div v-if="step && path" class="stack tight">
     <div class="head"><Art :game="b.game" :name="step.item.name" :base="step.item.base" :rarity="step.item.rarity" :size="38" />
-      <div class="grow"><p class="small muted">{{ slotName(step.slot, step.item) }}, spesa «{{ b.tier.value }}»</p><p class="name" :class="`r-${step.item.rarity}`">{{ itemName(step.item) }}</p></div>
+      <div class="grow"><p class="small muted">{{ slotName(step.slot, step.item) }}, spesa «{{ tierName(b.tier.value) }}»</p><p class="name" :class="`r-${step.item.rarity}`">{{ itemName(step.item) }}</p></div>
       <span class="row turn"><button class="small" aria-label="Pezzo prima" :disabled="!at" @click="at--">‹</button><span class="small muted">{{ at + 1 }}/{{ path.steps.length }}</span><button class="small" aria-label="Pezzo dopo" :disabled="at >= path.steps.length - 1" @click="at++">›</button></span>
     </div>
     <Chips :c="step" class="chips" />

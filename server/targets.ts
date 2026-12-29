@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { BuildPath, Target, TargetState, Tier } from '../shared/types.ts'
-import { type Row, getBuild, loaded, prefsOf } from './builds.ts'
+import { type Row, WEIGHT, getBuild, loaded, prefsOf } from './builds.ts'
 import { ROOT } from './config.ts'
 import { db } from './db.ts'
 import { answer } from './answers.ts'
@@ -34,7 +34,7 @@ export function core(row: Row, xml: string) {
   const parts = ['Build', 'Tree', 'Skills', 'Config'].map(tag => xml.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '')
   // the first section also holds the results, which change with the gear
   parts[0] = parts[0].match(/\b(?:level|className|ascendClassName|mainSocketGroup)="[^"]*"/g)?.sort().join() ?? ''
-  return createHash('sha1').update(JSON.stringify([SEARCH, parts, row.main_group, row.weight, row.prefs, refsKey(row.id)])).digest('hex')
+  return createHash('sha1').update(JSON.stringify([SEARCH, parts, row.main_group, WEIGHT, row.prefs, refsKey(row.id)])).digest('hex')
 }
 
 interface Job { progress: Record<string, number>; text: string; error: string | null; stop: AbortController }
@@ -69,7 +69,7 @@ export async function findTarget(b: any) {
   const one = async ({ name, plain }: { name: Tier; plain: boolean }) => {
     const t = TIERS[name], share = (done: number) => { parts[`${name}${plain}`] = done; job.progress[name] = ways.reduce((a, w) => a + (parts[`${name}${w}`] ?? 0), 0) / ways.length }
     const result = await solve(row.game, l, {
-      cmd: 'bis', meta, plain, weight: row.weight, tier: t.tier, mods: t.mods, ilvl: 82, locks: prefs.locks,
+      cmd: 'bis', meta, plain, weight: WEIGHT, tier: t.tier, mods: t.mods, ilvl: 82, locks: prefs.locks,
       skip: [...prefs.skip, ...(t.chase ? [] : chase(row.game))],
       runes: affordable(rows, name),
     } as { cmd: string }, (done, text) => { share(Math.min(done, 0.99)); job.text = text }, job.stop.signal)
@@ -104,5 +104,5 @@ export function targetItems(id: number, tier: unknown) {
 /** What to change first, from the gear worn today to the target. */
 export async function targetPath(id: unknown, tier: unknown, signal?: AbortSignal): Promise<BuildPath> {
   const row = getBuild(id), l = loaded(row), items = targetItems(row.id, tier)
-  return answer(row.game, [l.key, 'path', String(row.weight), JSON.stringify(items)], signal, signal => askBuild(row.game, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }, { signal, long: true }))
+  return answer(row.game, [l.key, 'path', String(WEIGHT), JSON.stringify(items)], signal, signal => askBuild(row.game, l, { cmd: 'path', weight: WEIGHT, items } as { cmd: string }, { signal, long: true }))
 }

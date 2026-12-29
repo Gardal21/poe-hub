@@ -16,7 +16,10 @@ import { targetItems } from './targets.ts'
 import { readTreeLink } from '../shared/treelink.ts'
 import { goesWith, keep, KINDS, treeText, using, versionsOf, withGroup, withKept, withOthers, type Choice } from './versions.ts'
 
-export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; weight: number; active: number; prefs: string; versions: string | null }
+/** Damage and survival count the same everywhere: what tips the balance is what players of the same build wear, not a slider. */
+export const WEIGHT = 0.5
+
+export interface Row { id: number; game: Game; name: string; file: string | null; xml: string | null; main_group: number | null; active: number; prefs: string; versions: string | null }
 
 /** Folders where Path of Building keeps its builds, including a custom one set in its options. */
 function folders(g: Game) {
@@ -71,7 +74,7 @@ export const getBuild = (id: unknown) => {
 
 export function listBuilds(g: Game): BuildEntry[] {
   return (db.prepare('SELECT * FROM builds WHERE game = ? ORDER BY active DESC, name').all(g) as unknown as Row[])
-    .map(r => ({ id: r.id, name: r.name, fromPob: !!r.file, prefs: prefsOf(r), weight: r.weight, group: r.main_group, active: !!r.active }))
+    .map(r => ({ id: r.id, name: r.name, fromPob: !!r.file, prefs: prefsOf(r), group: r.main_group, active: !!r.active }))
 }
 
 /** Choices about the target gear (slots to keep and uniques to leave out) and what the player says about how the build works. */
@@ -117,7 +120,6 @@ export function editBuild(b: any) {
   const row = getBuild(b.id)
   if (b.active) setActive(row.game, row.id)
   if (typeof b.name === 'string' && b.name.trim()) db.prepare('UPDATE builds SET name = ? WHERE id = ?').run(b.name.trim(), row.id)
-  if (typeof b.weight === 'number' && b.weight >= 0 && b.weight <= 1) db.prepare('UPDATE builds SET weight = ? WHERE id = ?').run(b.weight, row.id)
   if (b.prefs) {
     const locks = Object.fromEntries(Object.entries(b.prefs.locks ?? {}).filter(([, v]) => typeof v === 'boolean'))
     const skip = Array.isArray(b.prefs.skip) ? b.prefs.skip.filter((s: unknown) => typeof s === 'string').slice(0, 200) : []
@@ -246,7 +248,7 @@ export async function run(b: any, signal?: AbortSignal) {
   if (!COMMANDS.includes(b.cmd)) throw new BadRequest('comando sconosciuto')
   // the rest of the gear is the target set, unless asked to look at what is worn today
   const wear = b.params?.with ? targetItems(row.id, b.params.with) : undefined
-  const l = loaded(row), q = { weight: row.weight, ...b.params, wear, cmd: b.cmd }
+  const l = loaded(row), q = { weight: WEIGHT, ...b.params, wear, cmd: b.cmd }
   const work = async (signal?: AbortSignal) => {
     const turn: Turn = { quiet: !!b.quiet, long: !!LONG[b.cmd], signal }
     const r = LONG[b.cmd] ? await askLong(row, l, q, turn) : await askBuild(row.game, l, q, turn)
@@ -278,7 +280,7 @@ async function seenToday(row: Row, r: any, b: any, turn: Turn) {
   const EACH = 12, l = loaded(row)
   await Promise.all(Array.from({ length: Math.ceil(todo.length / EACH) }, async (_, at) => {
     const some = todo.slice(at * EACH, (at + 1) * EACH)
-    const { list } = await askBuild(row.game, l, { cmd: 'measure', weight: row.weight, edits: b.params.edits, list: some.map(t => t[1]) } as { cmd: string }, { ...turn, part: true }) as unknown as { list: (Change | false)[] }
+    const { list } = await askBuild(row.game, l, { cmd: 'measure', weight: WEIGHT, edits: b.params.edits, list: some.map(t => t[1]) } as { cmd: string }, { ...turn, part: true }) as unknown as { list: (Change | false)[] }
     some.forEach(([c], i) => { if (c) c.now = list[i] || null })
   }))
 }
@@ -307,7 +309,7 @@ export async function convert(id: unknown) {
   const row = getBuild(id)
   const r = await askBuild(row.game, loaded(row), { cmd: 'convert' })
   const made = insert(row.game, `${row.name} (${r.tree.replace('_', '.')})`, null, r.xml)
-  db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
+  db.prepare('UPDATE builds SET main_group = ? WHERE id = ?').run(row.main_group, made.id)
   return { ...made, lost: r.lost as number, of: versionsOf(r.xml).tree.length, added: r.added as number, addedElsewhere: r.addedElsewhere as number }
 }
 
@@ -316,7 +318,7 @@ export async function copyWith(b: any) {
   const row = getBuild(b.id)
   const l = loaded(row), r = await askBuild(row.game, l, { cmd: 'apply', edits: b.edits } as { cmd: string })
   const made = insert(row.game, String(b.name ?? '').trim() || `${row.name.replace(/( \(albero modificato\))+$/, '')} (albero modificato)`, null, withOthers(l.xml, r.xml))
-  db.prepare('UPDATE builds SET weight = ?, main_group = ? WHERE id = ?').run(row.weight, row.main_group, made.id)
+  db.prepare('UPDATE builds SET main_group = ? WHERE id = ?').run(row.main_group, made.id)
   return made
 }
 

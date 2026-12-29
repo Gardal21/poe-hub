@@ -48,7 +48,6 @@ const add = (body: object) => b.run(async () => { said.value = ''; await api('/b
 const several = (what: string) => { const v = summary.value?.versions; if (v && v.tree.length > 1) said.value += `${said.value && ' '}${what} ha ${v.tree.length} alberi: ora vedi «${v.tree.find(x => x.id === v.now.tree)!.name}». Scegline un altro qui sotto.` }
 const update = () => b.run(async () => { await api('/builds/edit', { id: entry.value!.id, code: code.value }); form.value = ''; code.value = ''; await b.reload(); said.value = 'Build aggiornata. Nel diario trovi cosa è cambiato.'; several('Il codice') })
 const pick = (id: number) => b.run(async () => { said.value = ''; await api('/builds/edit', { id, active: true }); await b.reload() })
-const setWeight = (v: number) => b.edit({ weight: v })
 const remove = () => { if (confirm(`Togliere «${entry.value!.name}» dall'hub, con il suo diario?${entry.value!.fromPob ? ' Il file di Path of Building resta dov\'è.' : ''}`)) void b.run(async () => { said.value = ''; await api('/builds/delete', { id: entry.value!.id }); await b.reload() }) }
 const rename = () => { const n = prompt('Nuovo nome della build', entry.value!.name); if (n?.trim()) void b.edit({ name: n }) }
 const convert = () => b.run(async () => {
@@ -70,7 +69,6 @@ const mend = () => b.run(async () => {
 })
 const old = computed(() => summary.value && summary.value.tree !== summary.value.latestTree.replace(/_[a-z].*$/, ''))
 const version = (v: string) => v.replace('_', '.').replace(/_.*/, '')
-const goalText = computed(() => { const w = entry.value?.weight ?? .5; return w === .5 ? 'metà e metà' : w > .5 ? `${Math.round(w * 100)}% danno` : `${Math.round((1 - w) * 100)}% sopravvivenza` })
 const skillOf = (g: BuildSummary['groups'][number]) => g.gems.filter(x => !x.support).map(x => x.name).join(', ')
 const skipped = computed(() => entry.value?.prefs.skip ?? [])
 const val = (e: Event) => (e.target as HTMLInputElement).value
@@ -106,7 +104,6 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
       <div v-if="summary" class="row spread bar">
         <nav ref="nav" class="segmented" aria-label="Parti della build"><a v-for="t in TABS" :key="t.id" :href="`#${game}/build/${t.id}`" :aria-current="tab.id === t.id ? 'page' : undefined">{{ t.t }}</a></nav>
         <div class="row">
-          <label class="inline small weight" title="Quanto conta il danno rispetto alla sopravvivenza in ogni suggerimento"><span class="muted">Sopravvivenza</span><input type="range" min="0" max="1" step="0.1" :value="entry.weight" :aria-label="`Obiettivo: ${goalText}`" @change="setWeight(Number(val($event)))" /><span class="muted">Danno</span></label>
           <details class="menu"><summary class="button">Build</summary><div class="pop">
             <label>Build attiva <select :value="entry.id" :disabled="busy" @change="pick(Number(val($event)))"><option v-for="x in builds" :key="x.id" :value="x.id">{{ x.name }}</option></select></label>
             <label v-if="summary.groups.length">Abilità principale <select :value="summary.mainGroup" :disabled="busy" @change="b.edit({ group: Number(val($event)) })"><option v-for="g in summary.groups" :key="g.index" :value="g.index">{{ skillOf(g) || 'Solo support' }}</option></select></label>
@@ -127,7 +124,7 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
 
 <style scoped>
 .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem; } .files button { display: grid; text-align: left; white-space: normal; } .name-in { max-width: 24rem; }
-.weight input { width: 7rem; } .room { padding-bottom: 4.5rem; }
+.room { padding-bottom: 4.5rem; }
 /* more parts than fit on a phone: the edge fades to say there is something further */
 @media (max-width: 760px) { nav.segmented { mask-image: linear-gradient(90deg, #000 88%, transparent); padding-right: 2.2rem; } .bar > .row { width: 100%; justify-content: space-between; } }
 </style>

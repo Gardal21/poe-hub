@@ -1,7 +1,7 @@
 import { ONE, skeleton, wantsOf } from '../shared/affixes.ts'
 import type { Change, Compared, CraftItem, CraftMod, CraftSeries, Gain, Game, Improve, ImproveStep, LineWorth, Tier, Want } from '../shared/types.ts'
 import { answered, remember } from './answers.ts'
-import { getBuild, loaded, summaryOf } from './builds.ts'
+import { WEIGHT, getBuild, loaded, summaryOf } from './builds.ts'
 import { benchOf, priceList, target } from './craft.ts'
 import { benchCost } from './craftdata.ts'
 import { priceTable, poolFor } from './craftjobs.ts'
@@ -150,12 +150,12 @@ export async function improve(b: any, signal?: AbortSignal): Promise<Improve> {
   // the lines as they are on this item, not as the tier has them
   if (item) item.mods.forEach((m, i) => { const mine = b.item.mods[i]?.text; if (Array.isArray(mine) && mine.length) m.text = mine.slice(0, 4).map(String) })
   const goals = targetState(row.id).tiers[tier], price = priceList(row.game, priceTable(row.game), b.prices), divPrice = market(row.game).divPrice ?? null
-  const key = [l.key, `improve-${VERSION}`, JSON.stringify([row.weight, tier, raw, b.slot, b.base, b.ilvl, b.influences, item, goals?.madeAt])]
+  const key = [l.key, `improve-${VERSION}`, JSON.stringify([WEIGHT, tier, raw, b.slot, b.base, b.ilvl, b.influences, item, goals?.madeAt])]
   const told = (i: Improve): Improve => ({ ...i, divPrice, steps: i.steps.map(s => (s.parts ? { ...s, parts: s.parts.map(p => ({ ...p, price: price(p.name) })) } : s)) })
   const known = answered(row.game, key) as Improve | null
   if (known) return told(known)
 
-  const ask = (q: object) => askBuild(row.game, l, { weight: row.weight, ...q } as unknown as { cmd: string }, { signal })
+  const ask = (q: object) => askBuild(row.game, l, { weight: WEIGHT, ...q } as unknown as { cmd: string }, { signal })
   const [first] = (await ask({ cmd: 'compare', items: [{ raw, slot: b.slot || undefined }] })).list as Compared[]
   if (first.error) throw new BadRequest(`${first.error}.`)
   const places = list(first.slots), slot = places[0]?.slot

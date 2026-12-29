@@ -17,6 +17,7 @@ import { BadRequest, asGame } from './errors.ts'
 import { forgetHoursSince, missing, runSync, sync } from './exchange.ts'
 import { listStrategies, remove, saveSession, saveStrategy } from './farming.ts'
 import { gameData, refreshGameData } from './gamedata.ts'
+import { lang, say, setLang, spoken } from './lang.ts'
 import { history, lastHour, leagueDiff, market } from './market.ts'
 import { follow, followNodes, followPath, followSources, followWorth } from './follow.ts'
 import { addRefs, deleteRef, refsState } from './refs.ts'
@@ -46,7 +47,7 @@ function state(): AppState {
       engine: engineInfo(g), engineNewer: newerEngine(g),
     }
   }
-  return { hub: hubVersion, policyCheckedOn: registry.policyCheckedOn, syncing: sync.running, syncError: sync.error, engineUpdate: update, games: { poe1: one('poe1'), poe2: one('poe2') } }
+  return { lang: lang(), hub: hubVersion, policyCheckedOn: registry.policyCheckedOn, syncing: sync.running, syncError: sync.error, engineUpdate: update, games: { poe1: one('poe1'), poe2: one('poe2') } }
 }
 
 function addLeague(b: any) {
@@ -65,6 +66,7 @@ function addLeague(b: any) {
 type Handler = (q: URLSearchParams, body: any, signal: AbortSignal) => unknown
 const routes: Record<string, Handler> = {
   'GET /api/state': state,
+  'POST /api/lang': (_, b) => setLang(b?.lang),
   'GET /api/market': q => market(asGame(q.get('game'))),
   'GET /api/history': q => history(asGame(q.get('game')), q.get('item') ?? ''),
   'GET /api/diff': q => leagueDiff(asGame(q.get('game'))),
@@ -131,14 +133,16 @@ const TYPES: Record<string, string> = {
 }
 
 function serveFile(url: string, res: http.ServerResponse) {
-  const file = path.join(DIST, url === '/' ? 'index.html' : decodeURIComponent(url))
-  if (!file.startsWith(DIST + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end('Non trovato')
+  // the pages in English are built apart, each language with its own files: the rest is the same for both
+  const name = url === '/' ? 'index.html' : decodeURIComponent(url)
+  const file = [path.join(DIST, 'en', name), path.join(DIST, name)].slice(url === '/' && lang() === 'it' ? 1 : 0).find(f => f.startsWith(DIST + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile())
+  if (!file) return res.writeHead(404).end('Non trovato')
   res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'cache-control': url.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache' })
   fs.createReadStream(file).pipe(res)
 }
 
 const server = http.createServer(async (req, res) => {
-  const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+  const json = (status: number, body: unknown, own = false) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(spoken(body, own)))
   try {
     // Only this computer: rejects other sites resolving their own name to 127.0.0.1
     if (!['localhost', '127.0.0.1'].includes((req.headers.host ?? '').split(':')[0])) return json(403, { error: 'host non consentito' })
@@ -162,7 +166,7 @@ const server = http.createServer(async (req, res) => {
     // a page that has moved on closes its request: work not yet started is dropped
     const gone = new AbortController()
     res.on('close', () => { if (!res.writableFinished) gone.abort() })
-    json(200, await route(url.searchParams, body, gone.signal))
+    json(200, await route(url.searchParams, body, gone.signal), /^\/api\/(builds|diary|strategies|sessions|atlas\/saved)$/.test(url.pathname))
   } catch (e) {
     if (!(e instanceof BadRequest)) console.error(e)
     json(e instanceof BadRequest ? 400 : 500, { error: (e as Error).message })
@@ -170,12 +174,12 @@ const server = http.createServer(async (req, res) => {
 })
 
 server.on('error', (e: NodeJS.ErrnoException) => {
-  console.error(e.code === 'EADDRINUSE' ? `L'hub è già in esecuzione su http://localhost:${PORT}` : e)
+  console.error(e.code === 'EADDRINUSE' ? say(`L'hub è già in esecuzione su http://localhost:${PORT}`) : e)
   process.exit(1)
 })
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`PoE Hub: http://localhost:${PORT}`)
-  const tick = () => { refreshGameData().catch(e => console.error('dati di gioco:', e.message)); checkEngine().catch(e => console.error('versione di Path of Building:', e.message)); void runSync() }
+  const tick = () => { refreshGameData().catch(e => console.error(say('dati di gioco:'), e.message)); checkEngine().catch(e => console.error(say('versione di Path of Building:'), e.message)); void runSync() }
   tick()
   setInterval(tick, HOUR * 1000 / 4)
 })

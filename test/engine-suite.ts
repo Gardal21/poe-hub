@@ -8,7 +8,7 @@ import { addBuild, buildSummary as summaryOf, chooseVersion, getBuild, loaded, c
 import { db } from '../server/db.ts'
 import { change, changedCode, editDiary, listDiary, restore } from '../server/diary.ts'
 import { askBuild, engineInfo, stopEngine, study } from '../server/engine.ts'
-import { type Study, metaFor, refsState, saveStudies } from '../server/refs.ts'
+import { type Study, addRefs, metaFor, refsState, saveStudies } from '../server/refs.ts'
 import { poolFor } from '../server/craftjobs.ts'
 import { improve } from '../server/improve.ts'
 import { treeOf } from '../server/tree.ts'
@@ -230,6 +230,22 @@ export const engineSuite = (g: Game) => describe(`engine ${g}`, () => {
     const gloves = told.items.find(i => i.slot === 'Gloves')!
     expect([gloves.item, ...gloves.others.map(o => o.item)].map(i => i.name)).toContain(odd.item.name)
   }, 120_000)
+  it.skipIf(!has)('learns from the page of poe.ninja that counts who plays the build', async () => {
+    const { list } = await run({ id, cmd: 'uniques', params: { slot: 'Gloves', limit: 12 } }), name = list.at(-1).item.name
+    const { id: other } = await addBuild({ game: g, name: 'folla', code: code(loaded(getBuild(id)).xml) }) as { id: number }
+    try {
+      const page = (gloves: string) => `1,240 characters\nItems\n${gloves}\n62%\nNot An Item At All\n40%\nHeadhunter\n8.1%\nKeystones\n5%`
+      expect(await addRefs({ id: other, text: page(name) })).toMatchObject({ added: 0, crowd: 2 })
+      const state = await refsState(other)
+      expect(state).toMatchObject({ n: 1240, codes: 0, refs: [], crowd: { n: 1240, uniques: 2 } })
+      expect(state.slots.Gloves.uniques).toMatchObject([{ name, n: 769 }])
+      expect(state.slots.Belt.uniques).toMatchObject([{ name: 'Headhunter', n: 100 }])
+      expect((await metaFor(getBuild(other)))!.slots.Gloves.uniques[name]).toBeCloseTo(.62, 2)
+      // a new page takes the place of the old one, and a page without items changes nothing
+      await expect(addRefs({ id: other, text: 'Keystones 5%\nWitch 20%\nRanger 30%' })).rejects.toThrow('unici')
+      expect((await refsState(other)).slots.Gloves.uniques).toHaveLength(1)
+    } finally { deleteBuild(other) }
+  }, 60_000)
   it.skipIf(!has)('draws the tree of the build', async () => {
     const t = await treeOf(id), known = new Set(t.nodes.map(n => n.id))
     expect(t.nodes.length).toBeGreaterThan(1500)

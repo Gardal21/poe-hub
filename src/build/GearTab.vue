@@ -7,7 +7,7 @@ import Doll from './Doll.vue'
 import RefsPanel from './RefsPanel.vue'
 import SlotPanel from './SlotPanel.vue'
 import TierBar from './TierBar.vue'
-import { useBuild } from './store.ts'
+import { tierName, useBuild } from './store.ts'
 
 const b = useBuild()
 const view = ref<'worn' | 'bis'>('worn')
@@ -29,7 +29,7 @@ const weak = computed(() => weaknesses(profile.value, b.summary.value?.groups))
 /** what the target does for each weak point */
 const then = computed(() => (b.goal.value ? weaknesses(b.goal.value.profile) : null))
 const share = computed(() => { const l = (b.goal.value?.items ?? []).flatMap(i => { const p = progress(i); return p === null || !i.empty ? [] : [{ p, w: -i.empty }] }), t = l.reduce((n, x) => n + x.w, 0); return t ? l.reduce((n, x) => n + x.p * x.w, 0) / t : null })
-const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', title: 'Pezzo scelto', w: 5 }, { id: 'totals', title: 'Oggi e con il BiS', w: 7 }, { id: 'weak', title: 'Punti deboli', w: 7 }, { id: 'refs', title: 'Le build degli altri', w: 7 }]
+const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', title: 'Pezzo scelto', w: 5 }, { id: 'totals', title: 'Oggi e con il BiS', w: 7 }, { id: 'weak', title: 'Punti deboli', w: 7 }, { id: 'refs', title: 'Chi gioca la tua build', w: 7 }]
 </script>
 
 <template>
@@ -45,7 +45,7 @@ const PANELS = [{ id: 'doll', title: 'Equipaggiamento', w: 7 }, { id: 'slot', ti
     <template #slot><SlotPanel v-if="slot" :key="b.entry.value?.id" :slot="slot" :first="view" /></template>
     <template #refs><RefsPanel /></template>
     <template #totals>
-      <Bars :a="profile" :z="b.goal.value?.profile" :names="['Oggi', `Con il BiS «${b.tier.value}»`]" />
+      <Bars :a="profile" :z="b.goal.value?.profile" :names="['Oggi', `Con il BiS «${tierName(b.tier.value)}»`]" />
     </template>
     <template #weak>
       <p v-if="!weak.length" class="empty">Nessun punto debole evidente.</p>
