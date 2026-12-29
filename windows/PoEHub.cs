@@ -131,7 +131,7 @@ class Launcher : Form
             if (installed)
             {
                 UI(delegate { Tell(Say("Scarico l'hub…", "Downloading the hub…")); });
-                if (Run(Find("git"), "clone --progress " + Repo + " \"" + root + "\"", Path.GetDirectoryName(root)) != 0) { Fail(Say("Non riesco a scaricare l'hub.", "The hub could not be downloaded.")); return; }
+                if (Run(Find("git"), "clone " + Repo + " \"" + root + "\"", Path.GetDirectoryName(root)) != 0) { Fail(Say("Non riesco a scaricare l'hub.", "The hub could not be downloaded.")); return; }
             }
             var code = Run(Find("node"), "scripts\\start.mjs".Replace('\\', Path.DirectorySeparatorChar), root);
             if (leaving) return;
@@ -245,7 +245,7 @@ class Launcher : Form
     {
         url = address;
         bar.Visible = false;
-        Tell(Say("L'hub è aperto. Per chiuderlo: tasto destro sull'icona accanto all'orologio.", "The hub is open. To close it, right-click the icon next to the clock."));
+        Tell(Say("L'hub è aperto. Per chiuderlo: tasto destro sulla sua icona accanto all'orologio, o sotto la freccetta ^.", "The hub is open. To close it, right-click its icon next to the clock, or under the ^ arrow."));
         Hide();
         if (installed) Shortcut();
         var seen = Path.Combine(root, "data", "tray");

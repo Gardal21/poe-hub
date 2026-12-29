@@ -2,7 +2,7 @@
 
 Hub personale per Path of Exile 1 e 2. Gira solo su questo computer e non tocca mai il gioco.
 
-**Avvio:** doppio clic su `PoE Hub.exe`, nella cartella dell'hub: scarica gli aggiornamenti da GitHub, ricostruisce quello che è cambiato e apre <http://localhost:4790>. Mentre lavora mostra a che punto è, poi resta un'icona accanto all'orologio: da lì riapri la pagina, metti l'icona sul desktop o chiudi l'hub. Chiudere la scheda del browser non basta.
+**Avvio:** doppio clic su `PoE Hub.exe`, nella cartella dell'hub: scarica gli aggiornamenti da GitHub, ricostruisce quello che è cambiato e apre <http://localhost:4790>. Mentre lavora mostra a che punto è, poi resta un'icona accanto all'orologio, o sotto la freccetta ^: da lì riapri la pagina, metti l'icona sul desktop o chiudi l'hub. Chiudere la scheda del browser non basta.
 
 - **La prima volta** apri `start.cmd`: prepara `PoE Hub.exe` sul tuo computer, con il compilatore che fa già parte di Windows. Poi va bene l'uno o l'altro. Se Windows blocca i programmi non firmati, continua a usare `start.cmd`: fa le stesse cose in una finestra nera.
 - **Servono** Node.js 24 o superiore e Git. Se mancano, `PoE Hub.exe` propone di installarli con winget, il programma di installazione di Windows.

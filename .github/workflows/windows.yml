@@ -75,3 +75,13 @@ jobs:
           if (!(Test-Path "$env:USERPROFILE\PoE Hub\scripts\start.mjs")) { throw 'not downloaded' }
           Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter 'PoE Hub.lnk' | ForEach-Object { $to = $w.CreateShortcut($_.FullName).TargetPath; $to; if (!(Test-Path $to)) { throw 'the icon opens nothing' } }
           Stop-Process $p.Id -Force; "closed after $(WaitHub $false 20) s"
+      - name: Without Node.js, it installs it
+        run: |
+          . ./helpers.ps1
+          $env:Path = ($env:Path -split ';' | Where-Object { !(Test-Path "$_\node.exe") }) -join ';'
+          Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq 'Node.js' | ForEach-Object { "removing $($_.DisplayVersion)"; Start-Process msiexec "/x $($_.PSChildName) /qn" -Wait }
+          if (Test-Path "$env:ProgramFiles\nodejs\node.exe") { throw 'Node.js is still here' }
+          $p = Start-Process 'PoE Hub.exe' -PassThru; Start-Sleep 5; Shot '5-tools'
+          $w = New-Object -ComObject WScript.Shell; $w.AppActivate($p.Id) | Out-Null; $w.SendKeys('{ENTER}'); Start-Sleep 12; Shot '6-installing'
+          "open after $(WaitHub $true 180) s more"; & "$env:ProgramFiles\nodejs\node.exe" --version
+          Stop-Process $p.Id -Force; "closed after $(WaitHub $false 20) s"
