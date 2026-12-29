@@ -27,7 +27,7 @@ export const times = (n: number) => (n < 0.095 ? 'di rado' : n < 0.95 ? `${one.f
 export const money = (unit: string, div: number | null) => (n: number | null) => (n === null ? 'prezzo mancante' : div && n >= div ? `${short(n / div)} div` : `${num(n)} ${unit}`)
 
 /** "Omen of Dextral Annulment" is "Dextral Annulment" to everybody. */
-export const nick = (name: string) => name.replace(/^(Omen|Orb) of (the )?/, '').replace(/ Orb$/, '').replace(/ (con|su) .*$/, '')
+export const nick = (name: string) => name.replace(/^(Omen|Orb) of (the )?/, '').replace(/ Orb$/, '').replace(/ (con|su|with|on) .*$/, '')
 /** A method in one line: its tools in the order they come. */
 export const title = (m: CraftMethod) => m.steps.slice(0, 3).map(s => (s.parts.length > 1 && s.label.includes(' + ') ? s.label.split(' + ').map(nick).join(' + ') : s.label.includes(',') ? s.label.split(',')[0] : nick(s.label))).join(' → ') + (m.steps.length > 3 ? ' → …' : '')
 /** Where an outcome of a step leads, in words. */

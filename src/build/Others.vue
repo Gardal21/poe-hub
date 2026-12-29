@@ -10,29 +10,32 @@ import { useAsk, useBuild } from './store.ts'
 const props = defineProps<{ slot: string }>()
 const b = useBuild()
 const n = computed(() => b.refs.value?.n ?? 0)
+const codes = computed(() => b.refs.value?.codes ?? 0), crowd = computed(() => !!b.refs.value?.crowd)
 const h = computed(() => b.refs.value?.slots[kindOf(props.slot)] ?? null)
 const uniques = computed(() => (h.value?.uniques ?? []).filter(u => u.raw && u.item).slice(0, 8))
 const worn = computed(() => b.summary.value?.slots.find(s => s.slot === props.slot)?.item)
 const goal = computed(() => b.goal.value?.items.find(i => i.slot === props.slot) ?? null)
 const tried = useAsk(() => [props.slot, b.revision.value, b.context.value, b.goal.value?.madeAt, uniques.value.map(u => u.name).join()], async signal => (uniques.value.length ? (await b.ask<{ list: Compared[] }>('compare', { slot: props.slot, items: uniques.value.map(u => ({ raw: u.raw, slot: props.slot })) }, { signal })).list : null), () => props.slot)
 const has = (line: string) => [worn.value, goal.value && isGoal(goal.value.item) ? goal.value.item : null].map(i => !!i && !isUnique(i) && i.lines.some(l => family(l) === line))
-const mods = computed(() => (h.value?.mods ?? []).filter(m => m.n > 1 || n.value < 3).slice(0, 12).map(m => ({ ...m, has: has(m.name) })))
+const mods = computed(() => (h.value?.mods ?? []).filter(m => m.n > 1 || codes.value < 3).slice(0, 12).map(m => ({ ...m, has: has(m.name) })))
 const share = (k: number) => `${Math.round((k / Math.max(1, n.value)) * 100)}%`
+const often = (k: number) => (crowd.value ? share(k) : `${k} su ${n.value}`)
 </script>
 
 <template>
   <div class="stack">
-    <p v-if="!n" class="empty">Non ci sono ancora build con cui confrontarsi. Aggiungile dal pannello «Le build degli altri», qui sotto: bastano i link pobb.in.</p>
-    <p v-else-if="!h" class="empty">Nelle {{ n }} build di confronto questo slot è vuoto.</p>
+    <p v-if="!n" class="empty">Non ci sono ancora build con cui confrontarsi. Aggiungile dal pannello «Chi gioca la tua build», qui sotto.</p>
+    <p v-else-if="!h" class="empty">{{ crowd ? 'Qui nessuno usa un unico abbastanza diffuso da comparire su poe.ninja.' : `Nelle ${n} build di confronto questo slot è vuoto.` }}</p>
     <template v-else>
-      <p class="muted small">In {{ n === 1 ? 'una build' : `${n} build` }} con la tua stessa abilità. Accanto, cosa farebbe alla tua.</p>
+      <p class="muted small">{{ crowd ? 'Tra i personaggi di poe.ninja' : n === 1 ? 'In una build' : `In ${n} build` }} con la tua stessa abilità. Accanto, cosa farebbe alla tua.</p>
       <ul v-if="uniques.length" class="list">
-        <Choice v-for="(u, i) in uniques" :key="u.name" :slot="slot" :item="u.item!" :raw="u.raw!" :change="tried.data.value?.[i]?.slots?.[0]"><span class="share"><span class="meter"><i :style="{ width: share(u.n) }" /></span>{{ u.n }} su {{ n }}{{ worn?.name === u.name ? ', lo hai' : '' }}</span></Choice>
+        <Choice v-for="(u, i) in uniques" :key="u.name" :slot="slot" :item="u.item!" :raw="u.raw!" :change="tried.data.value?.[i]?.slots?.[0]"><span class="share"><span class="meter"><i :style="{ width: share(u.n) }" /></span>{{ often(u.n) }}{{ worn?.name === u.name ? ', lo hai' : '' }}</span></Choice>
       </ul>
       <div v-if="mods.length" class="stack tight">
         <h3>{{ uniques.length ? `Quando è un raro (${Math.round(h.rare * 100)}%)` : `Tutti ci mettono un raro` }}, i mod più comuni</h3>
-        <ul class="list mods"><li v-for="m in mods" :key="m.name"><span class="mod">{{ m.name }}</span><span class="muted small">{{ m.n }} su {{ n }}</span><span class="small" :class="m.has[0] ? 'up' : m.has[1] ? 'warn' : 'muted'">{{ m.has[0] ? 'ce l\'hai' : m.has[1] ? 'nel BiS' : '' }}</span></li></ul>
+        <ul class="list mods"><li v-for="m in mods" :key="m.name"><span class="mod">{{ m.name }}</span><span class="muted small">{{ m.n }} su {{ codes }}</span><span class="small" :class="m.has[0] ? 'up' : m.has[1] ? 'warn' : 'muted'">{{ m.has[0] ? 'ce l\'hai' : m.has[1] ? 'nel BiS' : '' }}</span></li></ul>
       </div>
+      <p v-else-if="crowd" class="muted small">Per vedere anche i mod dei loro rari, aggiungi il codice di qualche personaggio.</p>
       <p v-if="h.types.length > 1 && slot.startsWith('Weapon')" class="muted small">{{ slotName(slot) }}: {{ h.types.map(t => `${t.name} ${t.n}`).join(', ') }}.</p>
     </template>
   </div>

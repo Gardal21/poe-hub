@@ -1,8 +1,9 @@
 import { family, isUnique, kindOf } from '../shared/slots.ts'
-import type { Game, RefBuild, RefItem, RefsState, SlotHabits } from '../shared/types.ts'
-import { type Row, buildSummary, checkXml, fromText, getBuild } from './builds.ts'
+import type { BuildItem, Game, RefBuild, RefItem, RefsState, SlotHabits } from '../shared/types.ts'
+import { type Row, buildSummary, checkXml, fromText, getBuild, loaded } from './builds.ts'
+import { isCrowd, names, readCrowd } from './crowd.ts'
 import { db } from './db.ts'
-import { study } from './engine.ts'
+import { askBuild, study } from './engine.ts'
 import { BadRequest } from './errors.ts'
 
 /** What the engine tells about somebody else's build. */
@@ -54,35 +55,72 @@ export function habits(list: Study[]): Record<string, SlotHabits> {
   return out
 }
 
+interface CrowdItem { name: string; share: number; slot: string; raw: string; item: BuildItem }
+const crowdRow = (id: number) => db.prepare('SELECT * FROM crowds WHERE build_id = ?').get(id) as { added_at: string; n: number | null; uniques: string } | undefined
+/** When the page does not say how many players it counts, its percentages are read as "out of a hundred". */
+const HUNDRED = 100
+
+/** Adds the crowd to what the single builds say: only of uniques, because the page says nothing about rares. */
+export function withCrowd(slots: Record<string, SlotHabits>, codes: number, n: number, list: CrowdItem[]) {
+  for (const k of new Set(list.map(u => kindOf(u.slot)))) {
+    const h = slots[k] ??= { rare: 0, uniques: [], mods: [], types: [] }, here = list.filter(u => kindOf(u.slot) === k)
+    for (const u of here) {
+      const e = h.uniques.find(x => x.name === u.name) ?? h.uniques[h.uniques.push({ name: u.name, n: 0 }) - 1]
+      e.n += Math.round(u.share * n)
+      e.raw ??= u.raw
+      e.item ??= u.item
+    }
+    h.uniques.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
+    // two fingers: who wears one unique ring still has a rare on the other
+    const rare = Math.max(0, 1 - here.reduce((t, u) => t + u.share, 0) / (k === 'Ring' ? 2 : 1))
+    h.rare = (h.rare * codes + rare * n) / (codes + n)
+  }
+  return slots
+}
+
 export async function refsState(id: unknown): Promise<RefsState> {
-  const row = getBuild(id), all = refRows(row.id).map(r => ({ ...r, study: JSON.parse(r.study) as Study }))
-  if (!all.length) return { refs: [], n: 0, slots: {} }
+  const row = getBuild(id), all = refRows(row.id).map(r => ({ ...r, study: JSON.parse(r.study) as Study })), c = crowdRow(row.id)
+  const crowd = c ? { n: c.n, addedAt: c.added_at, uniques: JSON.parse(c.uniques).length } : null, people = c ? c.n ?? HUNDRED : 0
+  const slots = (h: Record<string, SlotHabits>, codes: number) => (c ? withCrowd(h, codes, people, JSON.parse(c.uniques)) : h)
+  if (!all.length) return { refs: [], n: people, codes: 0, crowd, slots: slots({}, 0) }
   const { skill } = await buildSummary(row.id)
   const refs = all.map((r): RefBuild => ({ id: r.id, name: r.name, link: r.link, source: r.source, addedAt: r.added_at, alike: alike(r.study, skill), ascendancy: r.study.ascendancy, level: r.study.level, skill: r.study.skill, dps: r.study.profile.DPS, ehp: r.study.profile.TotalEHP,
     items: r.study.items.map(i => ({ slot: i.slot, item: i.item, raw: i.raw })), gems: r.study.gems }))
   const used = all.filter((_, i) => refs[i].alike).map(r => r.study)
-  return { refs, n: used.length, slots: habits(used) }
+  return { refs, n: used.length + people, codes: used.length, crowd, slots: slots(habits(used), used.length) }
 }
 
 /** The same habits, the way the search for the best gear reads them. */
 export async function metaFor(row: Row) {
-  const { n, slots } = await refsState(row.id)
+  const { n, codes, slots } = await refsState(row.id)
   if (!n) return undefined
-  const shares = (l: { name: string; n: number }[]) => Object.fromEntries(l.map(x => [x.name, x.n / n]))
-  return { n, slots: Object.fromEntries(Object.entries(slots).map(([k, h]) => [k, { rare: h.rare, uniques: shares(h.uniques), mods: shares(h.mods), types: shares(h.types) }])) }
+  const shares = (l: { name: string; n: number }[], of: number) => Object.fromEntries(l.map(x => [x.name, x.n / of]))
+  return { n, codes, slots: Object.fromEntries(Object.entries(slots).map(([k, h]) => [k, { rare: h.rare, uniques: shares(h.uniques, n), mods: shares(h.mods, codes), types: shares(h.types, codes) }])) }
 }
 
 /** Changes when the builds to learn from do. */
-export const refsKey = (id: number) => refRows(id).map(r => r.id).join()
+export const refsKey = (id: number) => [...refRows(id).map(r => r.id), crowdRow(id)?.added_at ?? ''].join()
 
 export function saveStudies(row: Row, list: { name: string; link: string; source: string; study: Study; xml?: string }[]) {
   const put = db.prepare('INSERT INTO refs (build_id, name, link, source, added_at, study, xml) VALUES (?, ?, ?, ?, ?, ?, ?)')
   return list.map(r => Number(put.run(row.id, r.name, r.link, r.source, new Date().toISOString(), JSON.stringify(r.study), r.xml ?? null).lastInsertRowid))
 }
 
-/** Builds pasted by hand: pobb.in links or codes, one per line. */
+/** The page of poe.ninja with everybody who plays the build, copied whole. A new one takes the place of the old one. */
+async function addCrowd(row: Row, text: string) {
+  const some = names(text).slice(0, 5000)
+  const { list } = await askBuild(row.game, loaded(row), { cmd: 'known', names: some } as { cmd: string }) as { list: { slot: string; item: BuildItem; raw: string }[] }
+  const of = new Map(list.map(u => [u.item.name, u])), read = readCrowd(text, new Set(of.keys()))
+  if (!read.list.length) throw new BadRequest('In questo testo non trovo unici con la loro percentuale. Apri la pagina di poe.ninja con i personaggi, aspetta che si carichi, seleziona tutto, copia e incolla qui.')
+  const uniques = read.list.map(u => ({ ...u, ...of.get(u.name)! }))
+  db.prepare('INSERT OR REPLACE INTO crowds (build_id, added_at, n, uniques) VALUES (?, ?, ?, ?)').run(row.id, new Date().toISOString(), read.n, JSON.stringify(uniques))
+  return { added: 0, ids: [], failed: [], crowd: uniques.length }
+}
+
+/** Builds pasted by hand: pobb.in links or codes, one per line, or the page of poe.ninja that counts them. */
 export async function addRefs(b: any) {
   const row = getBuild(b.id)
+  if (isCrowd(String(b.text ?? ''))) return addCrowd(row, String(b.text).slice(0, 2_000_000))
   const texts = [...new Set(String(b.text ?? '').split(/\s+/).filter(Boolean))].slice(0, 20) as string[]
   if (!texts.length) throw new BadRequest('Incolla uno o più link pobb.in, uno per riga.')
   if (refRows(row.id).length + texts.length > MOST) throw new BadRequest(`Al massimo ${MOST} build di confronto: togline qualcuna.`)
@@ -100,7 +138,8 @@ export async function addRefs(b: any) {
 
 export function deleteRef(b: any) {
   const row = getBuild(b.id)
-  if (b.all) db.prepare('DELETE FROM refs WHERE build_id = ?').run(row.id)
+  if (b.crowd) db.prepare('DELETE FROM crowds WHERE build_id = ?').run(row.id)
+  else if (b.all) db.prepare('DELETE FROM refs WHERE build_id = ?').run(row.id)
   else db.prepare('DELETE FROM refs WHERE build_id = ? AND id = ?').run(row.id, Number(b.ref))
   return { ok: true }
 }

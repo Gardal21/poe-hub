@@ -1982,7 +1982,7 @@ end
 local function family(line) return (strip(line):gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)", "#"):gsub("%d+%.?%d*", "#")) end
 
 -- Path of Building cannot see everything: what most players of the same build wear is a hint worth some points.
--- `meta` = { n = builds seen, slots = { [slot] = { rare = share, uniques = { [name] = share }, mods = { [family] = share }, types = { [type] = share } } } }
+-- `meta` = { n = builds seen, codes = those known piece by piece (of the others only the uniques are known), slots = { [slot] = { rare = share, uniques = { [name] = share }, mods = { [family] = share }, types = { [type] = share } } } }
 local meta
 local function metaSlot(slotName) return meta and meta.slots[slotName:find("^Weapon") and arms.role(slotName) or (slotName:gsub(" %d+$", ""))] end
 -- In points like those of worth(). A unique that everybody wears says something the calculations may not see, so it
@@ -1990,21 +1990,21 @@ local function metaSlot(slotName) return meta and meta.slots[slotName:find("^Wea
 local HABIT, HABIT_RARE, ODD, HABIT_MOD = 18, 6, 4, 3
 local heed = true -- off while a search follows the calculations alone
 -- one build proves nothing: it takes several that agree to go against the figures
-local function trust() return heed and meta and meta.n / (meta.n + 6) or 0 end
+local function trust(n) return heed and meta and n / (n + 6) or 0 end
 local function likesUnique(slotName, item)
 	local m = metaSlot(slotName)
 	if not m then return 0 end
 	local share = m.uniques[item.title or ""] or 0
-	return trust() * (share > 0 and HABIT * share or -ODD)
+	return trust(meta.n) * (share > 0 and HABIT * share or -ODD)
 end
-local function likesRare(slotName) local m = metaSlot(slotName); return m and trust() * HABIT_RARE * (m.rare or 0) or 0 end
-local function likesType(slotName, kind) local m = metaSlot(slotName); return m and trust() * HABIT * (m.types[kind] or 0) or 0 end
+local function likesRare(slotName) local m = metaSlot(slotName); return m and trust(meta.n) * HABIT_RARE * (m.rare or 0) or 0 end
+local function likesType(slotName, kind) local m = metaSlot(slotName); return m and trust(meta.codes or meta.n) * HABIT * (m.types[kind] or 0) or 0 end
 local function likesMod(slotName, mod)
 	local m = metaSlot(slotName)
 	if not m then return 0 end
 	local least = 1
 	for _, l in ipairs(mod) do least = m_min(least, m.mods[family(l)] or 0) end
-	return trust() * HABIT_MOD * least
+	return trust(meta.codes or meta.n) * HABIT_MOD * least
 end
 
 ---------------------------------------------------------------- rare items
@@ -3846,6 +3846,21 @@ function commands.catalog(q)
 	end
 	t_sort(list, function(a, b) return a.item.name < b.item.name end)
 	return { list = list, worn = worn and worn:BuildRaw() or nil }
+end
+
+-- which of these names are uniques, and where they go
+function commands.known(q)
+	local list, asked = {}, {}
+	for _, name in ipairs(q.names) do asked[name] = true end
+	for _, u in ordered(main.uniqueDB.list, true) do
+		if u.base and asked[u.title] and not SKIP[u.type] and not (u.source or ""):find("No longer obtainable") then
+			asked[u.title] = nil
+			local slot = u.type == "Jewel" and "Jewel" or u:GetPrimarySlot()
+			if slot ~= "Jewel" and not build.itemsTab.slots[slot] then slot = "Weapon 2" end
+			t_insert(list, { slot = slot, item = describeItem(u), raw = u:BuildRaw() })
+		end
+	end
+	return { list = list }
 end
 
 -- what is worn, and other items given as text, with what matters to craft on them; uniques are left out

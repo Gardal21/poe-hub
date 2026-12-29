@@ -60,13 +60,14 @@ const each = (w: CraftWay) => w.parts.reduce<number | null>((n, p) => (n === nul
 
 // ---- the orbs, as they are in the stash: the omens switched on change what they do
 const OMEN = /^Omen of /
+const EXTRA = / (con 20% di qualità .*|with 20% .* quality|(?:su|on) \d.*)$/
 const omensOf = (w: CraftWay) => w.parts.map(p => p.name).filter(n => OMEN.test(n))
-const bare = (w: CraftWay) => w.label.replace(/ \+ Omen of .*?(?= \+ | con |$)/g, '')
+const bare = (w: CraftWay) => w.label.replace(/ \+ Omen of .*?(?= \+ | con | with |$)/g, '')
 /** the sizes of an essence, from the smallest */
 const SIZES = ['Whispering', 'Muttering', 'Weeping', 'Wailing', 'Screaming', 'Shrieking', 'Deafening', 'Lesser', '', 'Greater', 'Perfect'], SIZE = new RegExp(`^(${SIZES.filter(Boolean).join('|')}) (?=Essence of )`), sized = (w: CraftWay) => w.family === 'Essenze' && !/, poi /.test(w.label)
 /** what is chosen inside a tile: the size of an essence, the type of quality, or which modifiers are marked */
-const kind = (w: CraftWay) => (sized(w) ? w.label.match(SIZE)?.[1] : bare(w).match(/ (con 20% di qualità .*|su \d.*)$/)?.[1]) ?? ''
-const tileOf = (w: CraftWay) => (sized(w) ? bare(w).replace(SIZE, '') : bare(w).replace(/ (con 20% di qualità .*|su \d.*)$/, ''))
+const kind = (w: CraftWay) => (sized(w) ? w.label.match(SIZE)?.[1] : bare(w).match(EXTRA)?.[1]) ?? ''
+const tileOf = (w: CraftWay) => (sized(w) ? bare(w).replace(SIZE, '') : bare(w).replace(EXTRA, ''))
 const on = ref(new Set<string>()), choice = ref<Record<string, string>>({})
 const RIVALS: string[][] = [['Omen of the Sovereign', 'Omen of the Liege', 'Omen of the Blackblooded'], ['Omen of Homogenising Exaltation', 'Omen of Catalysing Exaltation']]
 const opposite = (n: string) => (/Sinistral/.test(n) ? n.replace('Sinistral', 'Dextral') : n.replace('Dextral', 'Sinistral'))

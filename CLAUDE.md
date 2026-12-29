@@ -1,6 +1,6 @@
 # PoE Hub
 
-Leggi `README.md`: cosa fa l'hub, regole che il progetto rispetta, cosa aggiornare a ogni lega. L'interfaccia e le risposte all'utente sono in italiano, codice e commenti in inglese.
+Leggi `README.md`: cosa fa l'hub, regole che il progetto rispetta, cosa aggiornare a ogni lega. L'interfaccia e le risposte all'utente sono in italiano, codice e commenti in inglese. Ogni testo nuovo o cambiato vuole anche l'inglese in `lang/en.json`: `test/english.test.ts` elenca quelli che mancano.
 
 ## Sessioni cloud
 

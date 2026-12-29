@@ -8,7 +8,7 @@ import ItemCard from '../ui/ItemCard.vue'
 import Wait from '../ui/Wait.vue'
 import { readItems } from '../found.ts'
 import { itemName, slotName } from '../why.ts'
-import { useAsk, useBuild } from './store.ts'
+import { tierName, useAsk, useBuild } from './store.ts'
 
 /** Chooses what to try in a slot: something suggested, any unique, or an item copied from the game or written by hand. */
 const props = defineProps<{ slot: string }>()
@@ -21,8 +21,8 @@ const from = ref<'idee' | 'unici' | 'testo'>('idee')
 interface Idea { item: BuildItem; raw: string; why: string }
 const ideas = computed<Idea[]>(() => {
   const g = b.goal.value?.items.find(i => i.slot === props.slot), out: Idea[] = []
-  if (g && !g.own) out.push({ item: g.item, raw: g.raw, why: `BiS «${b.tier.value}»` })
-  for (const u of b.refs.value?.slots[kindOf(props.slot)]?.uniques ?? []) if (u.raw && u.item) out.push({ item: u.item, raw: u.raw, why: `lo usano ${u.n} su ${b.refs.value!.n}` })
+  if (g && !g.own) out.push({ item: g.item, raw: g.raw, why: `BiS «${tierName(b.tier.value)}»` })
+  for (const u of b.refs.value?.slots[kindOf(props.slot)]?.uniques ?? []) if (u.raw && u.item) out.push({ item: u.item, raw: u.raw, why: b.refs.value!.crowd ? `lo usa il ${Math.round((u.n / b.refs.value!.n) * 100)}%` : `lo usano ${u.n} su ${b.refs.value!.n}` })
   for (const o of g?.others ?? []) out.push({ item: o.item, raw: o.raw, why: 'alternativa al BiS' })
   // the unique that is worn already is no idea
   const mine = worn.value && isUnique(worn.value) ? worn.value.name + worn.value.base : ''

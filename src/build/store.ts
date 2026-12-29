@@ -4,6 +4,8 @@ import { api, type ApiOptions } from '../lib.ts'
 import { createDraft } from './draft.ts'
 import { createTrial } from './trial.ts'
 
+/** What a level of spending is called: its id is for the code. */
+export const tierName = (id?: Tier) => TIERS.find(t => t.id === id)?.t ?? ''
 export const TIERS: { id: Tier; t: string; about: string }[] = [
   { id: 'economico', t: 'Economico', about: 'rari con 4 mod utili di tier 3, rune fino a 0,1 divine, niente unici da collezione' },
   { id: 'buono', t: 'Buono', about: 'rari con 5 mod utili di tier 2, rune fino a 1,5 divine, niente unici da collezione' },
@@ -34,7 +36,7 @@ export function createBuild(game: Game, state: () => GameState) {
   const target = computed(() => (read.value && read.value.id === entry.value?.id ? read.value.state : null))
   const goal = computed(() => target.value?.tiers[tier.value] ?? null)
   /** changes whenever a suggestion would */
-  const revision = computed(() => `${entry.value?.id}/${entry.value?.weight}/${summary.value?.key}`)
+  const revision = computed(() => `${entry.value?.id}/${summary.value?.key}`)
   const context = computed(() => (against.value === 'bis' && goal.value ? tier.value : undefined))
   watch(tier, t => localStorage.setItem('tier', t))
   watch(against, t => localStorage.setItem('against', t))
@@ -124,10 +126,11 @@ export function createBuild(game: Game, state: () => GameState) {
     }
   }
   const compareWith = (key: string) => { beside.value = key; localStorage.setItem(`follow:${entry.value!.id}`, key) }
-  const addRefs = (text: string) => run(async () => { const r = await api<{ added: number; ids: number[]; failed: string[] }>('/refs', { id: entry.value!.id, text }); await Promise.all([readRefs(), readTarget()]); return r })
+  const addRefs = (text: string) => run(async () => { const r = await api<{ added: number; ids: number[]; failed: string[]; crowd?: number }>('/refs', { id: entry.value!.id, text }); await Promise.all([readRefs(), readTarget()]); return r })
   const dropRef = (id: number) => run(async () => { await api('/refs/delete', { id: entry.value!.id, ref: id }); await Promise.all([readRefs(), readTarget()]) })
+  const dropCrowd = () => run(async () => { await api('/refs/delete', { id: entry.value!.id, crowd: true }); await Promise.all([readRefs(), readTarget()]) })
 
-  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, beside, besideOf, compareWith, ahead, mainHand, trial, tryStep, draft, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
+  return { game, state, builds, entry, summary, target, goal, path, refs, addRefs, dropRef, dropCrowd, beside, besideOf, compareWith, ahead, mainHand, trial, tryStep, draft, peek, compareGoal, tier, against, slot, context, revision, error, busy, said, run, reload, readTarget, search, ask, edit, apply, save, prefs }
 }
 /** how far from the tree a notable is looked for, in points, unless told otherwise */
 export const NEAR = 5

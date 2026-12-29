@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { BuildSummary, EngineInfo, EngineUpdate, Game, PlanWish } from '../shared/types.ts'
 import { GAMES, ROOT } from './config.ts'
 import { BadRequest } from './errors.ts'
+import { say } from './lang.ts'
 import { get } from './web.ts'
 
 const DIR = path.join(ROOT, 'engine')
@@ -206,7 +207,7 @@ function download() {
   const name = `Path of Building per ${g === 'poe1' ? 'PoE 1' : 'PoE 2'}`
   Object.assign(update, { mb: 0, copying: false })
   stopEngine(g)
-  console.log(`Preparo ${name}...`)
+  console.log(say(`Preparo ${name}...`))
   const p = spawn(process.execPath, [path.join(ROOT, 'scripts', 'engine.mjs'), g, ...(folders[g] ? [folders[g]] : [])], { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
   let log = '', over = false
   p.on('message', m => { Object.assign(update, m) })

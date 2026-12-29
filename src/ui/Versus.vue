@@ -2,7 +2,7 @@
 import { computed, onActivated, ref, watch } from 'vue'
 import type { BuildEntry, BuildItem, BuildSummary, Compared, Game, Target, TargetState, Tier, Upgrade } from '../../shared/types.ts'
 import { kindOf } from '../../shared/slots.ts'
-import { useAsk } from '../build/store.ts'
+import { tierName, useAsk } from '../build/store.ts'
 import { api } from '../lib.ts'
 import { itemName, slotName, winner } from '../why.ts'
 import Impact from './Impact.vue'
@@ -16,7 +16,7 @@ const props = defineProps<{ game: Game; build: BuildEntry; fresh: Pasted | null 
 // ---- what can be chosen: pasted here, kept among the upgrades, worn, in the target set
 const KEY = computed(() => `pasted:${props.build.id}`)
 const pasted = ref<(Pasted & { at: number })[]>([])
-const summary = ref<BuildSummary | null>(null), kept = ref<Upgrade[]>([]), goal = ref<{ tier: string; set: Target } | null>(null)
+const summary = ref<BuildSummary | null>(null), kept = ref<Upgrade[]>([]), goal = ref<{ tier: Tier; set: Target } | null>(null)
 const error = ref('')
 function keep(list: typeof pasted.value) { pasted.value = list; localStorage.setItem(KEY.value, JSON.stringify(list)) }
 async function load() {
@@ -44,7 +44,7 @@ const choices = computed<Choice[]>(() => {
     ...pasted.value.filter(p => !kept.value.some(u => u.raw === p.raw)).map(p => ({ key: `p${p.at}`, from: 'Incollati', text: full(p.item), raw: p.raw, item: p.item, slots: p.slots, drop: () => keep(pasted.value.filter(x => x.at !== p.at)) })),
     ...kept.value.flatMap(u => (u.item ? [{ key: `u${u.id}`, from: 'Da valutare', text: `${full(u.item)}${u.price === null ? '' : ` (${String(u.price).replace('.', ',')} div)`}`, raw: u.raw, item: u.item, slots: like(u.slot), drop: async () => { await api('/upgrades/delete', { id: u.id }); keep(pasted.value.filter(p => p.raw !== u.raw)); await load() } }] : [])),
     ...worn.map(s => ({ key: `w${s.slot}`, from: 'Addosso', text: `${slotName(s.slot, s.item)}: ${full(s.item!)}`, raw: null, item: s.item!, slots: [s.slot] })),
-    ...(goal.value?.set.items ?? []).filter(i => !i.own).map(i => ({ key: `g${i.slot}`, from: `BiS «${goal.value!.tier}»`, text: `${slotName(i.slot, i.item)}: ${full(i.item)}`, raw: i.raw, item: i.item, slots: [i.slot] })),
+    ...(goal.value?.set.items ?? []).filter(i => !i.own).map(i => ({ key: `g${i.slot}`, from: `BiS «${tierName(goal.value!.tier)}»`, text: `${slotName(i.slot, i.item)}: ${full(i.item)}`, raw: i.raw, item: i.item, slots: [i.slot] })),
   ]
 })
 const grouped = (l: Choice[]) => [...Map.groupBy(l, c => c.from)]
@@ -80,10 +80,10 @@ watch(() => props.fresh, f => {
   keep([{ ...f, at }, ...pasted.value.filter(p => p.raw !== f.raw)].slice(0, 12))
   first.value = choices.value.find(c => c.raw === f.raw)?.key ?? `p${at}`
 }, { immediate: true })
-watch([a, rivals], () => { if (a.value) { if (!b.value || !mine) pair() } else first.value = choices.value.find(c => c.raw !== null && c.from !== `BiS «${goal.value?.tier}»`)?.key ?? '' }, { immediate: true })
+watch([a, rivals], () => { if (a.value) { if (!b.value || !mine) pair() } else first.value = choices.value.find(c => c.raw !== null && c.from !== `BiS «${tierName(goal.value?.tier)}»`)?.key ?? '' }, { immediate: true })
 
 // ---- the answer
-const r = useAsk(() => [props.build.id, props.build.weight, summary.value?.profile.DPS, summary.value?.profile.TotalEHP, a.value?.key, b.value?.key, slot.value], async signal => {
+const r = useAsk(() => [props.build.id, summary.value?.profile.DPS, summary.value?.profile.TotalEHP, a.value?.key, b.value?.key, slot.value], async signal => {
   if (!a.value || !b.value || !slot.value) return null
   const { list } = await api<{ list: Compared[] }>('/build/run', { id: props.build.id, cmd: 'compare', params: { slot: slot.value, explain: true, against: b.value.raw ?? undefined, items: [{ slot: slot.value, raw: a.value.raw ?? undefined }] } }, { signal })
   return { c: list[0].slots?.[0] ?? null, error: list[0].error, a: a.value, b: b.value }

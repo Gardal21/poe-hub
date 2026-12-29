@@ -2,7 +2,7 @@
 import { computed, onActivated, ref, shallowRef } from 'vue'
 import type { AppState, DiaryEntry, Game, GameState, Market, Strategy } from '../../shared/types.ts'
 import Hero from '../build/Hero.vue'
-import { createBuild, provideBuild } from '../build/store.ts'
+import { createBuild, provideBuild, tierName } from '../build/store.ts'
 import { api, change, farmStats, num, pct, tone, when } from '../lib.ts'
 import Art from '../ui/Art.vue'
 import Board from '../ui/Board.vue'
@@ -46,7 +46,7 @@ const PANELS = [{ id: 'build', title: 'La tua build', w: 4 }, { id: 'next', titl
     </template>
     <template #next>
       <div v-if="step && b.path.value" class="stack">
-        <div class="row"><Art :game="game" :name="step.item.name" :base="step.item.base" :rarity="step.item.rarity" :size="58" /><div><p class="muted small">{{ slotName(step.slot, step.item) }}, spesa «{{ b.tier.value }}»</p><p class="name big" :class="`r-${step.item.rarity}`">{{ itemName(step.item) }}</p></div></div>
+        <div class="row"><Art :game="game" :name="step.item.name" :base="step.item.base" :rarity="step.item.rarity" :size="58" /><div><p class="muted small">{{ slotName(step.slot, step.item) }}, spesa «{{ tierName(b.tier.value) }}»</p><p class="name big" :class="`r-${step.item.rarity}`">{{ itemName(step.item) }}</p></div></div>
         <Impact :c="step" :limit="3" />
         <p class="small">{{ afterStep(b.path.value, 0) }}</p>
         <a :href="`#${game}/build/upgrade`">Vedi tutti i {{ b.path.value.steps.length }} passi</a>

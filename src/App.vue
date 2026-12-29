@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from 'vue'
-import type { AppState, Game } from '../shared/types.ts'
+import type { AppState, Game, Lang } from '../shared/types.ts'
 import { api, waiting, when } from './lib.ts'
 import FloatPane from './float/FloatPane.vue'
 import { awaited, canPin, closePane, mayRead, openPane, pane, readCopied, taste } from './float/pane.ts'
@@ -61,6 +61,11 @@ const league = computed(() => cur.value?.config.leagues.find(l => l.id === cur.v
 const pending = computed(() => (state.value ? state.value.games.poe1.hoursMissing + state.value.games.poe2.hoursMissing : 0))
 
 const built = (d: string) => new Date(d).toLocaleString('it-IT', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+/** The pages of each language are built apart: they are loaded again. A strategy followed in the overlay is kept in words, and would stay in the old one. */
+async function speak(lang: Lang) {
+  if (state.value?.lang === lang) return
+  try { await api('/lang', { lang }); localStorage.removeItem('overlay:craft'); location.reload() } catch (e) { error.value = (e as Error).message }
+}
 let timer = 0
 async function load() {
   clearTimeout(timer)
@@ -102,6 +107,7 @@ onUnmounted(() => { removeEventListener('hashchange', onHash); removeEventListen
               <button v-if="mayRead !== 'granted'" @click="allow">Leggi l'item copiato con un clic</button><p v-else class="muted">Copi un item in gioco, clicchi sulla finestra e lo legge da sola.</p>
             </div></details></div>
           <div id="board-tools" />
+          <div v-if="state" class="segmented" role="group" aria-label="Lingua"><button v-for="[l, t] in ([['it', 'Italiano'], ['en', 'English']] as [Lang, string][])" :key="l" :aria-pressed="state.lang === l" :aria-label="t" :title="t" @click="speak(l)">{{ l.toUpperCase() }}</button></div>
         </div>
       </header>
       <main>

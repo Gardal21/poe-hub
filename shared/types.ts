@@ -65,7 +65,9 @@ export interface GameState {
 }
 /** The version of the hub itself; `failed`: why the last updates did not come. */
 export interface HubVersion { date: string; id: string; failed?: string }
-export interface AppState { hub: HubVersion | null; policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: EngineUpdate; games: Record<Game, GameState> }
+/** The language of the hub: pages, answers of the server, notes of the calculation engine. */
+export type Lang = 'it' | 'en'
+export interface AppState { lang: Lang; hub: HubVersion | null; policyCheckedOn: string; syncing: boolean; syncError: string | null; engineUpdate: EngineUpdate; games: Record<Game, GameState> }
 
 /** Download of Path of Building: the games waiting for it, the first of which is under way, the MB arrived or whether it is copied from the one on this computer, what went wrong the last time. */
 export interface EngineUpdate { queue: Game[]; mb: number; copying: boolean; errors: Partial<Record<Game, string>> }
@@ -96,7 +98,7 @@ export interface BuildPlan {
 }
 /** What a gem does at its level. */
 export interface GemText { parts: { name?: string; damage?: number; lines: string[] }[]; level?: number; cost?: string; reserves?: string; cooldown?: number; multiplier?: number }
-export interface BuildEntry { id: number; name: string; fromPob: boolean; weight: number; group: number | null; active: boolean; prefs: BuildPrefs }
+export interface BuildEntry { id: number; name: string; fromPob: boolean; group: number | null; active: boolean; prefs: BuildPrefs }
 
 /** One of the trees, sets of gear, of gems or of options a build carries. */
 export interface Version { id: number; name: string; /** points spent on a tree, and the league it was made for */ nodes?: number; tree?: string; /** a set of gear or gems with nothing in it */ empty?: boolean }
@@ -322,11 +324,14 @@ export interface RefBuild {
   alike: boolean
   ascendancy: string; level: number; skill?: string; dps: number; ehp: number; items: RefItem[]; gems: { name: string; support?: boolean; main?: boolean }[]
 }
-/** How often things are worn in a slot; `n` counts builds, `rare` is the share of rares. */
+/** What a page of poe.ninja says about everybody who plays the build. `n` is null when the page does not tell how many they are. */
+export interface Crowd { n: number | null; addedAt: string; uniques: number }
+/** How often things are worn in a slot; `n` counts builds, `rare` is the share of rares. Uniques count the crowd as well, the rest only the codes. */
 export interface SlotHabits {
   rare: number; uniques: { name: string; n: number; raw?: string; item?: BuildItem }[]; mods: { name: string; n: number }[]; types: { name: string; n: number }[]
 }
-export interface RefsState { refs: RefBuild[]; n: number; slots: Record<string, SlotHabits> }
+/** `codes`: builds known piece by piece. `n`: those plus the crowd. */
+export interface RefsState { refs: RefBuild[]; n: number; codes: number; crowd: Crowd | null; slots: Record<string, SlotHabits> }
 
 /** Gems of a group as the user wants to try them. */
 export interface GemPick { name: string; level: number; quality: number; on: boolean }

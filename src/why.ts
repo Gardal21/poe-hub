@@ -86,9 +86,9 @@ export function verdict(c: Pick<Change, 'dps' | 'ehp' | 'diff' | 'problems'>): s
   if (given) more.push(given)
   if (taken.length) more.push(`Dopo mancano ${join(taken.map(d => `${Math.ceil(d.b)} ${LACK[d.k]}`))} per equipaggiare tutto.`)
   const extra = good.filter(e => !RES[e.k] && !LACK[e.k] && !e.k.endsWith('OverCap') && !/MaximumHitTaken|DPS$/.test(e.k)).slice(0, 2)
-  if (extra.length) more.push(`Migliora anche ${join(extra.map(e => `${e.label.toLowerCase()} (${e.a} → ${e.b})`))}.`)
+  if (extra.length) more.push(`Migliora anche ${join(extra.map(e => `${lower(e.label)} (${e.a} → ${e.b})`))}.`)
   const cost = bad.filter(e => !LACK[e.k] && !e.k.endsWith('OverCap') && !/DPS$|MaximumHitTaken/.test(e.k)).slice(0, 2)
-  if (cost.length) more.push(`Ci rimetti ${join(cost.map(e => `${e.label.toLowerCase()} (${e.a} → ${e.b})`))}.`)
+  if (cost.length) more.push(`Ci rimetti ${join(cost.map(e => `${lower(e.label)} (${e.a} → ${e.b})`))}.`)
   return [first, ...more].join(' ')
 }
 
@@ -101,7 +101,7 @@ export function lineReason(l: LineValue): { text: string; tone: '' | 'up' | 'dow
   if (none) return { text: none, tone: 'unknown' }
   if (l.needed?.length) return { text: `serve: senza, ${join(l.needed)}`, tone: 'need' }
   const parts = [Math.abs(l.dps ?? 0) >= .3 && `${change(l.dps!)} danno`, Math.abs(l.ehp ?? 0) >= .3 && `${change(l.ehp!)} sopravvivenza`].filter(Boolean) as string[]
-  if (parts.length < 2) for (const e of effects(l.diff ?? []).filter(e => e.size > .08 && !/DPS$|MaximumHitTaken|EHP/.test(e.k)).slice(0, 2 - parts.length)) parts.push(`${e.label.toLowerCase()} ${e.delta}`)
+  if (parts.length < 2) for (const e of effects(l.diff ?? []).filter(e => e.size > .08 && !/DPS$|MaximumHitTaken|EHP/.test(e.k)).slice(0, 2 - parts.length)) parts.push(`${lower(e.label)} ${e.delta}`)
   if (!parts.length) return { text: 'nessun effetto calcolabile', tone: '' }
   return { text: parts.join(', '), tone: (l.score ?? 0) >= 0 ? 'up' : 'down' }
 }
@@ -113,6 +113,8 @@ export function slotName(s: string, item?: { base: string } | null): string {
   return (SLOT[slot] ?? (slot.startsWith('Jewel') ? 'Gioiello' : slot)) + set
 }
 /** The same in the middle of a sentence. */
+/** Inside a sentence; ES stays ES. */
+export const lower = (s: string) => s.replace(/\p{L}+/gu, w => (/^\p{Lu}{2,}$/u.test(w) ? w : w.toLowerCase()))
 export const slotInText = (s: string, item?: { base: string } | null) => { const n = slotName(s, item); return n[0].toLowerCase() + n.slice(1) }
 /** PoE 2: the name the game gives to a weapon set. */
 export const setName = (n?: number) => ['', 'I', 'II', 'III'][n ?? 1]
@@ -168,7 +170,7 @@ export function wearing(i: BuildItem, target: Target | null | undefined, slot: s
   }).filter(Boolean).join(' ')
 }
 /** What a piece makes worse than leaving the slot empty: "vita (1.338 → 1.083) e energy shield (…)". */
-export const drawbacks = (l: Diff[] | undefined, figures = true) => join(effects(l ?? [], true).filter(e => !e.good).slice(0, 4).map(e => e.label.toLowerCase() + (figures ? ` (${e.a} → ${e.b})` : '')))
+export const drawbacks = (l: Diff[] | undefined, figures = true) => join(effects(l ?? [], true).filter(e => !e.good).slice(0, 4).map(e => lower(e.label) + (figures ? ` (${e.a} → ${e.b})` : '')))
 /** The attributes still missing to wear something, among what it leaves short. */
 export const unwearable = (problems: string[]) => problems.filter(p => /\b(Str|Dex|Int)\b/.test(p)).join(', ')
 

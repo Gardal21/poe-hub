@@ -1,7 +1,7 @@
 import { family, isUnique, kindOf } from '../shared/slots.ts'
 import type { BuildItem, BuildPath, BuildSummary, Follow, FollowGems, FollowSlot, FollowSource, FollowWorth, Game, LineGap, NodeResult, Versions, WornGem } from '../shared/types.ts'
 import { answer } from './answers.ts'
-import { type Row, asLoaded, buildSummary, checkXml, fromText, askLong, getBuild, groupFor, listBuilds, loaded, prefsOf, summaryOf } from './builds.ts'
+import { type Row, WEIGHT, asLoaded, buildSummary, checkXml, fromText, askLong, getBuild, groupFor, listBuilds, loaded, prefsOf, summaryOf } from './builds.ts'
 import { db } from './db.ts'
 import { askBuild, type Turn } from './engine.ts'
 import { BadRequest } from './errors.ts'
@@ -195,7 +195,7 @@ const asked = <T,>(row: Row, l: ReturnType<typeof loaded>, q: { cmd: string }, o
 /** What following it would do: each part by itself, and all of it. */
 export async function followWorth(b: any, signal?: AbortSignal): Promise<FollowWorth> {
   const { row, l, mine, theirs, slots, gems, tree } = await compared(b), main = gems.find(x => x.main && x.index === mine.mainGroup)
-  const v = await asked<FollowWorth>(row, l, { cmd: 'versus', weight: row.weight, items: piecesOf(slots).map(s => ({ slot: s.slot, raw: s.raw })),
+  const v = await asked<FollowWorth>(row, l, { cmd: 'versus', weight: WEIGHT, items: piecesOf(slots).map(s => ({ slot: s.slot, raw: s.raw })),
     gems: main?.theirs.map(x => ({ name: x.name, level: x.level, quality: x.quality, on: true })), tree: theirs.tree === mine.tree ? tree : undefined } as { cmd: string }, { signal, quiet: !!b.quiet })
   return { ...v, swaps: list(v.swaps), slots: Array.isArray(v.slots) ? {} : v.slots }
 }
@@ -203,7 +203,7 @@ export async function followWorth(b: any, signal?: AbortSignal): Promise<FollowW
 /** Their pieces in the order that pays off first. Those that would take away what sets off the damage are left out: they come with a warning instead. */
 export async function followPath(b: any, signal?: AbortSignal): Promise<BuildPath> {
   const { row, l, slots } = await compared(b), items = piecesOf(slots).filter(s => !s.holds || s.holds.why === 'copies').map(s => ({ slot: s.slot, raw: s.raw, moved: s.from }))
-  const p = await asked<BuildPath>(row, l, { cmd: 'path', weight: row.weight, items } as { cmd: string }, { signal, quiet: !!b.quiet })
+  const p = await asked<BuildPath>(row, l, { cmd: 'path', weight: WEIGHT, items } as { cmd: string }, { signal, quiet: !!b.quiet })
   return { ...p, steps: list(p.steps), has: list(p.has), rest: list(p.rest) }
 }
 
@@ -212,6 +212,6 @@ export async function followNodes(b: any, signal?: AbortSignal) {
   const { take, leave } = (await follow(b)).tree, row = getBuild(b.id), l = loaded(row)
   const only = [...take, ...leave].filter(n => /Notable|Keystone/.test(n.kind)).map(n => n.id)
   if (!only.length) return { add: [], drop: [] }
-  const r = await asked<{ add: NodeResult[]; drop: NodeResult[] }>(row, l, { cmd: 'nodes', weight: row.weight, distance: 99, only } as { cmd: string }, { signal, quiet: !!b.quiet })
+  const r = await asked<{ add: NodeResult[]; drop: NodeResult[] }>(row, l, { cmd: 'nodes', weight: WEIGHT, distance: 99, only } as { cmd: string }, { signal, quiet: !!b.quiet })
   return { add: list(r.add), drop: list(r.drop) }
 }
